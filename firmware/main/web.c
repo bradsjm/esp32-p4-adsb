@@ -1,0 +1,175 @@
+#include "web.h"
+#include "network.h"
+#include "lwip/sockets.h"
+#include <string.h>
+
+// Close rejected uploads rather than draining an arbitrary request body.
+esp_err_t reject(httpd_req_t *req, int status, const char *reason)
+{
+    httpd_resp_set_status(req, status == 400 ? "400 Bad Request" : status == 409 ? "409 Conflict" : "500 Internal Server Error");
+    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_sendstr(req, reason);
+    return ESP_FAIL;
+}
+
+// Resolve native IPv4 and IPv4-mapped IPv6 listener addresses.
+void local_address(httpd_req_t *req, char address[16])
+{
+    // The local endpoint proves which interface received the request.
+    struct sockaddr_storage addr = {0};
+    // Receive the specific address assigned to this connection.
+    socklen_t len = sizeof(addr);
+    address[0] = 0;
+    if (getsockname(httpd_req_to_sockfd(req), (struct sockaddr *)&addr, &len)) return;
+    if (addr.ss_family == AF_INET)
+        inet_ntop(AF_INET, &((struct sockaddr_in *)&addr)->sin_addr, address, 16);
+    else if (addr.ss_family == AF_INET6)
+        inet_ntop(AF_INET, &((struct sockaddr_in6 *)&addr)->sin6_addr.s6_addr[12], address, 16);
+}
+
+// Release the JSON tree before sending a potentially slow response.
+static esp_err_t json(httpd_req_t *req, cJSON *doc)
+{
+    // Serialize each snapshot once.
+    char *body = cJSON_PrintUnformatted(doc);
+    cJSON_Delete(doc);
+    if (!body) return reject(req, 500, "Not enough memory for the response.");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    // Preserve socket errors for the server loop.
+    esp_err_t err = httpd_resp_sendstr(req, body);
+    cJSON_free(body);
+    return err;
+}
+
+// Return the current state or run an explicit scan.
+static esp_err_t get(httpd_req_t *req)
+{
+    if (strcmp(req->uri, "/api/wifi/scan")) return json(req, diagnostics(req->uri));
+    // Bound the result buffer independently of the radio's scan count.
+    uint16_t count = 24;
+    // Keep scan records off the HTTP task stack.
+    wifi_ap_record_t *records = calloc(count, sizeof(*records));
+    if (!records) return reject(req, 500, "Not enough memory to scan.");
+    // A scan must not interrupt a pending connection.
+    esp_err_t err = network_scan(records, &count);
+    if (err) {
+        free(records);
+        return reject(req, err == ESP_ERR_INVALID_STATE ? 409 : 500, "Cannot scan now. Retry or enter the network name.");
+    }
+    // Match the Panda WiFi picker response.
+    cJSON *doc = cJSON_CreateObject();
+    // Only list networks the 5 GHz station can join.
+    cJSON *list = cJSON_AddArrayToObject(doc, "networks");
+    // Preserve the signal order from the driver.
+    for (unsigned i = 0; i < count; i++) {
+        if (records[i].primary <= 14 || !records[i].ssid[0]) continue;
+        // One row per visible access point.
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddStringToObject(item, "ssid", (char *)records[i].ssid);
+        cJSON_AddNumberToObject(item, "rssi", records[i].rssi);
+        cJSON_AddBoolToObject(item, "secure", records[i].authmode != WIFI_AUTH_OPEN);
+        cJSON_AddItemToArray(list, item);
+    }
+    free(records);
+    return json(req, doc);
+}
+
+// Reject oversized strings instead of silently changing a network name.
+static bool field(cJSON *doc, const char *key, char *dest, size_t size)
+{
+    // Accept strings only, including an explicit empty password.
+    const char *value = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(doc, key));
+    return value && strlcpy(dest, value, size) < size;
+}
+
+// Stage a complete proposal or confirm the one shown on the new network.
+static esp_err_t settings(httpd_req_t *req)
+{
+    // Bound the complete JSON document including escape sequences.
+    char body[1280];
+    if (!req->content_len || req->content_len >= sizeof(body)) return reject(req, 400, "Invalid settings length.");
+    // TCP may split one request across multiple packets.
+    size_t used = 0;
+    while (used < req->content_len) {
+        // Read only from this request.
+        int n = httpd_req_recv(req, body + used, req->content_len - used);
+        if (n <= 0) return reject(req, 400, "Incomplete settings.");
+        used += n;
+    }
+    body[used] = 0;
+    if (strlen(body) != used || strstr(body, "\\u0000")) return reject(req, 400, "Invalid text.");
+    // Parse exactly one complete settings document.
+    cJSON *doc = cJSON_ParseWithOpts(body, NULL, true);
+    if (!doc) return reject(req, 400, "Invalid JSON.");
+    // A numeric stage identifies a confirmation, not a new configuration.
+    cJSON *confirm = cJSON_GetObjectItemCaseSensitive(doc, "confirm");
+    // Status and identifier for a proposal or a completed save.
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    // A successful confirmation clears the active identifier.
+    uint32_t id = 0;
+    if (confirm) {
+        // Verify the browser arrived over the new station connection.
+        char ip[16];
+        local_address(req, ip);
+        if (cJSON_IsNumber(confirm) && confirm->valuedouble > 0 && confirm->valuedouble <= UINT32_MAX &&
+            confirm->valuedouble == (uint32_t)confirm->valuedouble)
+            err = network_confirm((uint32_t)confirm->valuedouble, ip);
+    } else {
+        // Never carry an old password into a new network implicitly.
+        settings_t cfg = {.version = SETTINGS_VERSION};
+        if (field(doc, "name", cfg.device_name, sizeof(cfg.device_name)) &&
+            field(doc, "hostname", cfg.hostname, sizeof(cfg.hostname)) &&
+            field(doc, "ssid", cfg.wifi_ssid, sizeof(cfg.wifi_ssid)) &&
+            field(doc, "password", cfg.wifi_password, sizeof(cfg.wifi_password)))
+            err = network_stage(&cfg, &id);
+    }
+    cJSON_Delete(doc);
+    if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Check the pending network and reconnect.");
+    if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Check the device name, hostname, SSID and password length.");
+    if (err) return reject(req, 500, "Cannot save settings to flash.");
+    // Respond before interrupting the hotspot, even on a socket error.
+    cJSON *reply = cJSON_CreateObject();
+    cJSON_AddNumberToObject(reply, "stage", id);
+    err = json(req, reply);
+    if (id) network_join();
+    return err;
+}
+
+// Serve the independent recovery interface or redirect captive portal probes.
+static esp_err_t page(httpd_req_t *req)
+{
+    if (strcmp(req->uri, "/") && strcmp(req->uri, "/recovery")) {
+        httpd_resp_set_status(req, "302 Found");
+        httpd_resp_set_hdr(req, "Location", network_status().ap ? "http://192.168.254.1/" : "/");
+        return httpd_resp_sendstr(req, "");
+    }
+    // The recovery page needs no external scripts or styles.
+    extern const char recovery[] asm("_binary_recovery_html_start");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, recovery);
+}
+
+// Register exact routes before the captive portal catch-all.
+void web_start(void)
+{
+    // One HTTP task serializes settings and firmware mutations.
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.stack_size = 12288;
+    cfg.max_uri_handlers = 12;
+    cfg.lru_purge_enable = true;
+    cfg.uri_match_fn = httpd_uri_match_wildcard;
+    // Keep the server active for this boot.
+    httpd_handle_t server;
+    ESP_ERROR_CHECK(httpd_start(&server, &cfg));
+    // Only known endpoints can change state.
+    const httpd_uri_t routes[] = {
+        {"/api/info", HTTP_GET, get, NULL}, {"/api/state", HTTP_GET, get, NULL},
+        {"/api/metrics", HTTP_GET, get, NULL}, {"/api/settings", HTTP_GET, get, NULL},
+        {"/api/wifi/scan", HTTP_GET, get, NULL}, {"/api/settings", HTTP_POST, settings, NULL},
+        {"/*", HTTP_GET, page, NULL}
+    };
+    // Treat missing routes as a startup failure.
+    for (size_t i = 0; i < sizeof(routes)/sizeof(*routes); i++)
+        ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));
+}

@@ -1,0 +1,103 @@
+#include "web.h"
+#include "network.h"
+#include "esp_app_desc.h"
+#include "esp_ota_ops.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_timer.h"
+#include "esp_system.h"
+#include "esp_mac.h"
+#include <string.h>
+
+// Compare builds by ELF identity even when version labels are equal.
+void running_digest(char hex[65])
+{
+    // SHA-256 bytes from the running application descriptor.
+    const uint8_t *sha = esp_app_get_description()->app_elf_sha256;
+    // Encode each byte as two lowercase digits.
+    for (int i = 0; i < 32; i++) sprintf(hex + 2*i, "%02x", sha[i]);
+}
+
+// Report unavailable text as null instead of a misleading default.
+static void optional(cJSON *doc, const char *key, const char *value)
+{
+    if (*value) cJSON_AddStringToObject(doc, key, value);
+    else cJSON_AddNullToObject(doc, key);
+}
+
+// The network manager owns credentials and provides only a public copy.
+cJSON *diagnostics(const char *path)
+{
+    // Always include current handover state after browser origin changes.
+    network_t net = network_status();
+    // One JSON object per request.
+    cJSON *doc = cJSON_CreateObject();
+    if (!doc) return NULL;
+    cJSON_AddStringToObject(doc, "name", net.name);
+    cJSON_AddStringToObject(doc, "hostname", net.hostname);
+    cJSON_AddStringToObject(doc, "ssid", net.ssid);
+    cJSON_AddStringToObject(doc, "hotspot", net.hotspot);
+    cJSON_AddBoolToObject(doc, "ap", net.ap);
+    cJSON_AddBoolToObject(doc, "configured", net.configured);
+    cJSON_AddNumberToObject(doc, "stage", net.stage);
+    optional(doc, "ip", net.ip);
+    optional(doc, "error", net.error);
+    optional(doc, "c5", net.c5);
+    if (net.channel) {
+        cJSON_AddNumberToObject(doc, "channel", net.channel);
+        cJSON_AddNumberToObject(doc, "rssi", net.rssi);
+    } else {
+        cJSON_AddNullToObject(doc, "channel");
+        cJSON_AddNullToObject(doc, "rssi");
+    }
+    if (!strcmp(path, "/api/settings")) return doc;
+    cJSON_AddNumberToObject(doc, "uptime_s", esp_timer_get_time()/1000000);
+    cJSON_AddNumberToObject(doc, "heap_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(doc, "heap_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(doc, "heap_largest", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(doc, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    cJSON_AddNumberToObject(doc, "psram_total", heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
+    if (strcmp(path, "/api/info")) return doc;
+    // Gather static details only for explicit information requests.
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    cJSON_AddNumberToObject(doc, "revision", chip.revision);
+    cJSON_AddNumberToObject(doc, "cpu_mhz", CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
+    cJSON_AddNumberToObject(doc, "reset_reason", esp_reset_reason());
+    // Physical flash size in bytes.
+    uint32_t bytes;
+    if (!esp_flash_get_size(NULL, &bytes)) cJSON_AddNumberToObject(doc, "flash", bytes);
+    else cJSON_AddNullToObject(doc, "flash");
+    // Report the address used by the C5 station.
+    uint8_t mac[6];
+    // Printable station address.
+    char address[18] = {0};
+    if (!esp_wifi_get_mac(WIFI_IF_STA, mac)) snprintf(address, sizeof(address), MACSTR, MAC2STR(mac));
+    optional(doc, "mac", address);
+    // Keep descriptors bounded to the selected slot.
+    const esp_app_desc_t *app = esp_app_get_description();
+    // Application identity for reconnecting clients.
+    char hex[65];
+    running_digest(hex);
+    cJSON_AddStringToObject(doc, "elf_sha256", hex);
+    cJSON_AddStringToObject(doc, "version", app->version);
+    cJSON_AddStringToObject(doc, "build", app->date);
+    cJSON_AddStringToObject(doc, "idf", app->idf_ver);
+    // Determine the bootloader's view of the running application.
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    // Do not infer a successful boot from a readable descriptor.
+    esp_ota_img_states_t status = ESP_OTA_IMG_UNDEFINED;
+    esp_ota_get_state_partition(running, &status);
+    cJSON_AddStringToObject(doc, "running", running->label);
+    cJSON_AddBoolToObject(doc, "trial", status == ESP_OTA_IMG_PENDING_VERIFY);
+    cJSON_AddBoolToObject(doc, "valid", status == ESP_OTA_IMG_VALID);
+    // Only show the other slot if its metadata still marks it valid.
+    const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
+    // Read the inactive version without changing boot selection.
+    esp_app_desc_t previous;
+    if (other && !esp_ota_get_state_partition(other, &status) && status == ESP_OTA_IMG_VALID &&
+        !esp_ota_get_partition_description(other, &previous) && !strcmp(previous.project_name, app->project_name))
+        cJSON_AddStringToObject(doc, "previous", previous.version);
+    else cJSON_AddNullToObject(doc, "previous");
+    return doc;
+}

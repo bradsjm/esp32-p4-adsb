@@ -1,0 +1,37 @@
+<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>P4 recovery</title>
+<h1>P4 recovery</h1><pre id="info"></pre><input id="image" type="file" accept=".bin"><button id="install">Install</button><p id="result" role="status"></p>
+<script>
+// Fetch the bootloader state without using a cached response.
+async function statusInfo(){return (await fetch('/api/info',{cache:'no-store',signal:AbortSignal.timeout(5000)})).json()}
+statusInfo().then(s=>info.textContent=JSON.stringify(s,null,2));
+// Keep this page open until the new build confirms its identity.
+install.onclick=async()=>{
+  // Use the descriptor hash from the selected P4 app.
+  const file=image.files[0]; if(!file)return;
+  install.disabled=true;
+  try{
+    // The ELF hash begins 144 bytes into the descriptor at byte 32.
+    const sha=Array.from(new Uint8Array(await file.slice(176,208).arrayBuffer()),b=>b.toString(16).padStart(2,'0')).join('');
+    result.textContent='Uploading…';
+    // The device responds only after boot selection succeeds.
+    const response=await fetch('/ota',{method:'POST',headers:{'OTA-Type':'ota_fw'},body:file});
+    if(!response.ok)throw Error(await response.text());
+    result.textContent='Waiting for restart. Keep this page open.';
+    // Stop before the bootloader trial deadline.
+    const end=Date.now()+175000;
+    while(Date.now()<end){
+      await new Promise(r=>setTimeout(r,3000));
+      try{
+        // A matching version string alone cannot identify the trial.
+        const s=await statusInfo();
+        if(s.elf_sha256!==sha||!s.trial||!s.ready)continue;
+        if(!(await fetch('/api/ota/confirm',{method:'POST',body:sha})).ok)continue;
+        // Recheck persistent state after confirmation.
+        const done=await statusInfo();
+        if(done.valid&&done.elf_sha256===sha){location.href='/';return}
+      }catch{}
+    }
+    throw Error('Update not confirmed. Check the running build.');
+  }catch(e){result.textContent=e.message;install.disabled=false}
+}
+</script>
