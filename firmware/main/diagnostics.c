@@ -1,4 +1,4 @@
-#include "web.h"
+#include "ota.h"
 #include "network.h"
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
@@ -91,6 +91,8 @@ cJSON *diagnostics(const char *path)
     cJSON_AddStringToObject(doc, "running", running->label);
     cJSON_AddBoolToObject(doc, "trial", status == ESP_OTA_IMG_PENDING_VERIFY);
     cJSON_AddBoolToObject(doc, "valid", status == ESP_OTA_IMG_VALID);
+    cJSON_AddBoolToObject(doc, "ready", boot_ready());
+    cJSON_AddBoolToObject(doc, "recovery", boot_recovery());
     // Only show the other slot if its metadata still marks it valid.
     const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
     // Read the inactive version without changing boot selection.

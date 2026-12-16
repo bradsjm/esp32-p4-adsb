@@ -1,0 +1,19 @@
+#pragma once
+#include "web.h"
+
+// Arm rollback supervision before starting the C5.
+void boot_start(void);
+// Signal that all management routes are registered.
+void boot_online(void);
+// Select the standalone page after repeated startup failures.
+bool boot_recovery(void);
+// Block settings, scans and updates during trial and reboot.
+bool boot_locked(void);
+// Check continuous healthy operation during a trial.
+bool boot_ready(void);
+// Confirm the pending image before the deadline.
+esp_err_t boot_confirm(void);
+// Reserve a restart after sending the HTTP response.
+void boot_restart(void);
+// Handle serialized upload, confirmation and manual fallback requests.
+esp_err_t ota_request(httpd_req_t *req);

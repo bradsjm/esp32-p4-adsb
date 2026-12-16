@@ -1,4 +1,4 @@
-#include "web.h"
+#include "ota.h"
 #include "network.h"
 #include "lwip/sockets.h"
 #include <string.h>
@@ -46,6 +46,7 @@ static esp_err_t json(httpd_req_t *req, cJSON *doc)
 static esp_err_t get(httpd_req_t *req)
 {
     if (strcmp(req->uri, "/api/wifi/scan")) return json(req, diagnostics(req->uri));
+    if (boot_locked()) return reject(req, 409, "Wait for the firmware update.");
     // Bound the result buffer independently of the radio's scan count.
     uint16_t count = 24;
     // Keep scan records off the HTTP task stack.
@@ -86,6 +87,7 @@ static bool field(cJSON *doc, const char *key, char *dest, size_t size)
 // Stage a complete proposal or confirm the one shown on the new network.
 static esp_err_t settings(httpd_req_t *req)
 {
+    if (boot_locked()) return reject(req, 409, "Wait for the firmware update.");
     // Bound the complete JSON document including escape sequences.
     char body[1280];
     if (!req->content_len || req->content_len >= sizeof(body)) return reject(req, 400, "Invalid settings length.");
@@ -167,6 +169,8 @@ void web_start(void)
         {"/api/info", HTTP_GET, get, NULL}, {"/api/state", HTTP_GET, get, NULL},
         {"/api/metrics", HTTP_GET, get, NULL}, {"/api/settings", HTTP_GET, get, NULL},
         {"/api/wifi/scan", HTTP_GET, get, NULL}, {"/api/settings", HTTP_POST, settings, NULL},
+        {"/ota", HTTP_POST, ota_request, NULL}, {"/api/ota/confirm", HTTP_POST, ota_request, NULL},
+        {"/api/ota/rollback", HTTP_POST, ota_request, NULL},
         {"/*", HTTP_GET, page, NULL}
     };
     // Treat missing routes as a startup failure.
