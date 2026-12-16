@@ -23,6 +23,8 @@ typedef struct {
 esp_err_t network_start(void);
 // Return the latest coherent snapshot.
 network_t network_status(void);
+// Bound the supervisor wait during a scan or radio transition.
+bool network_healthy(void);
 // Stage changes, confirm them over the station, or reject conflicts.
 esp_err_t network_stage(const settings_t *cfg, uint32_t *id);
 // Schedule the switch after the server sends its response.

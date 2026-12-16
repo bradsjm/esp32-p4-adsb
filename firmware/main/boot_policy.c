@@ -32,6 +32,15 @@ static bool eligible(unsigned now, unsigned since)
     return since && now > since && now - since >= 31 && now < 180;
 }
 
+// Count continuous healthy time, not initialization or time waiting for DHCP.
+static void sample_health(unsigned now, bool connected)
+{
+    if (!connected) healthy = 0;
+    else if (!healthy) healthy = now;
+    // Whole-second timestamps can round the first sample down by almost a second.
+    if (phase == NORMAL && healthy && now - healthy >= 61) crashes = 0;
+}
+
 // Keep deadline handling independent of the web and network locks.
 static void supervise(void *arg)
 {
@@ -53,16 +62,8 @@ static void supervise(void *arg)
             vTaskDelay(pdMS_TO_TICKS(1000));
             esp_restart();
         }
-        if (online && (phase == TRIAL || (phase == NORMAL && crashes))) {
-            // The watchdog resets a stalled network manager even when the CPU is idle.
-            if (phase == TRIAL) {
-                // Scans and settings changes are disabled during trials.
-                network_t net = network_status();
-                if (!net.ip[0] || !net.c5[0] || net.stage) healthy = 0;
-                else if (!healthy) healthy = now;
-            }
-            if (now >= 60 && phase == NORMAL) crashes = 0;
-        }
+        if (online && (phase == TRIAL || (phase == NORMAL && crashes)))
+            sample_health(now, network_healthy());
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         vTaskDelay(pdMS_TO_TICKS(250));
     }

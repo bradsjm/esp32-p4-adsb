@@ -51,8 +51,10 @@ static void identify(const settings_t *cfg)
 static esp_err_t setup_ap(void)
 {
     if (state.ap) return ESP_OK;
-    // Allow scanning both bands in setup mode.
-    esp_err_t err = esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
+    // Keep saved retries on 5 GHz even while the recovery hotspot runs.
+    hotspot.ap.channel = state.configured ? 36 : 1;
+    // First use can advertise on 2.4 GHz while scanning both bands.
+    esp_err_t err = esp_wifi_set_band_mode(state.configured ? WIFI_BAND_MODE_5G_ONLY : WIFI_BAND_MODE_AUTO);
     if (!err) err = esp_wifi_set_mode(WIFI_MODE_APSTA);
     if (!err) err = esp_wifi_set_config(WIFI_IF_AP, &hotspot);
     if (!err) {
@@ -140,8 +142,6 @@ static void tick(int64_t now)
             offline = now;
             retry_at = now + 1000000;
         }
-        // A dual-band setup scan must not leave a saved station on 2.4 GHz.
-        if (leased) esp_wifi_disconnect();
         if (now - offline >= 60000000 && !state.ap) ESP_ERROR_CHECK(setup_ap());
         if (now >= retry_at) {
             esp_wifi_connect();
@@ -160,6 +160,16 @@ static void manage(void *arg)
         xSemaphoreGive(lock);
         vTaskDelay(pdMS_TO_TICKS(500));
     }
+}
+
+// A blocked scan must not delay the rollback deadline or trip the watchdog.
+bool network_healthy(void)
+{
+    if (!xSemaphoreTake(lock, pdMS_TO_TICKS(200))) return false;
+    // Require the same live station and coprocessor checks on normal and trial boots.
+    bool ok = leased && state.ip[0] && state.c5[0] && !state.stage;
+    xSemaphoreGive(lock);
+    return ok;
 }
 
 // Return a coherent snapshot from the network manager.
@@ -249,6 +259,12 @@ esp_err_t network_start(void)
     IP4_ADDR(&info.netmask, 255,255,255,0);
     ESP_ERROR_CHECK(esp_netif_dhcps_stop(ap));
     ESP_ERROR_CHECK(esp_netif_set_ip_info(ap, &info));
+    // Panda's DHCP option 6 offer flag (OFFER_DNS in lwIP).
+    uint8_t offer = 0x02;
+    // Send setup clients to the local captive DNS responder.
+    esp_netif_dns_info_t dns = {.ip = {.type = ESP_IPADDR_TYPE_V4, .u_addr.ip4 = info.ip}};
+    ESP_ERROR_CHECK(esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof(offer)));
+    ESP_ERROR_CHECK(esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &dns));
     ESP_ERROR_CHECK(esp_netif_dhcps_start(ap));
     // Keep the C5 credential store disabled.
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
