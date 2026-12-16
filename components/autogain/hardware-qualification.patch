@@ -1,5 +1,5 @@
 diff --git a/spikes/hardware-qualification/main/CMakeLists.txt b/spikes/hardware-qualification/main/CMakeLists.txt
-index fdc15d8..d03a605 100644
+index fdc15d8..45f140b 100644
 --- a/spikes/hardware-qualification/main/CMakeLists.txt
 +++ b/spikes/hardware-qualification/main/CMakeLists.txt
 @@ -3,6 +3,12 @@ if(SOAK)
@@ -9,17 +9,17 @@ index fdc15d8..d03a605 100644
 +        set(ag "${CMAKE_CURRENT_LIST_DIR}/../../../components/autogain")
 +        target_include_directories(${COMPONENT_LIB} PRIVATE "${ag}")
 +        target_sources(${COMPONENT_LIB} PRIVATE "${ag}/autogain.c" "${ag}/gain_radio.c")
-+        if(CONFIG_P4_GAIN_AUTO AND NOT "${CONFIG_BEAST_HOST}" STREQUAL "")
-+            message(FATAL_ERROR "Automatic gain requires an empty Beast host for bench testing")
++        if(CONFIG_P4_GAIN_AUTO AND NOT "${CONFIG_BEAST_HOST}" STREQUAL "" AND NOT CONFIG_BEAST_PORT EQUAL 39004)
++            message(FATAL_ERROR "Use port 39004 for an isolated test receiver or leave the Beast address blank")
 +        endif()
          target_sources(${COMPONENT_LIB} PRIVATE "modes.c" "decode.c" "feed.c" "beast.c")
          target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_ringbuf)
      endif()
 diff --git a/spikes/hardware-qualification/main/Kconfig.projbuild b/spikes/hardware-qualification/main/Kconfig.projbuild
-index d0fc653..a5c1026 100644
+index d0fc653..4047c19 100644
 --- a/spikes/hardware-qualification/main/Kconfig.projbuild
 +++ b/spikes/hardware-qualification/main/Kconfig.projbuild
-@@ -2,6 +2,24 @@ config ADSB_COUNTER_SOAK
+@@ -2,6 +2,28 @@ config ADSB_COUNTER_SOAK
      bool "Run the RTL counter and C5 bench test"
      default n
 
@@ -37,15 +37,19 @@ index d0fc653..a5c1026 100644
 +config P4_GAIN_AUTO
 +    bool "Adjust automatically (isolated bench only)"
 +    help
-+        Each gain change interrupts capture. Disable Beast output for this test.
++        Leave the Beast address blank or use an isolated test receiver on port 39004.
 +
 +endchoice
++
++config ADSB_LIVE_GAIN_SPIKE
++    bool
++    default y if P4_GAIN_AUTO
 +
  config BEAST_HOST
      string "Ultrafeeder IPv4 address (leave blank to disable output)"
      default ""
 diff --git a/spikes/hardware-qualification/main/decode.c b/spikes/hardware-qualification/main/decode.c
-index e5cd686..04cc898 100644
+index e5cd686..cae4b7e 100644
 --- a/spikes/hardware-qualification/main/decode.c
 +++ b/spikes/hardware-qualification/main/decode.c
 @@ -10,17 +10,14 @@
@@ -69,7 +73,7 @@ index e5cd686..04cc898 100644
      // Hold borrowed data until the worker releases the item.
      uint8_t iq[16384];
  } transfer_t;
-@@ -49,17 +46,13 @@ static void decode_task(void *arg)
+@@ -49,28 +46,22 @@ static void decode_task(void *arg)
  {
      // Keep the sliding window off the worker stack.
      static modes_t decoder;
@@ -84,11 +88,12 @@ index e5cd686..04cc898 100644
          transfer_t *item = xRingbufferReceive(queue, &bytes, portMAX_DELAY);
          if (!item) continue;
 -        if (item->restart || item->first != decoder.received || (active && item->sequence != expected)) {
+-            // Drain complete short frames without joining across missing samples.
+-            modes_feed(&decoder, NULL, 0, count_frame);
 +        if (item->generation != decoding || item->first != decoder.received) {
-             // Drain complete short frames without joining across missing samples.
-             modes_feed(&decoder, NULL, 0, count_frame);
++            // Discard pending overlap rather than completing frames across a gain fence.
              modes_reset(&decoder);
-@@ -67,10 +60,9 @@ static void decode_task(void *arg)
+             decoder.received = decoder.next = item->first;
              gaps++;
          }
          decoding = item->generation;
@@ -100,7 +105,7 @@ index e5cd686..04cc898 100644
          modes_feed(&decoder, item->iq, sizeof(item->iq) / 2, count_frame);
          // Track the worst block against the 3413 microsecond delivery period.
          const unsigned elapsed = esp_timer_get_time() - start;
-@@ -94,49 +86,23 @@ bool decode_start(void)
+@@ -94,49 +85,23 @@ bool decode_start(void)
  }
 
  // Drop on overload rather than blocking the USB task or retaining its pointer.
@@ -158,7 +163,7 @@ index e5cd686..04cc898 100644
      memcpy(item->iq, block->data, sizeof(item->iq));
      xRingbufferSendComplete(queue, item);
  }
-@@ -146,5 +112,6 @@ void decode_report(void)
+@@ -146,5 +111,6 @@ void decode_report(void)
  {
      printf("DSP blocks=%u dropped=%u gaps=%u frames=%u df17_18=%u peak_us=%u mean_us=%u\n",
             consumed, dropped, gaps, frames, broadcasts, peak_us, mean_us);
@@ -183,7 +188,7 @@ index 77b7413..79df939 100644
  // Report decoded counts without printing aircraft data.
  void decode_report(void);
 diff --git a/spikes/hardware-qualification/main/probe.c b/spikes/hardware-qualification/main/probe.c
-index 5050e01..6985b13 100644
+index 5050e01..2cf65e2 100644
 --- a/spikes/hardware-qualification/main/probe.c
 +++ b/spikes/hardware-qualification/main/probe.c
 @@ -11,7 +11,7 @@
@@ -246,7 +251,7 @@ index 5050e01..6985b13 100644
          printf("GAIN request402 err=%x\n", esp_rtl_sdr_set_tuner_gain(radio, 402));
  #endif
          // Compare each delivery window against the preceding snapshot.
-@@ -205,10 +222,10 @@ void app_main(void)
+@@ -205,12 +222,12 @@ void app_main(void)
              const uint64_t samples = (cur.bytes - prev.bytes) / 2;
              // Exclude startup and stalled windows from rate calculations.
              const int64_t us = cur.last_us - prev.last_us;
@@ -257,5 +262,17 @@ index 5050e01..6985b13 100644
 -            printf("RX err=%x ms=%lu hz=%lu rate=%lu gain=%d bytes=%llu blocks=%lu sps=%llu "
 +            printf("RX err=%x ms=%lu hz=%lu rate=%lu requested_gain=%d bytes=%llu blocks=%lu sps=%llu "
                     "over=%lu drop=%lu short=%lu breaks=%lu flags=%lu max_us=%lld cycles100=%llu "
-                    "power=%llu stats=%x usb_errors=%lu timeouts=%lu internal=%zu last=%lx\n", err, (unsigned long)m.uptime_ms,
+-                   "power=%llu stats=%x usb_errors=%lu timeouts=%lu internal=%zu last=%lx\n", err, (unsigned long)m.uptime_ms,
++                   "power=%llu stats=%x usb_errors=%lu timeouts=%lu slots=%lu internal=%zu last=%lx\n", err, (unsigned long)m.uptime_ms,
                     (unsigned long)m.frequency_hz, (unsigned long)m.sample_rate_sps, gain, cur.bytes,
+                    (unsigned long)cur.blocks, prev.blocks && us > 0 ? samples * 1000000 / us : 0,
+                    (unsigned long)m.overruns, (unsigned long)m.consumer_drops, (unsigned long)m.short_transfers,
+@@ -218,7 +235,7 @@ void app_main(void)
+                    samples ? (cur.cycles - prev.cycles) * 100 / samples : 0,
+                    samples ? (cur.power - prev.power) / samples : 0,
+                    status, (unsigned long)stats.usb_transfer_errors, (unsigned long)stats.usb_timeouts,
+-                   heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned long)m.last_error);
++                   (unsigned long)stats.queue_high_water, heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned long)m.last_error);
+ #if CONFIG_ADSB_COUNTER_SOAK
+             printf("CHECK bad=%llu last_bad=%llu late=%llu\n", cur.mismatches, cur.last_bad, cur.late);
+ #endif

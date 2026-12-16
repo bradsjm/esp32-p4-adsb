@@ -34,7 +34,13 @@ static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static gain_stamp_t cursor;
 // Track the exact driver epoch accepted for this step.
 static uint64_t epoch;
-// The request has no authority until a successful CONTROL event arrives.
+// Require an initial control epoch, then one new live serial per request.
+static uint32_t serial;
+// Measure sample positions relative to the current Beast origin.
+static uint64_t origin;
+// Track complete observations even when their RF data cannot be used.
+static uint64_t expected_index;
+// Separate a pending request from a terminal stream fault.
 static bool waiting, stopped;
 // Exclude six consecutive transfers after confirmation or invalid input.
 static unsigned guard;
@@ -43,7 +49,7 @@ static int64_t deadline;
 // Distinguish an unknown setting from the valid zero-dB step.
 static int confirmed = -1, target = -1;
 // Count guarded or unconfirmed blocks separately from application drops.
-static unsigned excluded, faults, restarts;
+static unsigned excluded, faults, resets;
 // Expose the last complete decision, including shadow recommendations.
 static gain_counts_t latest;
 // Store the reason and suggested nominal gain for serial diagnostics.
@@ -89,10 +95,10 @@ bool gain_prepare(esp_rtl_sdr_handle_t handle, const int *steps, size_t count)
     return settled != NULL;
 }
 
-// Invalidate the old clock before the driver can pause USB transfers.
+// Retire the socket only when the sample timeline cannot be reconstructed.
 static void retire(void)
 {
-    cursor.first = 0;
+    resets++;
     cursor.generation = feed_restart();
     cursor.segment++;
 }
@@ -118,37 +124,63 @@ bool gain_accept(const esp_rtl_sdr_iq_block_t *b, const esp_rtl_sdr_sample_meta_
 {
     // Only the delivery task tracks the previous callback sequence.
     static uint32_t expected;
-    // Never use a short, uncertain or mislabelled transfer as confirmation.
-    const bool complete = b->bytes == 16384 && !b->flags && b->frequency_hz == 1090000000 &&
+    // Check the transport separately from the tuner label during live writes.
+    const bool complete = b->bytes == 16384 && b->frequency_hz == 1090000000 &&
         b->sample_rate_sps == 2400000 && m->sample_count == 8192 && m->center_frequency_hz == 1090000000 &&
-        m->programmed_rate_sps == 2400000 && !(m->flags & ESP_RTL_SDR_ACQ_CONTROL_FAILED);
-    // A discontinuity at the control boundary is expected, not proof of continuity.
-    const bool gap = b->sequence != expected || (m->flags & (ESP_RTL_SDR_ACQ_UNKNOWN_LOSS | ESP_RTL_SDR_ACQ_KNOWN_LOSS));
+        m->programmed_rate_sps == 2400000 && m->epoch &&
+        !(b->flags & ~ESP_RTL_SDR_IQ_FLAG_CONTROL_UNCERTAIN) &&
+        !(m->flags & (ESP_RTL_SDR_ACQ_CONTROL_FAILED | ESP_RTL_SDR_ACQ_SHORT_TRANSFER |
+                      ESP_RTL_SDR_ACQ_USB_ERROR | ESP_RTL_SDR_ACQ_DISCONNECTED));
+    // A missing application delivery is known only when both counters agree.
+    const uint64_t missing = (uint64_t)(uint32_t)(b->sequence - expected) * 8192;
     expected = b->sequence + 1;
+    // The unmodified fixed and shadow drivers use only startup confirmation.
+#if CONFIG_P4_GAIN_AUTO
+    const uint32_t applied = b->gain_serial;
+#else
+    const uint32_t applied = 0;
+#endif
     // Post the notification only after releasing the cross-core lock.
     bool wake = false, accept = false;
     portENTER_CRITICAL(&lock);
     if (!stopped && target >= 0) {
-        // Match the label from the legacy callback to the same extended block.
-        const bool valid = complete && b->gain_tenth_db == target;
-        if (waiting && epoch == 0 && valid && (m->flags & ESP_RTL_SDR_ACQ_CONTROL)) {
-            epoch = m->epoch;
-            guard = 5; // This first complete block counts toward the six.
-        } else if (epoch && (!valid || gap || m->epoch != epoch)) {
-            if (!waiting && !guard) retire();
-            guard = 6;
-            if (!waiting && valid) epoch = m->epoch;
-        } else if (epoch && guard) {
-            if (!--guard && waiting && esp_timer_get_time() < deadline) {
-                confirmed = target;
-                waiting = false;
-                wake = true;
+        // Confirm startup only at the successful manual control boundary.
+        const bool match = complete && !b->flags && applied == serial && b->gain_tenth_db == target;
+        if (!epoch) {
+            if (match && (m->flags & ESP_RTL_SDR_ACQ_CONTROL)) {
+                epoch = m->epoch;
+                origin = m->sample_index;
             }
-        } else if (epoch && !waiting) {
-            *stamp = cursor;
-            cursor.first += 8192;
-            accept = true;
+        } else {
+            // Do not compress the clock across stale, transitional or settling blocks.
+            const bool continuous = complete && epoch == m->epoch &&
+                !(m->flags & ESP_RTL_SDR_ACQ_UNKNOWN_LOSS) &&
+                m->sample_index == expected_index + missing && m->known_lost_samples == missing &&
+                !!(m->flags & ESP_RTL_SDR_ACQ_KNOWN_LOSS) == !!missing;
+            if (!continuous) {
+                retire();
+                origin = m->sample_index;
+                epoch = m->epoch;
+                guard = 6;
+            } else if (missing || !match) {
+                if (!guard) cursor.segment++;
+                guard = 6;
+            }
         }
+        if (epoch && match) {
+            if (guard) {
+                if (!--guard && waiting && esp_timer_get_time() < deadline) {
+                    confirmed = target;
+                    waiting = false;
+                    wake = true;
+                }
+            } else if (!waiting) {
+                cursor.first = m->sample_index - origin;
+                *stamp = cursor;
+                accept = true;
+            }
+        }
+        expected_index = m->sample_index + m->sample_count;
         if (!accept) excluded++;
     }
     portEXIT_CRITICAL(&lock);
@@ -160,14 +192,13 @@ bool gain_accept(const esp_rtl_sdr_iq_block_t *b, const esp_rtl_sdr_sample_meta_
 static void begin(unsigned index)
 {
     if (target >= 0) {
-        retire();
-        restarts++;
+        cursor.segment++;
+        serial++;
     }
     confirmed = -1;
     target = ladder[index];
     waiting = true;
-    epoch = 0;
-    guard = 0;
+    guard = 6;
     deadline = esp_timer_get_time() + 1000000;
 }
 
@@ -181,11 +212,11 @@ static bool apply(unsigned index)
         // Use an absolute deadline to bound driver and semaphore delays together.
         const int64_t left = deadline - esp_timer_get_time();
         if (stopped || !queued || !waiting || left <= 0) {
-            // Disarm a failed request before admitting a fallback.
+            // A queued timeout may still change hardware. Never issue a competing fallback.
             const bool ok = !stopped && queued && !waiting && confirmed == ladder[index];
             if (!ok) {
                 faults++;
-                epoch = 0;
+                measuring = false;
                 waiting = false;
                 target = confirmed = -1;
             }
@@ -197,7 +228,7 @@ static bool apply(unsigned index)
     }
 }
 
-// Own every tuner request, including the bounded fallback to fixed gain.
+// Own every tuner request for this one-shot stream.
 static void control(void *arg)
 {
     portENTER_CRITICAL(&lock);
@@ -245,14 +276,7 @@ static void control(void *arg)
 #if CONFIG_P4_GAIN_AUTO
         if (current != next) {
             if (!apply(next)) {
-                portENTER_CRITICAL(&lock);
-                // Never restart a terminally detached receiver.
-                const bool recover = !stopped;
-                measuring = false;
-                suggested = -1;
-                if (recover) begin(current);
-                portEXIT_CRITICAL(&lock);
-                if (recover && !apply(current)) gain_stop();
+                gain_stop();
                 break;
             }
             gain_applied(&policy, decision, length);
@@ -302,12 +326,10 @@ void gain_report(void)
     const gain_counts_t counts = latest;
     // Use -1 when the new step has not settled.
     const int gain = guard ? -1 : confirmed, request = target, proposal = suggested, why = reason;
-    // Distinguish fallback from an active closed loop.
-    const char *mode = faults && !stopped ? "fallback" : MODE;
-    // Distinguish planned restarts and guarded blocks from decoder overload.
-    const unsigned changes = restarts, skipped = excluded, errors = faults, halted = stopped;
+    // Distinguish gain requests from actual clock resets.
+    const unsigned requests = serial, clocks = resets, skipped = excluded, errors = faults, halted = stopped;
     portEXIT_CRITICAL(&lock);
-    printf("AGC mode=%s gain=%d target=%d next=%d reason=%d low=%u high=%u loud=%u changes=%u excluded=%u faults=%u stopped=%u mean_us=%u peak_us=%u\n",
-           mode, gain, request, proposal, why, counts.low, counts.below_high, counts.loud,
-           changes, skipped, errors, halted, mean_us, peak_us);
+    printf("AGC mode=%s gain=%d target=%d next=%d reason=%d low=%u high=%u loud=%u changes=%u resets=%u excluded=%u faults=%u stopped=%u mean_us=%u peak_us=%u\n",
+           MODE, gain, request, proposal, why, counts.low, counts.below_high, counts.loud,
+           requests, clocks, skipped, errors, halted, mean_us, peak_us);
 }
