@@ -1,0 +1,5 @@
+dependencies:
+  idf: "5.5.4"
+  espressif/esp_hosted: "2.12.9"
+  espressif/esp_wifi_remote: "1.6.5"
+  espressif/mdns: "1.14.1"

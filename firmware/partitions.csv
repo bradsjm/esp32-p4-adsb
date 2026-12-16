@@ -1,0 +1,6 @@
+# Name,Type,SubType,Offset,Size
+nvs,data,nvs,0x9000,0x20000
+otadata,data,ota,0x29000,0x2000
+# Reserve 0x30000 through 0x22ffff for recovery.
+ota_0,app,ota_0,0x230000,0x600000
+ota_1,app,ota_1,0x830000,0x600000
