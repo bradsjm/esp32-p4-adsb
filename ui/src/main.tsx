@@ -1,0 +1,45 @@
+import {render} from 'preact';
+import {signal} from '@preact/signals';
+import {device,offline,notice,poll} from './api';
+import {SetupWizard} from './parts/SetupWizard';
+import {FirmwareUpdate} from './parts/FirmwareUpdate';
+import {Icon} from './parts/Icon';
+import {activity,cpu,wifi,upload} from './icons';
+import '../style.css';
+
+// Only show services included in the management build.
+const views={Status:activity,Network:wifi,System:cpu,Firmware:upload};
+// Keep the selected view while metrics refresh.
+const view=signal<keyof typeof views>('Status');
+// Format byte counts without implying unavailable hardware has zero capacity.
+function memory(n:number|null){return n===null?'—':Math.round(n/1024).toLocaleString()+' KiB'}
+// Render live readings with explicit units.
+function Rows({values}:{values:Record<string,string|number|null>}){
+  return <section>{Object.entries(values).map(([key,value])=><div class="row" key={key}><span>{key}</span><strong>{value??'—'}</strong></div>)}</section>;
+}
+// Setup takes precedence when the browser reconnects through a new origin.
+function App(){
+  // Use a single snapshot for all values in this render.
+  const d=device.value;
+  if(!d)return <main aria-live="polite">{offline.value?'No response. Retrying…':'Connecting…'}</main>;
+  // Restore the pending setup after DHCP.
+  const setup=!d.configured||!!d.stage;
+  return <main>
+    <header><Icon i={activity}/><div><strong>{d.name}</strong><p>{d.hostname}.local</p></div></header>
+    {!setup&&<nav>{(Object.keys(views) as (keyof typeof views)[]).map(key=><button aria-pressed={view.value===key} onClick={()=>view.value=key}><Icon i={views[key]}/>{key}</button>)}</nav>}
+    <h1>{setup?'Set up receiver':view.value}</h1>
+    {offline.value&&<p role="alert">Connection lost. Retrying…</p>}
+    {d.error&&<p role="alert">{d.error}</p>}
+    {notice.value&&<p role="status">{notice.value}</p>}
+    {d.trial&&<p role="status">Trial firmware. Keep the upload page open until it confirms the update.</p>}
+    {setup||view.value==='Network'?<SetupWizard info={d} finish={()=>view.value='Status'}/>:
+      view.value==='Firmware'?<FirmwareUpdate info={d}/>:
+      view.value==='System'?<>
+      <Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz','C5 firmware':d.c5,'Station MAC':d.mac,'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'Build date':d.build,'ELF SHA-256':d.elf_sha256}}/>
+      <Rows values={{'Free internal memory':memory(d.heap_free),'Minimum free':memory(d.heap_min),'Largest block':memory(d.heap_largest),'Free PSRAM':memory(d.psram_free),'Total PSRAM':memory(d.psram_total),Flash:memory(d.flash)}}/></>:
+      <><section><h2 class={offline.value||!d.ip?'':'ok'}>{offline.value?'Offline':d.ip?'WiFi connected':'Reconnecting…'}</h2><p>{d.ssid} · {d.ip??'No address'}</p></section>
+      <Rows values={{Signal:d.rssi===null?null:d.rssi+' dBm',Channel:d.channel,Uptime:d.uptime_s+' s','Free internal memory':memory(d.heap_free),Firmware:d.version+' · '+d.running,'Boot state':d.valid?'Confirmed':d.trial?'Trial':'Unknown'}}/></>}
+  </main>;
+}
+render(<App/>,document.getElementById('app')!);
+void poll();

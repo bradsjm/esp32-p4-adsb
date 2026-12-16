@@ -1,0 +1,44 @@
+import {signal} from '@preact/signals';
+
+// Shape of GET /api/info. Nullable measurements are unavailable.
+export interface Info {
+  name:string; hostname:string; ssid:string; hotspot:string; ap:boolean;
+  configured:boolean; stage:number; ip:string|null; error:string|null;
+  c5:string|null; channel:number|null; rssi:number|null; uptime_s:number;
+  heap_free:number; heap_min:number; heap_largest:number; psram_free:number; psram_total:number;
+  revision:number; cpu_mhz:number; reset_reason:number; flash:number|null; mac:string|null;
+  version:string; build:string; idf:string; running:string; previous:string|null;
+  trial:boolean; ready:boolean; valid:boolean; elf_sha256:string;
+}
+// Preserve the last snapshot during a network transition.
+export const device=signal<Info|null>(null);
+// Signal a lost connection independently of the last reported IP.
+export const offline=signal(false);
+// Suspend ordinary polling while uploading or switching networks.
+export const busy=signal(false);
+// Keep the result visible when the user changes views.
+export const notice=signal('');
+// Return the actual device error on a rejected change.
+export async function api<T>(path:string,body?:string):Promise<T>{
+  // Bound a request even in a captive browser without AbortSignal.timeout.
+  const controller=new AbortController();
+  // Allow a full WiFi scan.
+  const timer=setTimeout(()=>controller.abort(),path.endsWith('scan')?25000:5000);
+  try{
+    // Disable cached trial state.
+    const response=await fetch(path,{method:body===undefined?'GET':'POST',body,cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw Error(await response.text());
+    return await response.json();
+  }finally{clearTimeout(timer)}
+}
+// Only one refresh can be in flight, including after the tab becomes visible.
+export async function poll(){
+  if(!document.hidden&&!busy.value){
+    try{
+      // Check the busy flag again after awaiting a radio response.
+      const next=await api<Info>('/api/info');
+      if(!busy.value){device.value=next;offline.value=false}
+    }catch{offline.value=true}
+  }
+  setTimeout(poll,1000);
+}

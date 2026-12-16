@@ -146,9 +146,18 @@ static esp_err_t page(httpd_req_t *req)
         httpd_resp_set_hdr(req, "Location", network_status().ap ? "http://192.168.254.1/" : "/");
         return httpd_resp_sendstr(req, "");
     }
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (!boot_recovery() && !strcmp(req->uri, "/")) {
+        // Both addresses come from the application linker script.
+        extern const char start[] asm("_binary_index_html_gz_start");
+        // End of the raw gzip payload.
+        extern const char end[] asm("_binary_index_html_gz_end");
+        httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+        return httpd_resp_send(req, start, end - start);
+    }
     // The recovery page needs no external scripts or styles.
     extern const char recovery[] asm("_binary_recovery_html_start");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_sendstr(req, recovery);
 }
 

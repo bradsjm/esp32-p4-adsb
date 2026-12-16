@@ -1,0 +1,76 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Jonathan Bradshaw
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+/* Tokens. Each color is light-dark(<light>, <dark>); shadows put light-dark() on the color only. */
+:root{color-scheme:light dark;
+ --canvas:light-dark(#EFF1F4,#0D0F12);--panel:light-dark(#FFFFFF,#16191E);--fill:light-dark(#F3F5F8,#25282D);--fill-2:light-dark(#EBEEF2,#2D3137);
+ /* Recessed wells: progress and meter tracks, graph plots, code, and logs. */
+ --well:light-dark(#EBEEF2,#101216);
+ /* The top edge of a dark panel or summary: a faint highlight, none in light. */
+ --edge:light-dark(transparent,rgb(255 255 255/.05));
+ --text:light-dark(#1D1F23,#ECEDEF);--text-2:light-dark(#4B5059,#B9BDC4);--text-3:light-dark(#60666F,#8D939C);--text-4:light-dark(#A9AEB6,#5E646D);
+ --on-text:light-dark(#FFFFFF,#141518);
+ --line:light-dark(rgb(17 24 39/.08),rgb(255 255 255/.08));--line-strong:light-dark(rgb(17 24 39/.14),rgb(255 255 255/.14));
+ --accent:#1F63E6;--accent-hover:#1A55C8;--on-accent:#FFFFFF;
+ --accent-soft:light-dark(rgb(47 116 245/.10),rgb(47 116 245/.18));--accent-text:light-dark(#1F63E6,#7AA7F5);
+ /* Opaque selected fill: the soft accent already mixed onto the panel color, for selected and active surfaces. */
+ --accent-fill:light-dark(color-mix(in srgb,#2F74F5 10%,#FFFFFF),color-mix(in srgb,#2F74F5 18%,#16191E));
+ /* Off switch thumb: white in light, gray in dark so it does not look like a hole in the track. */
+ --thumb:light-dark(#FFFFFF,#8D939C);
+ --ok:#2FA35A;--warn:#E59A0B;--bad:#E0453A;
+ --ok-text:light-dark(#1B7A41,#5CC487);--warn-text:light-dark(#8A5A00,#E59A0B);--bad-text:light-dark(#C4362C,#FF7B70);
+ /* Signal colors for non-text graphics only: telemetry lines and fills (data), and active heating (heat). */
+ --data:light-dark(#1B9BC0,#4CC3E0);--heat:light-dark(#E8662A,#FF8A4C);
+ --ok-soft:light-dark(rgb(47 163 90/.10),rgb(47 163 90/.16));--warn-soft:light-dark(rgb(229 154 11/.10),rgb(229 154 11/.16));--bad-soft:light-dark(rgb(224 69 58/.10),rgb(224 69 58/.16));
+ --shadow-1:0 1px 2px light-dark(rgb(17 24 39/.05),transparent);--shadow-pop:0 12px 32px light-dark(rgb(17 24 39/.16),rgb(0 0 0/.5));
+ --r-sm:4px;--r-md:6px;--r-lg:8px;--r-xl:12px;
+ --glow:transparent;
+ --face:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,Roboto,"Noto Sans","PingFang SC","Microsoft YaHei",sans-serif;
+ --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+ font:15px/1.5 var(--face);accent-color:var(--accent)}
+:root:has(>head>meta[name=color-scheme][content=dark]){color-scheme:dark}
+:root:has(>head>meta[name=color-scheme][content=light]){color-scheme:light}
+/* Older captive-portal web views without light-dark() get the plain light palette. */
+@supports not (color:light-dark(#000,#fff)){:root{color-scheme:light;
+ --canvas:#EFF1F4;--panel:#FFFFFF;--fill:#F3F5F8;--fill-2:#EBEEF2;--well:#EBEEF2;--edge:transparent;
+ --text:#1D1F23;--text-2:#4B5059;--text-3:#60666F;--text-4:#A9AEB6;--on-text:#FFFFFF;
+ --line:rgb(17 24 39/.08);--line-strong:rgb(17 24 39/.14);
+ --thumb:#FFFFFF;--accent-soft:rgb(47 116 245/.10);--accent-text:#1F63E6;--accent-fill:#EAF1FE;
+ --ok-text:#1B7A41;--warn-text:#8A5A00;--bad-text:#C4362C;--data:#1B9BC0;--heat:#E8662A;
+ --ok-soft:rgb(47 163 90/.10);--warn-soft:rgb(229 154 11/.10);--bad-soft:rgb(224 69 58/.10);
+ --shadow-1:0 1px 2px rgb(17 24 39/.05);--shadow-pop:0 12px 32px rgb(17 24 39/.16)}}
+/* Base elements, focus ring and helpers. The focus ring is a solid 2px accent outline, so it stays visible on a phone. */
+*{box-sizing:border-box}
+/* Touch shows the :active fill of a control, so the browser tap highlight would draw a second press mark. */
+html{-webkit-tap-highlight-color:transparent}
+/* The page body. On a phone its bottom padding clears the fixed tab bar plus 40px, so the last content of a page can scroll
+   above an action toast that sits 8px over the tab bar (#toast). The fallback is the 85px tab bar at 375px. */
+body{margin:0;background:var(--canvas);color:var(--text);min-height:100vh;padding-bottom:calc(var(--tabs-h,calc(85px + env(safe-area-inset-bottom))) + 40px)}
+h1,h2,h3,p{margin:0}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+main{max-width:680px;margin:auto;padding:24px 16px;overflow-wrap:anywhere}
+header,nav,footer,button,.row{display:flex;align-items:center;gap:12px}
+header>.ic{width:36px;height:36px;color:var(--accent-text)}
+h1{font-size:26px;letter-spacing:-.03em;margin:24px 0 16px}
+h2{font-size:18px;margin-bottom:6px}
+p{color:var(--text-2)}
+section,fieldset,[role=alert],p[role=status]{background:var(--panel);padding:18px;border-radius:18px;box-shadow:var(--shadow-1);border:1px solid var(--line);margin:14px 0;min-width:0}
+[role=alert]{color:var(--bad-text)}.ok{color:var(--ok-text)}
+button,input{min-height:44px;border-radius:12px;border:1px solid var(--line-strong);background:var(--fill);padding:8px 14px;max-width:100%}
+button{cursor:pointer;justify-content:center;gap:6px;font-weight:600}
+button:disabled{opacity:.55;cursor:default}
+.primary{color:var(--on-accent);background:var(--accent)}
+button[aria-pressed=true]{color:var(--accent-text);background:var(--accent-fill)}
+a{color:var(--accent-text)}
+nav{margin-top:20px;gap:4px;padding:4px;border-radius:16px;background:var(--panel)}
+nav button{flex:1;border:0;background:transparent;padding:8px 2px}
+.row{min-height:46px;justify-content:space-between;gap:16px;width:100%;font-variant-numeric:tabular-nums}
+.row+.row{border-top:1px solid var(--line)}.row>span{color:var(--text-2);flex-shrink:0;max-width:50%}.row>strong{text-align:right}
+footer{justify-content:flex-end;margin-top:16px}
+label,input,progress{display:block;width:100%}label,fieldset>button{margin:14px 0}input{margin-top:6px}
+section fieldset{padding:0;border:none;box-shadow:none}
+@media(max-width:540px){nav button{flex-direction:column;font-size:12px;gap:3px}main{padding:16px 10px}}
