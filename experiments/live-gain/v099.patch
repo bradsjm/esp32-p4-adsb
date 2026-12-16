@@ -1,5 +1,5 @@
 diff --git a/src/esp_rtl_sdr.cpp b/src/esp_rtl_sdr.cpp
-index 36d7d97..19e3b6b 100644
+index 36d7d97..810ff27 100644
 --- a/src/esp_rtl_sdr.cpp
 +++ b/src/esp_rtl_sdr.cpp
 @@ -471,6 +471,10 @@ struct esp_rtl_sdr_handle {
@@ -72,7 +72,7 @@ index 36d7d97..19e3b6b 100644
          ret = alloc_bulk_pool(handle, static_cast<uint32_t>(handle->cfg.transfer_count),
                                static_cast<uint32_t>(handle->cfg.transfer_bytes));
          if (ret != ESP_OK) {
-@@ -7153,6 +7174,36 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+@@ -7153,6 +7174,38 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
      const auto live_batch = [&] {
          return h->streaming && !h->device_gone && !h->destroying && h->control_mailbox.current(batch);
      };
@@ -87,10 +87,12 @@ index 36d7d97..19e3b6b 100644
 +            RtlMetricsGuard guard(h->metrics_mux);
 +            h->gain_writing = true;
 +        }
-+        // Keep the original register sequence and retry policy for this comparison.
++        // Reopen the tuner path with the existing V3 write and settle read.
++        esp_err_t result = run_records(h, kBlogV3TunerRepeaterOn, std::size(kBlogV3TunerRepeaterOn));
++        // Publish the programmed step only after the original three writes succeed.
 +        int applied = 0;
-+        // Use the mailbox snapshot, never the latest requested value.
-+        esp_err_t result = apply_r820t2_gain_records(h, batch.get(rtl_control::Kind::Gain).value, &applied);
++        if (result == ESP_OK && live_batch())
++            result = apply_r820t2_gain_records(h, batch.get(rtl_control::Kind::Gain).value, &applied);
 +        if (!live_batch() || h->ep_stall_recover) result = ESP_RTL_SDR_ERR_USB;
 +        if (!h->control_mailbox.finish(batch, batch.mask)) result = ESP_RTL_SDR_ERR_NOT_STREAMING;
 +        if (result == ESP_OK) {

@@ -1,6 +1,6 @@
 # ESP32-P4 software autogain — technical design
 
-Revision 1.1 · 2026-12-16 · Bench qualification required before deployment
+Revision 1.2 · 2026-12-16 · Bench qualification required before deployment
 
 ## 1. Scope and reference
 
@@ -83,3 +83,57 @@ In the five-second `AGC` report, `gain`, `target` and `next` are confirmed, requ
 - **Rollback.** Restored and verified the original 831,952-byte application at `0x110000` (SHA-256 `189c18a916bd7ab24e0fed83f8429af45c0cd009e3428820a8dc450dd17209df`). After RAM provisioning, the original probe reported 40.2 dB, channel 36, four Beast records sent and none lost at 115.66 s. The new readsb socket on port 30004 showed 78 bytes in four data segments. This confirms transport, not per-message decoding at the server.
 
 Before deployment, verify settling with a controlled RF input, exercise real fault and detach paths, and compare fixed versus automatic reception outdoors. The two short indoor runs sampled different traffic. Do not compare their raw frame totals as a sensitivity test. Keep the live receiver at fixed gain until stable reception and acceptable interruption rates are demonstrated.
+
+## 8. Gain changes during continuous capture — 2026-12-16
+
+**Bench result: keep USB transfers active. Do not deploy this patch with the current gain adapter.** The [standalone experiment](../experiments/live-gain/) has no decoder, Wi-Fi or Beast sender. Section 4 still applies to the existing receiver. The experiment deliberately skips `ACQ_CONTROL` on successful manual steps. The existing `gain_accept()` would wait for that flag and time out.
+
+### Driver change
+
+The [upstream sideband path](https://github.com/hardcoreerik/esp-rtl-sdr/blob/f24844cf579fab1b74137edc80901f1c502cc478/src/esp_rtl_sdr.cpp#L7147-L7207) drains the outstanding transfers, programs the tuner, resets the FIFO and starts a new acquisition epoch. Bypassing the drain and reset alone failed on the first 40.2 → 42.1 dB step. The device stalled the register `0x05` write on all three passes. The probe stopped delivery. This failure was distinct from four earlier endpoint-zero stalls during enumeration and setup.
+
+The [bench patch](../experiments/live-gain/v099.patch) runs the driver's `kBlogV3TunerRepeaterOn` write and settle read before each live gain change. It then uses the original `0x05`, `0x07`, `0x0c` sequence. The first switch to manual mode, frequency changes, sample-rate changes and mixed requests retain the original path. Only isolated manual V3 gain changes at 1090 MHz, 2.4 MS/s with extended callback delivery qualify. The delivery task owns control. Bulk completions continue on the USB client task. The patch marks slots observed during a write as uncertain and publishes the new gain under the same short lock. A failed write does not confirm a new label. This single-run probe has no recovery loop.
+
+### Measurements
+
+Each run excluded 300 warmup blocks. It measured 2,048 fixed blocks before and after 64 changes of 96 blocks each. Each block contains 8,192 CU8 pairs. The sequence was 40.2 → 42.1 → 40.2 → 49.6 → 40.2 → 37.2 → 49.6 → 48.0 → 40.2 dB, repeated eight times. Values are nominal tuner settings.
+
+| Measurement | RTL2832U counter | Indoor RF |
+|---|---:|---:|
+| Confirmed gain changes | 64/64 | 64/64 |
+| Sequence, epoch or sample-index breaks | 0 | 0 |
+| Counter mismatches in 167,772,160 bytes | 0 | Not applicable |
+| USB errors, timeouts, short transfers, overruns and drops | 0 | 0 |
+| Blocks marked uncertain during writes | 193 | 192 |
+| Maximum interval between observed USB completions | 3.463 ms | 3.462 ms |
+| Maximum interval between application callbacks | 16.401 ms | 11.743 ms |
+| Samples/s before / during / after changes | 2,399,995 / 2,399,990 / 2,399,990 | 2,399,987 / 2,399,991 / 2,399,990 |
+
+The counter repeats every 256 bytes. Sequence and sample-index checks detect missing host deliveries but cannot prove that the dongle never lost a multiple of 256 bytes. Rates use completion timestamps, not a calibrated RF clock. The result excludes a recurring interruption of the previous magnitude. It does not establish lossless operation under full load.
+
+For each RF step, compare mean `(I−128)² + (Q−128)²` in the first eight matching blocks with the mean in matching blocks 33–64. The first block differed by at most 2.86%; all eight differed by at most 3.24%. Four blocks preceded the first matching label in each RF window. This is not a measurement of analog settling time. A 3.413 ms average can hide short clipping events. Ambient signals, including aircraft, were uncontrolled. Keep the six-block guard until a controlled signal test checks clipping and frame recovery.
+
+### Integration decision and priorities
+
+1. **Bound delayed delivery first.** Six [driver slots](https://github.com/hardcoreerik/esp-rtl-sdr/blob/f24844cf579fab1b74137edc80901f1c502cc478/src/esp_rtl_sdr.cpp#L81) hold at most 20.48 ms of samples if empty. A single 25 ms retry delay already exceeds that. Test the live path with DSP and 5 GHz traffic, instrument queue occupancy and force a failed write. Stop on uncertain control rather than retrying while the delivery queue fills.
+2. **Reduce tuner transactions.** The [gain ladder](https://github.com/hardcoreerik/esp-rtl-sdr/blob/f24844cf579fab1b74137edc80901f1c502cc478/private/gain_r820t2.hpp) changes just one of `0x05` and `0x07` on 27 of 28 adjacent steps. `0x0c` is constant in this manual sequence. Compare writes against the driver's valid register shadow. Keep the repeater sequence. Force full programming after startup, reinitialization, uncertain state or a failed write. This is an opportunity, not a measured speedup.
+3. **Measure reception independently of CPU load.** Compare the V3 boot filter with explicit 2.4 MHz and 1.8 MHz [bandwidth plans](https://github.com/hardcoreerik/esp-rtl-sdr/blob/f24844cf579fab1b74137edc80901f1c502cc478/private/measured_tuner_bandwidth.hpp#L52-L102) at fixed sample rate and gain. Each plan also changes the intermediate frequency. Use the complete driver transaction and a new epoch, not individual filter writes. Compare CRC-valid DF17/18, weak-signal recovery and clipping against a simultaneous reference. Do not infer better sensitivity from lower noise power.
+4. **Remove duplicate work before changing buffer ownership.** The qualification callback scans every CU8 pair for diagnostic power before the decoder scans the data again. Sample diagnostics less often or accumulate them in the existing DSP pass. The driver also copies USB data into a slot before the probe copies it into its DSP queue. Avoid passing a borrowed pointer beyond the callback. Only consider changing ownership if profiling shows copies are limiting throughput.
+
+A future adapter must distinguish gain changes from clock resets. Require a fresh successful write identifier, including at zero gain. Discard pending decoder overlap and exclude transitional samples from gain decisions and output. Advance the 12 MHz clock by five ticks per observed pair, **including excluded samples**, only while continuity holds. Preserve the Beast connection only on that path. Apply TIME-03 on actual or unknown loss. Test this with timestamped frames before enabling network output.
+
+### Reproduction and rollback
+
+Use ESP-IDF 5.5.4 and a clean `esp_rtl_sdr` component at `f24844cf579fab1b74137edc80901f1c502cc478`. Apply `experiments/live-gain/v099.patch` from the component root with `git apply`. It already includes the alternate PID, sequence and counter changes. Do not stack `rtl2832.patch` on top. From `experiments/live-gain`, use fresh build and configuration paths for each variant:
+
+```sh
+export IDF_TARGET=esp32p4 IDF_COMPONENT_MANAGER=0
+idf.py -B build-counter -D SDKCONFIG="$PWD/config-counter" -D EXTRA_COMPONENT_DIRS="$COMPONENTS" build
+idf.py -B build-rf -D SDKCONFIG="$PWD/config-rf" -D EXTRA_COMPONENT_DIRS="$COMPONENTS" -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.rf' build
+```
+
+Set `COMPONENTS` to the absolute parent of `esp_rtl_sdr`. Verify `CONFIG_ADSB_COUNTER_SOAK` is enabled only in the counter build. Capture UART at 115200 baud. Require steps 0–65 and `RX result`. `wait` counts blocks before the new label, not elapsed write time. `ref` and `early` report linear power multiplied by 100. No conclusion is valid after a timeout, a missing window or a nonzero error count.
+
+A temporary C++17 check with undefined-behavior instrumentation exercised the actual gain branch and mailbox with simulated I/O across 393,216 mask, eligibility and failure combinations. It checked control routing and label publication, not physical concurrency. Both builds succeeded. Applying the patch to the clean source reproduced the compiled driver byte-for-byte. Independent review was unavailable because the provider exhausted its quota. The bench code received self-review only.
+
+The original 831,952-byte application was backed up and verified before testing. Only the application at `0x110000` was replaced. The original SHA-256 `189c18a916bd7ab24e0fed83f8429af45c0cd009e3428820a8dc450dd17209df` was restored and flash verification passed. The receiver returned to fixed 40.2 dB and channel 36.
