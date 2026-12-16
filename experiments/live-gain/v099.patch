@@ -1,0 +1,111 @@
+diff --git a/src/esp_rtl_sdr.cpp b/src/esp_rtl_sdr.cpp
+index 36d7d97..19e3b6b 100644
+--- a/src/esp_rtl_sdr.cpp
++++ b/src/esp_rtl_sdr.cpp
+@@ -471,6 +471,10 @@ struct esp_rtl_sdr_handle {
+     /** True while apply_pending_retune() runs (delivery or app task). */
+     std::atomic<bool> retune_busy{false};
+     std::atomic<bool> ep0_sideband_busy{false}; /* shared retune/sideband EP0 window */
++#if CONFIG_ADSB_LIVE_GAIN_SPIKE
++    // Protect the bench label and transition marker with metrics_mux.
++    bool gain_writing = false;
++#endif
+     std::atomic<bool> control_configuration_certain{false}; // includes legacy delivery
+     bool rate_configuration_certain = false; // EP0/start owner only
+
+@@ -2496,8 +2500,11 @@ static void bulk_cb(usb_transfer_t *xfer)
+         }
+     }
+     if (xfer->status == USB_TRANSFER_STATUS_TIMED_OUT) ++h->progress.timeout_completion;
++    // Number every completion so a failed URB or missing slot leaves a gap.
++    uint32_t completion_sequence;
+     {
+         RtlMetricsGuard guard(h->metrics_mux);
++        completion_sequence = ++h->iq_sequence;
+         h->usb_xfer_count++;
+         if (xfer->status == USB_TRANSFER_STATUS_TIMED_OUT) {
+             h->usb_timeouts++;
+@@ -2559,14 +2566,17 @@ static void bulk_cb(usb_transfer_t *xfer)
+             slot->pull_generation = h->pull_generation.load(std::memory_order_acquire);
+             slot->host_timestamp_us = esp_timer_get_time();
+             slot->device_id = h->logical_index;
+-            slot->gain_tenth_db = h->gain_tenth_db;
+             slot->bandwidth_hz = h->sample_rate_sps;
+             slot->flags = certain ? ESP_RTL_SDR_IQ_FLAG_NONE : ESP_RTL_SDR_IQ_FLAG_CONTROL_UNCERTAIN;
+             if (n != static_cast<size_t>(h->bulk_len))
+                 slot->flags |= ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER;
+             {
+                 RtlMetricsGuard guard(h->metrics_mux);
+-                slot->sequence = ++h->iq_sequence;
++                slot->gain_tenth_db = h->gain_tenth_db;
++#if CONFIG_ADSB_LIVE_GAIN_SPIKE
++                if (h->gain_writing) slot->flags |= ESP_RTL_SDR_IQ_FLAG_CONTROL_UNCERTAIN;
++#endif
++                slot->sequence = completion_sequence;
+                 if (n != static_cast<size_t>(h->bulk_len)) ++h->metrics.short_transfers;
+                 h->last_xfer_timestamp_us = slot->host_timestamp_us;
+             }
+@@ -3904,8 +3914,14 @@ static RtlProfileId identify_profile(esp_rtl_sdr_handle *h, usb_device_handle_t
+     str_desc_ascii(info->str_desc_product, prod, sizeof(prod));
+     str_desc_ascii(info->str_desc_serial_num, ser, sizeof(ser));
+
++    ESP_LOGI(TAG, "USB descriptor %04x:%04x class=%u speed=%u", dd->idVendor, dd->idProduct, dd->bDeviceClass, (unsigned)info->speed);
+     RtlProfileProbeResult probe{};
+     RtlProfileId profile = rtl_profile_from_descriptors(dd->idVendor, dd->idProduct, mfg, prod);
++    // Accept the alternate Realtek PID only after a positive tuner ID read.
++    if (dd->idVendor == kVid && dd->idProduct == 0x2832) {
++        (void)probe_blog_v3_tuner(h, dev, &probe);
++        if (rtl_profile_v3_probe_matches(probe)) profile = RtlProfileId::BlogV3;
++    }
+     if (profile == RtlProfileId::Unknown && dd->idVendor == kVid && dd->idProduct == kPid) {
+         /* ctrl_submit_device pumps client events when probing from client_task. */
+         (void)probe_blog_v3_tuner(h, dev, &probe);
+@@ -5511,6 +5527,11 @@ esp_err_t esp_rtl_sdr_start(esp_rtl_sdr_handle_t handle,
+                 break;
+             }
+         }
++#if CONFIG_ADSB_COUNTER_SOAK
++        // Select the RTL2832U incrementing byte pattern before queuing transfers.
++        ret = run_record(handle, measured_v4_demod_reg_write(0x19, 0x03), false);
++        if (ret != ESP_OK) break;
++#endif
+         ret = alloc_bulk_pool(handle, static_cast<uint32_t>(handle->cfg.transfer_count),
+                               static_cast<uint32_t>(handle->cfg.transfer_bytes));
+         if (ret != ESP_OK) {
+@@ -7153,6 +7174,36 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+     const auto live_batch = [&] {
+         return h->streaming && !h->device_gone && !h->destroying && h->control_mailbox.current(batch);
+     };
++#if CONFIG_ADSB_LIVE_GAIN_SPIKE
++    // Only an isolated V3 manual-to-manual write may overlap bulk submissions.
++    if (batch.mask == rtl_control::bit(rtl_control::Kind::Gain) && h->profile == RtlProfileId::BlogV3 &&
++        h->frequency_hz == 1090000000 && h->sample_rate_sps == 2400000 && h->acquisition &&
++        h->cfg.delivery_mode == ESP_RTL_SDR_DELIVERY_CALLBACK && h->control_configuration_certain &&
++        h->gain_mode == ESP_RTL_SDR_GAIN_MODE_MANUAL && !h->pause_resubmit && live_batch()) {
++        {
++            // Mark overlapping deliveries without holding a lock during USB operations.
++            RtlMetricsGuard guard(h->metrics_mux);
++            h->gain_writing = true;
++        }
++        // Keep the original register sequence and retry policy for this comparison.
++        int applied = 0;
++        // Use the mailbox snapshot, never the latest requested value.
++        esp_err_t result = apply_r820t2_gain_records(h, batch.get(rtl_control::Kind::Gain).value, &applied);
++        if (!live_batch() || h->ep_stall_recover) result = ESP_RTL_SDR_ERR_USB;
++        if (!h->control_mailbox.finish(batch, batch.mask)) result = ESP_RTL_SDR_ERR_NOT_STREAMING;
++        if (result == ESP_OK) {
++            // Publish the programmed label, not a claim about RF settling.
++            RtlMetricsGuard guard(h->metrics_mux);
++            h->gain_tenth_db = applied;
++            h->gain_writing = false;
++        } else if (h->streaming && !h->device_gone) {
++            h->control_configuration_certain = false;
++            bulk_stream_fault(h, result, "bench gain write", ESP_RTL_SDR_TRANSPORT_FAULT_COMPLETION);
++        }
++        h->ep0_sideband_busy = false;
++        return result;
++    }
++#endif
+     if (!bulk_pause_and_drain(h)) {
+         // No flag restoration: only unconsumed, unsuperseded revisions survive.
+         (void)h->control_mailbox.finish(batch, 0);
