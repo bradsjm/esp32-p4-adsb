@@ -1,0 +1,261 @@
+diff --git a/spikes/hardware-qualification/main/CMakeLists.txt b/spikes/hardware-qualification/main/CMakeLists.txt
+index fdc15d8..d03a605 100644
+--- a/spikes/hardware-qualification/main/CMakeLists.txt
++++ b/spikes/hardware-qualification/main/CMakeLists.txt
+@@ -3,6 +3,12 @@ if(SOAK)
+     target_compile_definitions(${COMPONENT_LIB} PRIVATE PROBE_WIFI=1)
+     if(NOT CONFIG_ADSB_COUNTER_SOAK)
+         target_compile_definitions(${COMPONENT_LIB} PRIVATE PROBE_DECODE=1)
++        set(ag "${CMAKE_CURRENT_LIST_DIR}/../../../components/autogain")
++        target_include_directories(${COMPONENT_LIB} PRIVATE "${ag}")
++        target_sources(${COMPONENT_LIB} PRIVATE "${ag}/autogain.c" "${ag}/gain_radio.c")
++        if(CONFIG_P4_GAIN_AUTO AND NOT "${CONFIG_BEAST_HOST}" STREQUAL "")
++            message(FATAL_ERROR "Automatic gain requires an empty Beast host for bench testing")
++        endif()
+         target_sources(${COMPONENT_LIB} PRIVATE "modes.c" "decode.c" "feed.c" "beast.c")
+         target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_ringbuf)
+     endif()
+diff --git a/spikes/hardware-qualification/main/Kconfig.projbuild b/spikes/hardware-qualification/main/Kconfig.projbuild
+index d0fc653..a5c1026 100644
+--- a/spikes/hardware-qualification/main/Kconfig.projbuild
++++ b/spikes/hardware-qualification/main/Kconfig.projbuild
+@@ -2,6 +2,24 @@ config ADSB_COUNTER_SOAK
+     bool "Run the RTL counter and C5 bench test"
+     default n
+
++choice P4_GAIN_MODE
++    prompt "Tuner gain"
++    depends on !ADSB_COUNTER_SOAK
++    default P4_GAIN_FIXED
++
++config P4_GAIN_FIXED
++    bool "Fixed at 40.2 dB"
++
++config P4_GAIN_SHADOW
++    bool "Report recommendations at fixed gain"
++
++config P4_GAIN_AUTO
++    bool "Adjust automatically (isolated bench only)"
++    help
++        Each gain change interrupts capture. Disable Beast output for this test.
++
++endchoice
++
+ config BEAST_HOST
+     string "Ultrafeeder IPv4 address (leave blank to disable output)"
+     default ""
+diff --git a/spikes/hardware-qualification/main/decode.c b/spikes/hardware-qualification/main/decode.c
+index e5cd686..04cc898 100644
+--- a/spikes/hardware-qualification/main/decode.c
++++ b/spikes/hardware-qualification/main/decode.c
+@@ -10,17 +10,14 @@
+ #include "decode.h"
+ #include "feed.h"
+ #include "modes.h"
++#include "gain_radio.h"
+
+ // Buffer only complete, unflagged 16 KiB transfers.
+ typedef struct __attribute__((packed, aligned(4))) {
+     // Keep 64-bit time on the queue's four-byte alignment.
+     uint64_t first;
+-    // Preserve the original driver sequence across application drops.
+-    uint32_t sequence;
+-    // Mark a new clock epoch even if its first index happens to match.
+-    uint32_t restart;
+-    // Identify queued blocks that predate a hardware discontinuity.
+-    unsigned generation;
++    // Keep known losses distinct from Beast clock changes.
++    unsigned segment, generation;
+     // Hold borrowed data until the worker releases the item.
+     uint8_t iq[16384];
+ } transfer_t;
+@@ -49,17 +46,13 @@ static void decode_task(void *arg)
+ {
+     // Keep the sliding window off the worker stack.
+     static modes_t decoder;
+-    // Seed the consumer from the first published block after settling.
+-    uint32_t expected = 0;
+-    // Sequence zero also occurs at wrap and cannot serve as a sentinel.
+-    bool active = false;
+     for (;;) {
+         // A no-split queue always yields one complete transfer.
+         size_t bytes;
+         // Block only the worker while waiting for USB input.
+         transfer_t *item = xRingbufferReceive(queue, &bytes, portMAX_DELAY);
+         if (!item) continue;
+-        if (item->restart || item->first != decoder.received || (active && item->sequence != expected)) {
++        if (item->generation != decoding || item->first != decoder.received) {
+             // Drain complete short frames without joining across missing samples.
+             modes_feed(&decoder, NULL, 0, count_frame);
+             modes_reset(&decoder);
+@@ -67,10 +60,9 @@ static void decode_task(void *arg)
+             gaps++;
+         }
+         decoding = item->generation;
+-        active = true;
+-        expected = item->sequence + 1;
+         // Measure elapsed decode time including interruptions.
+         const int64_t start = esp_timer_get_time();
++        gain_observe(item->iq, item->segment);
+         modes_feed(&decoder, item->iq, sizeof(item->iq) / 2, count_frame);
+         // Track the worst block against the 3413 microsecond delivery period.
+         const unsigned elapsed = esp_timer_get_time() - start;
+@@ -94,49 +86,23 @@ bool decode_start(void)
+ }
+
+ // Drop on overload rather than blocking the USB task or retaining its pointer.
+-void decode_submit(const esp_rtl_sdr_iq_block_t *block)
++void decode_submit(const esp_rtl_sdr_iq_block_t *block, const esp_rtl_sdr_sample_meta_t *meta)
+ {
+-    // Only the serial delivery callback updates the capture timeline.
+-    static uint64_t next;
+-    // Track driver loss separately from a known application queue drop.
+-    static uint32_t expected;
+-    // Retain a pending restart until the worker can receive it.
+-    static bool settled, restart;
+-    // Invalidate output immediately, even if no subsequent transfer arrives.
+-    static unsigned generation;
+-    // Reject uncertain data before selecting the settling block.
+-    const bool usable = !block->flags && block->gain_tenth_db == 402 &&
+-                        block->bytes == sizeof(((transfer_t *)0)->iq);
+-    if (!settled) {
+-        if (usable) {
+-            settled = true;
+-            expected = block->sequence + 1;
+-        }
+-        return;
+-    }
+-    if (!usable || block->sequence != expected) {
+-        next = 0;
+-        if (!restart) generation = feed_restart();
+-        restart = true;
+-    }
+-    expected = block->sequence + 1;
+-    if (!usable) { dropped++; return; }
+-    // Count valid pairs even when there is no space for their payload.
+-    const uint64_t first = next;
+-    next += block->bytes / 2;
++    // Only the gain gate can authorize a block and assign its clock.
++    gain_stamp_t stamp;
++    if (!gain_accept(block, meta, &stamp)) return;
+     // Acquire a writable item directly in the queue.
+     void *slot;
+     if (xRingbufferSendAcquire(queue, &slot, sizeof(transfer_t), 0) != pdTRUE) {
++        gain_drop();
+         dropped++;
+         return;
+     }
+     // Publish only after copying the sequence and all CU8 bytes.
+     transfer_t *item = slot;
+-    item->sequence = block->sequence;
+-    item->first = first;
+-    item->restart = restart;
+-    item->generation = generation;
+-    restart = false;
++    item->first = stamp.first;
++    item->generation = stamp.generation;
++    item->segment = stamp.segment;
+     memcpy(item->iq, block->data, sizeof(item->iq));
+     xRingbufferSendComplete(queue, item);
+ }
+@@ -146,5 +112,6 @@ void decode_report(void)
+ {
+     printf("DSP blocks=%u dropped=%u gaps=%u frames=%u df17_18=%u peak_us=%u mean_us=%u\n",
+            consumed, dropped, gaps, frames, broadcasts, peak_us, mean_us);
++    gain_report();
+     feed_report();
+ }
+diff --git a/spikes/hardware-qualification/main/decode.h b/spikes/hardware-qualification/main/decode.h
+index 77b7413..79df939 100644
+--- a/spikes/hardware-qualification/main/decode.h
++++ b/spikes/hardware-qualification/main/decode.h
+@@ -1,10 +1,10 @@
+ #pragma once
+ #include <stdbool.h>
+-#include "esp_rtl_sdr.h"
++#include "esp_rtl_sdr_acquisition.h"
+
+ // Allocate the RF bench queue before the first transfer.
+ bool decode_start(void);
+ // Copy one borrowed transfer without waiting for the decoder.
+-void decode_submit(const esp_rtl_sdr_iq_block_t *block);
++void decode_submit(const esp_rtl_sdr_iq_block_t *block, const esp_rtl_sdr_sample_meta_t *meta);
+ // Report decoded counts without printing aircraft data.
+ void decode_report(void);
+diff --git a/spikes/hardware-qualification/main/probe.c b/spikes/hardware-qualification/main/probe.c
+index 5050e01..6985b13 100644
+--- a/spikes/hardware-qualification/main/probe.c
++++ b/spikes/hardware-qualification/main/probe.c
+@@ -11,7 +11,7 @@
+
+ #if PROBE_DECODE
+ #include "decode.h"
+-#include "feed.h"
++#include "gain_radio.h"
+ #endif
+
+ // Keep application counters independent of the driver's own statistics.
+@@ -52,7 +52,18 @@ static void receive(esp_rtl_sdr_event_t event, const void *payload, void *contex
+ {
+ #if PROBE_DECODE
+     // The single-stream RF probe does not restart a detached receiver.
+-    if (event == ESP_RTL_SDR_EVT_DISCONNECTED) feed_stop();
++    if (event == ESP_RTL_SDR_EVT_DISCONNECTED) gain_stop();
++    // The pinned driver emits legacy labels then extended metadata for each slot.
++    static esp_rtl_sdr_iq_block_t label;
++    if (event == ESP_RTL_SDR_EVT_IQ_BLOCK_EX) {
++        // Borrow only the current extended event's data pointer.
++        const esp_rtl_sdr_iq_block_ex_t *ex = payload;
++        // Preserve the original length and flags for short-transfer rejection.
++        esp_rtl_sdr_iq_block_t current = label;
++        current.data = ex->data;
++        decode_submit(&current, &ex->metadata);
++        return;
++    }
+ #endif
+     if (event != ESP_RTL_SDR_EVT_IQ_BLOCK) return;
+     // The callback view is valid only for this invocation.
+@@ -60,7 +71,8 @@ static void receive(esp_rtl_sdr_event_t event, const void *payload, void *contex
+     // Measure callback spacing independently of DSP execution time.
+     const int64_t now = esp_timer_get_time();
+ #if PROBE_DECODE
+-    decode_submit(block);
++    label = *block;
++    label.data = NULL;
+ #endif
+     // One 16 KiB block fits in a 32-bit sum.
+     uint32_t power = 0;
+@@ -170,6 +182,9 @@ void app_main(void)
+     // Print only the valid entries.
+     for (size_t index = 0; index < count && index < 48; index++) printf(" %d", gains[index]);
+     printf("\n");
++#if PROBE_DECODE
++    if (err != ESP_OK || !gain_prepare(radio, gains, count)) { printf("GAIN setup failed\n"); return; }
++#endif
+     for (;;) {
+         // Reset the counters only after the previous stream stopped.
+         portENTER_CRITICAL(&lock);
+@@ -184,7 +199,9 @@ void app_main(void)
+         err = esp_rtl_sdr_start(radio, &stream);
+         printf("START requested=%lu err=%x\n", (unsigned long)rates[selection], err);
+         if (err != ESP_OK) return;
+-#if !CONFIG_ADSB_COUNTER_SOAK
++#if PROBE_DECODE
++        if (!gain_start()) { printf("GAIN task failed\n"); return; }
++#elif !CONFIG_ADSB_COUNTER_SOAK
+         printf("GAIN request402 err=%x\n", esp_rtl_sdr_set_tuner_gain(radio, 402));
+ #endif
+         // Compare each delivery window against the preceding snapshot.
+@@ -205,10 +222,10 @@ void app_main(void)
+             const uint64_t samples = (cur.bytes - prev.bytes) / 2;
+             // Exclude startup and stalled windows from rate calculations.
+             const int64_t us = cur.last_us - prev.last_us;
+-            // Query the last reported tuner gain.
++            // This getter reports requests, not confirmed gain.
+             int gain = -1;
+             esp_rtl_sdr_get_tuner_gain(radio, &gain);
+-            printf("RX err=%x ms=%lu hz=%lu rate=%lu gain=%d bytes=%llu blocks=%lu sps=%llu "
++            printf("RX err=%x ms=%lu hz=%lu rate=%lu requested_gain=%d bytes=%llu blocks=%lu sps=%llu "
+                    "over=%lu drop=%lu short=%lu breaks=%lu flags=%lu max_us=%lld cycles100=%llu "
+                    "power=%llu stats=%x usb_errors=%lu timeouts=%lu internal=%zu last=%lx\n", err, (unsigned long)m.uptime_ms,
+                    (unsigned long)m.frequency_hz, (unsigned long)m.sample_rate_sps, gain, cur.bytes,

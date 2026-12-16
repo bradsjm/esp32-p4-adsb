@@ -1,6 +1,6 @@
 # ESP32-P4 software autogain — technical design
 
-Revision 1.0 · 2026-12-16 · Bench qualification required before deployment
+Revision 1.1 · 2026-12-16 · Bench qualification required before deployment
 
 ## 1. Scope and reference
 
@@ -22,7 +22,7 @@ A USB callback must not wait for the DSP or submit a control transfer. Transfer 
 
 ## 3. Measurement and policy
 
-For each byte pair, normalize each component as `(byte − 127.5) / 127.5`. Use the readsb magnitude `round(65535 × min(1, sqrt(I² + Q²)))`. Fold symmetric input values into a 128 × 128 table of 16-bit magnitudes (32 KiB internal RAM). Build it before capture. No floating point is needed per sample.
+For each byte pair, normalize each component as `(byte − 127.5) / 127.5`. Use the readsb magnitude `round(65535 × min(1, sqrt(I² + Q²)))`. Reflect symmetric input values into a 256 × 256 table of 16-bit magnitudes (128 KiB internal RAM in shadow and automatic builds). Index it with one aligned, alias-safe 16-bit read from the decoder queue. The folded 32 KiB table exceeded the timing target. Build the table before capture. No floating point is needed per sample.
 
 Sum 56 magnitudes in 32 bits (maximum 3,669,960). Carry an incomplete window across contiguous transfers. At 21,429 complete windows (1,200,024 complex samples, 500.01 ms), evaluate the following counters. Keep strict comparisons at equality.
 
@@ -43,7 +43,7 @@ Clear the quiet timer on a reduction, increase or loss of continuity. Count only
 
 ## 4. Application and failure handling
 
-The [v0.99 API](https://github.com/hardcoreerik/esp-rtl-sdr/blob/v0.99/docs/API.md) accepts asynchronous control requests. Neither `ESP_OK` nor a requested-value getter confirms application. The [pinned implementation](https://github.com/hardcoreerik/esp-rtl-sdr/blob/f24844cf579fab1b74137edc80901f1c502cc478/src/esp_rtl_sdr.cpp#L3031-L3046) updates the manual gain label after successful register writes. This is driver evidence, not independent RF calibration. Zero may mean unknown. Never accept an unqualified zero as startup confirmation.
+The [v0.99 API](https://github.com/hardcoreerik/esp-rtl-sdr/blob/v0.99/docs/API.md) accepts asynchronous control requests. Neither `ESP_OK` nor a requested-value getter confirms application. The [pinned implementation](https://github.com/hardcoreerik/esp-rtl-sdr/blob/f24844cf579fab1b74137edc80901f1c502cc478/src/esp_rtl_sdr.cpp#L3031-L3046) updates the manual gain label after successful register writes. This is driver evidence, not independent RF calibration. Pair each legacy label with the following `IQ_BLOCK_EX` metadata for the same slot. The driver drains the bulk pipe and resets the FIFO. Require `ACQ_CONTROL` in a successful epoch and a matching label, including at zero. Never accept an unqualified zero as startup confirmation.
 
 1. Fence the previous sample generation before the control request. Reject in-flight or stale blocks and pending recommendations. On unknown loss, apply TIME-03: invalidate queued Beast output, close the old connection and start a new sample clock. Never join frames across a change. Do not reset timing on a network outage alone.
 2. Submit the selected manual step once. Require fresh, complete, unflagged blocks at the requested gain, frequency and rate after application. Validate transitions including the zero label against the pinned driver. If control certainty is lost, reject the data.
