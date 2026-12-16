@@ -1,2 +1,7 @@
-// Start management services on the P4.
-void app_main(void) {}
+#include "network.h"
+
+// Initialize the hosted radio before exposing device management.
+void app_main(void)
+{
+    ESP_ERROR_CHECK(network_start());
+}
