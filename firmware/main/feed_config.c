@@ -61,13 +61,12 @@ static void set_defaults(feed_config_t *out)
 esp_err_t feed_config_load(feed_config_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
+    // Keep management repair available even if storage cannot be read.
+    set_defaults(out);
     // Open the namespace initialized by settings for this boot.
     nvs_handle_t h;
     esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &h);
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        set_defaults(out);
-        return ESP_OK;
-    }
+    if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
     if (err != ESP_OK) return err;
     // Read the fixed endpoint record without loading a stored bool.
     stored_endpoint_t stored = {0};
@@ -77,20 +76,20 @@ esp_err_t feed_config_load(feed_config_t *out)
     stored_endpoint_t grant = {0};
     // Read the grant independently of the legacy endpoint size.
     size_t length = sizeof(grant);
-    // Require an exact match including the zero padding in the stored host.
-    const bool authorized = !err && nvs_get_blob(h, FEED_START_KEY, &grant, &length) == ESP_OK &&
-        length == sizeof(grant) && !memcmp(&grant, &stored, length);
+    // A missing grant is a normal legacy configuration. Other read errors are unknown.
+    const esp_err_t permission = !err ? nvs_get_blob(h, FEED_START_KEY, &grant, &length) : ESP_ERR_NVS_NOT_FOUND;
     nvs_close(h);
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        set_defaults(out);
-        return ESP_OK;
-    }
+    if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
     if (err == ESP_ERR_NVS_INVALID_LENGTH) return ESP_ERR_INVALID_ARG;
     if (err != ESP_OK) return err;
     // Reject mismatched sizes and invalid stored endpoints.
     if (size != sizeof(stored) ||
         !endpoint_valid(stored.host, sizeof(stored.host), stored.port, false))
         return ESP_ERR_INVALID_ARG;
+    if (permission != ESP_OK && permission != ESP_ERR_NVS_NOT_FOUND) return permission;
+    if (!permission && length != sizeof(grant)) return ESP_ERR_INVALID_ARG;
+    // Require an exact match including the zero padding in the stored host.
+    const bool authorized = !permission && !memcmp(&grant, &stored, sizeof(grant));
     // An empty endpoint can never grant permission.
     memset(out, 0, sizeof(*out));
     memcpy(out->host, stored.host, strlen(stored.host) + 1);

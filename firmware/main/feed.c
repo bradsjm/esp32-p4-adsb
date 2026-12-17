@@ -296,9 +296,9 @@ esp_err_t feed_configure(const feed_config_t *next, feed_save_t save)
 // Keep a missing or unreadable configuration from starting a connection.
 void feed_start(void)
 {
-    if (feed_config_load(&config) != ESP_OK) return;
+    // A bad record must not prevent the user from saving a replacement.
+    saved_known = feed_config_load(&config) == ESP_OK;
     saved = config;
-    saved_known = true;
     enabled = config.enabled;
     available = xTaskCreatePinnedToCore(sender, "beast", 4096, NULL, 3, NULL, 0) == pdPASS;
 }
