@@ -29,12 +29,16 @@ static decoder_stats_t stats;
 
 // Renew startup on attachment, not on an isolated transfer gap.
 static bool restart;
+// Snapshot the mode under the same lock as the attachment fence.
+static bool observe;
 // Do not publish observations from queued items preceding a known drop.
 static uint64_t resume_at;
 
-void decoder_ladder(int lower, int higher)
+void decoder_ladder(int lower, int higher, bool shadow)
 {
     portENTER_CRITICAL(&decoder_lock);
+    observe = shadow;
+    stats.mean_us = stats.shadow_us = 0;
     stats.lower = lower;
     stats.higher = higher;
     restart = true;
@@ -118,6 +122,8 @@ decoder_stats_t decoder_snapshot(void)
 
 // Only the synchronous modes_feed callback on the single worker uses these tallies.
 static unsigned frames, broadcasts;
+// The decoder worker and synchronous frame callback share this block's mode.
+static bool measuring;
 // The worker alone owns the session associated with the current decode window.
 static unsigned session;
 // Reject preambles retained from before the first eligible block.
@@ -129,7 +135,7 @@ static void count_frame(const uint8_t *msg, size_t length, uint64_t ticks, uint8
     // Subtract the end-of-bit-56 offset on the wrapping 48-bit sample clock.
     if (!session || ((ticks - 768 - boundary) & 0xffffffffffffULL) < (1ULL << 47))
         feed_submit(msg, length, ticks, signal, session);
-    shadow_frame(msg, signal);
+    if (measuring) shadow_frame(msg, signal);
     frames++;
     if (msg[0] >> 3 == 17 || msg[0] >> 3 == 18) broadcasts++;
 }
@@ -143,14 +149,21 @@ static void process(const transfer_t *item)
     static uint32_t epoch;
     // Accumulate elapsed time for 256 published blocks at a time.
     static uint64_t sum_us, meter_us;
+    // Do not mix timing data from two gains or modes.
+    static unsigned timed;
     portENTER_CRITICAL(&decoder_lock);
     // Discard retired items before doing expensive work.
     bool current = item->stamp.epoch == cursor.epoch;
     // Consume the new attachment marker only for a current transfer.
     bool fresh = current && restart;
+    measuring = observe;
     if (fresh) restart = false;
     portEXIT_CRITICAL(&decoder_lock);
     if (!current) return;
+    if (fresh) {
+        timed = 0;
+        sum_us = meter_us = 0;
+    }
     if (fresh || epoch != item->stamp.epoch || decoder.received != item->stamp.first) {
         shadow_reset(fresh);
         modes_reset(&decoder);
@@ -170,7 +183,7 @@ static void process(const transfer_t *item)
     // Keep the candidate private until its stream has been rechecked.
     shadow_t result;
     // Publish at most one half-second observation per block.
-    const bool ready = shadow_block(item->iq, &result);
+    const bool ready = measuring && shadow_block(item->iq, &result);
     // Compare combined processing with the 3413 microsecond delivery interval.
     const int64_t end = esp_timer_get_time();
     // Include preemption during either stage.
@@ -185,7 +198,9 @@ static void process(const transfer_t *item)
         if (ready && item->stamp.first >= resume_at) stats.shadow = result;
         meter_us += end - measured;
         sum_us += elapsed;
-        if (++stats.blocks % 256 == 0) {
+        stats.blocks++;
+        if (++timed == 256) {
+            timed = 0;
             stats.mean_us = sum_us / 256;
             stats.shadow_us = meter_us / 256;
             meter_us = sum_us = 0;

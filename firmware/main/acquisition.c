@@ -7,12 +7,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-// Match the qualified tuner gain in tenths of a decibel.
-enum { GAIN = 402 };
 // Protect only the small snapshot and callback admission state.
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 // Report disabled until the monitor starts, including in recovery mode.
-static acquisition_t status = {.state = "disabled"};
+static acquisition_t status = {.state = "disabled", .requested_tenth_db = 402, .shadow_enabled = true};
 // Keep the notification target valid for the lifetime of the driver.
 static TaskHandle_t owner;
 // Invalidate old operations even if the next attachment uses the same address.
@@ -81,7 +79,7 @@ static bool account(const esp_rtl_sdr_iq_block_t *block, decoder_stamp_t *stamp)
     }
     if (!block->data || !block->bytes || block->bytes > BLOCK_BYTES || (block->bytes & 1u) ||
         (block->flags & ~ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER) || block->frequency_hz != RX_HZ ||
-        block->sample_rate_sps != RX_SPS || block->gain_tenth_db != GAIN) {
+        block->sample_rate_sps != RX_SPS || block->gain_tenth_db != status.requested_tenth_db) {
         status.invalid_blocks++;
         decoder_reset();
         return false;
@@ -92,7 +90,7 @@ static bool account(const esp_rtl_sdr_iq_block_t *block, decoder_stamp_t *stamp)
         // Discard the settling block before computing the delivered rate.
         samples.window = samples.last = now;
         samples.next = block->sequence + 1u;
-        status.gain_tenth_db = GAIN;
+        status.gain_tenth_db = status.requested_tenth_db;
         return false;
     }
     if (!samples.flowing) {
@@ -139,6 +137,22 @@ bool acquisition_pause(void)
     }
     portEXIT_CRITICAL(&lock);
     return true;
+}
+
+// The HTTP task serializes gain settings with OTA and never calls the driver.
+esp_err_t acquisition_configure(int gain, bool shadow)
+{
+    if (gain != 386 && gain != 402) return ESP_ERR_INVALID_ARG;
+    // Reapplying the current settings must not interrupt capture.
+    const acquisition_t before = acquisition_snapshot();
+    if (before.requested_tenth_db == gain && before.shadow_enabled == shadow) return ESP_OK;
+    if (!acquisition_pause()) return ESP_ERR_TIMEOUT;
+    portENTER_CRITICAL(&lock);
+    status.requested_tenth_db = gain;
+    status.shadow_enabled = shadow;
+    paused = false;
+    portEXIT_CRITICAL(&lock);
+    return ESP_OK;
 }
 
 // Wake the owner to reconcile current driver state, not replay stale edges.
@@ -199,6 +213,8 @@ static void retry(unsigned epoch, esp_err_t err)
 // Start only from a verified idle attachment on the owner task.
 static void begin_stream(unsigned epoch)
 {
+    // The reservation prevents a settings change until this start retires.
+    const acquisition_t request = acquisition_snapshot();
     // Keep the V3 in tuner mode with the qualified bandwidth defaults.
     esp_rtl_sdr_stream_config_t config;
     esp_rtl_sdr_stream_config_default(&config);
@@ -212,7 +228,7 @@ static void begin_stream(unsigned epoch)
         errors = overruns = 0;
         if (!current(epoch)) return;
         err = esp_rtl_sdr_set_rtl_agc(radio, false);
-        if (!err && current(epoch)) err = esp_rtl_sdr_set_tuner_gain(radio, GAIN);
+        if (!err && current(epoch)) err = esp_rtl_sdr_set_tuner_gain(radio, request.requested_tenth_db);
     }
     if (err) {
         retry(epoch, err);
@@ -228,7 +244,7 @@ static void begin_stream(unsigned epoch)
                 lower = higher = 0;
                 break;
             }
-            if (steps[i] == GAIN && i + 1 < count) {
+            if (steps[i] == request.requested_tenth_db && i + 1 < count) {
                 lower = steps[i - 1];
                 higher = steps[i + 1];
             }
@@ -236,7 +252,7 @@ static void begin_stream(unsigned epoch)
     }
     portENTER_CRITICAL(&lock);
     if (generation == epoch && !paused) {
-        decoder_ladder(lower, higher);
+        decoder_ladder(lower, higher, request.shadow_enabled);
         samples.started = esp_timer_get_time();
         accepting = true;
     }

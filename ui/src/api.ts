@@ -13,6 +13,8 @@ export interface Info {
   };
   // Management-only firmware has no receiver snapshot.
   receiver?:{
+    // Boot-only control fields are absent on earlier firmware.
+    requested_tenth_db?:number; shadow_enabled?:boolean;
     // Earlier firmware reports acquisition only.
     decoder?:{
       // Activity requires processed samples, not a validated frame.
@@ -65,7 +67,7 @@ export async function api<T>(path:string,body?:string):Promise<T>{
   // Bound a request even in a captive browser without AbortSignal.timeout.
   const controller=new AbortController();
   // Allow a full WiFi scan.
-  const timer=setTimeout(()=>controller.abort(),path.endsWith('scan')?25000:5000);
+  const timer=setTimeout(()=>controller.abort(),path.endsWith('scan')?25000:path==='/api/gain'?8000:5000);
   try{
     // Disable cached trial state.
     const response=await fetch(path,{method:body===undefined?'GET':'POST',body,cache:'no-store',signal:controller.signal});
@@ -83,6 +85,21 @@ export async function poll(){
     }catch{offline.value=true}
   }
   setTimeout(poll,1000);
+}
+// Check the requested gain separately from the first settled samples.
+export async function setGain(gain:number,shadow:boolean){
+  if(busy.value)return;
+  busy.value=true;
+  notice.value='';
+  try{
+    await api('/api/gain',JSON.stringify({gain_tenth_db:gain,shadow_enabled:shadow}));
+    // The radio may still be starting or unplugged.
+    const next=await api<Info>('/api/info');
+    device.value=next;
+    if(next.receiver?.requested_tenth_db!==gain||next.receiver.shadow_enabled!==shadow)
+      throw Error('Could not verify the gain settings.');
+    notice.value='Gain settings accepted for this boot.';
+  }catch(e){notice.value=String(e)}finally{busy.value=false}
 }
 // Save forwarding independently of WiFi and verify the reported endpoint.
 export async function saveBeast(host:string,port:number,enabled:boolean){

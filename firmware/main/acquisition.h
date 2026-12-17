@@ -12,6 +12,10 @@ typedef struct {
     const char *state, *profile;
     // Report attachment independently of sample delivery.
     bool present;
+    // Keep the requested boot-only settings separate from settled samples.
+    int requested_tenth_db;
+    // Enable measurement without automatic gain changes.
+    bool shadow_enabled;
     // Clear live readings between streams.
     uint32_t measured_sps, gain_tenth_db;
     // Count lifecycle events since boot.
@@ -22,6 +26,8 @@ typedef struct {
     esp_err_t last_error;
 } acquisition_t;
 
+// Change only the two bench gains and observation mode through a drained restart.
+esp_err_t acquisition_configure(int gain, bool shadow);
 // Start the single USB owner without blocking management.
 void acquisition_start(void);
 // Prevent new streams and wait for the owner to report idle.

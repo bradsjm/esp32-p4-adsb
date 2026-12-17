@@ -1,6 +1,6 @@
 import {render} from 'preact';
 import {signal} from '@preact/signals';
-import {device,offline,notice,poll,busy,saveBeast} from './api';
+import {device,offline,notice,poll,busy,saveBeast,setGain} from './api';
 import {SetupWizard} from './parts/SetupWizard';
 import {FirmwareUpdate} from './parts/FirmwareUpdate';
 import {Icon} from './parts/Icon';
@@ -78,7 +78,23 @@ function App(){
         Streams:rx.streams,Disconnects:rx.disconnects,Retries:rx.retries,'Sequence gaps':rx.gaps,
         'Short blocks':rx.short_blocks,'Invalid blocks':rx.invalid_blocks,'USB errors':rx.usb_errors,
         Overruns:rx.overruns,'Last error code':rx.last_error}}/>}
-      {dsp?.shadow!==undefined&&<>
+      {rx?.requested_tenth_db!==undefined&&<form key={rx.requested_tenth_db+':'+rx.shadow_enabled} onSubmit={e=>{
+        e.preventDefault();
+        // Submit both settings together to avoid a second capture interruption.
+        const fields=new FormData(e.currentTarget);
+        void setGain(Number(fields.get('gain')),fields.get('mode')==='shadow');
+      }}><fieldset disabled={busy.value||offline.value||d.trial}>
+        <h2>Receiver gain</h2>
+        <p>Changes briefly stop capture and Beast output. Restarting restores 40.2 dB with shadow monitoring.</p>
+        <label>Fixed gain<select name="gain">
+          <option value="386" selected={rx.requested_tenth_db===386}>38.6 dB</option><option value="402" selected={rx.requested_tenth_db===402}>40.2 dB</option>
+        </select></label>
+        <label>Measurement<select name="mode">
+          <option value="shadow" selected={rx.shadow_enabled}>Shadow monitoring</option><option value="fixed" selected={!rx.shadow_enabled}>Off</option>
+        </select></label>
+        <footer><button class="primary">Apply for this boot</button></footer>
+      </fieldset></form>}
+      {dsp?.shadow!==undefined&&rx?.shadow_enabled!==false&&<>
         <h2>Gain · Shadow mode</h2>
         <p>{shadow?'The receiver measures signals without changing gain.':'Waiting for continuous samples.'}</p>
         {shadow&&<><Rows values={{'Recommended gain':shadow.recommended_tenth_db===null?null:shadow.recommended_tenth_db/10+' dB',

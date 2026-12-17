@@ -60,7 +60,7 @@ h2{font-size:18px;margin-bottom:6px}
 p{color:var(--text-2)}
 section,fieldset,[role=alert],p[role=status]{background:var(--panel);padding:18px;border-radius:18px;box-shadow:var(--shadow-1);border:1px solid var(--line);margin:14px 0;min-width:0}
 [role=alert]{color:var(--bad-text)}.ok{color:var(--ok-text)}
-button,input{min-height:44px;border-radius:12px;border:1px solid var(--line-strong);background:var(--fill);padding:8px 14px;max-width:100%}
+button,input,select{min-height:44px;border-radius:12px;border:1px solid var(--line-strong);background:var(--fill);padding:8px 14px;max-width:100%}
 button{cursor:pointer;justify-content:center;gap:6px;font-weight:600}
 button:disabled{opacity:.55;cursor:default}
 .primary{color:var(--on-accent);background:var(--accent)}
@@ -71,6 +71,6 @@ nav button{flex:1;border:0;background:transparent;padding:8px 2px}
 .row{min-height:46px;justify-content:space-between;gap:16px;width:100%;font-variant-numeric:tabular-nums}
 .row+.row{border-top:1px solid var(--line)}.row>span{color:var(--text-2);flex-shrink:0;max-width:50%}.row>strong{text-align:right}
 footer{justify-content:flex-end;margin-top:16px}
-label,input,progress{display:block;width:100%}label,fieldset>button{margin:14px 0}input{margin-top:6px}
+label,input,select,progress{display:block;width:100%}label,fieldset>button{margin:14px 0}input,select{margin-top:6px}
 section fieldset{padding:0;border:none;box-shadow:none}
 @media(max-width:540px){nav button{flex-direction:column;font-size:12px;gap:3px}main{padding:16px 10px}}

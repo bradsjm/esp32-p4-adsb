@@ -33,7 +33,7 @@ typedef struct {
 } decoder_stats_t;
 
 // Start the shadow policy with this attachment's adjacent gain steps.
-void decoder_ladder(int lower, int higher);
+void decoder_ladder(int lower, int higher, bool shadow);
 // Initialize once before USB delivery starts.
 void decoder_start(void);
 // Invalidate overlap and in-flight work without discarding boot totals.

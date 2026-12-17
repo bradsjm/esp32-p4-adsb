@@ -18,8 +18,8 @@ void gain_init(void)
             volatile float xx = x * x, yy = y * y;
             // Match the independent multiply and add in the reference conversion.
             volatile float scaled = sqrtf(fminf(1.0f, xx + yy)) * 65535.0f;
-            // Reflect across both axes to cover every packed pair.
-            const uint16_t value = scaled + 0.5f;
+            // Zero cannot occur at a half-code center. Reserve it for either rail, always full scale.
+            const uint16_t value = i && q ? scaled + 0.5f : 0;
             magnitude[i * 256 + q] = magnitude[i * 256 + 255 - q] = value;
             magnitude[(255 - i) * 256 + q] = magnitude[(255 - i) * 256 + 255 - q] = value;
         }
@@ -44,10 +44,13 @@ bool gain_measure(gain_meter_t *m, const uint8_t *iq, gain_counts_t *completed)
             // A ring item and its payload are four-byte aligned. Avoid type punning.
             uint16_t pair;
             __builtin_memcpy(&pair, __builtin_assume_aligned(iq + 2*j, 2), sizeof(pair));
-            sum += magnitude[pair];
-            // Adding one maps both byte endpoints into the bottom two codes modulo 256.
-            clipped += (((pair + 1) & 254) == 0) | ((((pair >> 8) + 1) & 254) == 0);
+            // Use the same load for amplitude and clipping.
+            const unsigned value = magnitude[pair];
+            sum += value;
+            clipped += value == 0;
         }
+        // Restore the exact amplitude before saving a partial sum or applying thresholds.
+        sum += clipped * 65535u;
         m->counts.clipped += clipped;
         iq += n * 2;
         left -= n;

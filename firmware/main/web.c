@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "acquisition.h"
 #include "feed.h"
 #include "network.h"
 #include "lwip/sockets.h"
@@ -110,6 +111,24 @@ static esp_err_t beast_settings(httpd_req_t *req, cJSON *doc)
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
+// Accept only the two fixed V3 settings and an explicit shadow mode.
+static esp_err_t gain_settings(httpd_req_t *req, cJSON *doc)
+{
+    if (boot_recovery() || network_status().stage) return reject(req, 409, "Finish network setup first.");
+    // Validate before narrowing to the driver unit.
+    const cJSON *gain = cJSON_GetObjectItemCaseSensitive(doc, "gain_tenth_db");
+    // Never infer a mode from a missing field.
+    const cJSON *shadow = cJSON_GetObjectItemCaseSensitive(doc, "shadow_enabled");
+    if (!cJSON_IsNumber(gain) || gain->valuedouble != gain->valueint || !cJSON_IsBool(shadow))
+        return reject(req, 400, "Select a fixed gain and measurement mode.");
+    // A successful response confirms the request, not the subsequent stream start.
+    const esp_err_t err = acquisition_configure(gain->valueint, cJSON_IsTrue(shadow));
+    if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Select 38.6 or 40.2 dB.");
+    if (err) return reject(req, 409, "Could not stop capture. The gain settings did not change.");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
 // Read one bounded proposal for the requested settings group.
 static esp_err_t settings(httpd_req_t *req)
 {
@@ -130,9 +149,11 @@ static esp_err_t settings(httpd_req_t *req)
     // Parse exactly one complete settings document.
     cJSON *doc = cJSON_ParseWithOpts(body, NULL, true);
     if (!doc) return reject(req, 400, "Invalid JSON.");
-    if (!strcmp(req->uri, "/api/beast")) {
+    // Both receiver controls are separate from WiFi configuration.
+    const bool gain = !strcmp(req->uri, "/api/gain");
+    if (gain || !strcmp(req->uri, "/api/beast")) {
         // Free the request tree after all borrowed fields have been copied.
-        esp_err_t result = beast_settings(req, doc);
+        esp_err_t result = gain ? gain_settings(req, doc) : beast_settings(req, doc);
         cJSON_Delete(doc);
         return result;
     }
@@ -210,7 +231,7 @@ void web_start(void)
         {"/api/info", HTTP_GET, get, NULL}, {"/api/state", HTTP_GET, get, NULL},
         {"/api/metrics", HTTP_GET, get, NULL}, {"/api/settings", HTTP_GET, get, NULL},
         {"/api/wifi/scan", HTTP_GET, get, NULL}, {"/api/settings", HTTP_POST, settings, NULL},
-        {"/api/beast", HTTP_POST, settings, NULL},
+        {"/api/beast", HTTP_POST, settings, NULL}, {"/api/gain", HTTP_POST, settings, NULL},
         {"/ota", HTTP_POST, ota_request, NULL}, {"/api/ota/confirm", HTTP_POST, ota_request, NULL},
         {"/api/ota/rollback", HTTP_POST, ota_request, NULL},
         {"/*", HTTP_GET, page, NULL}

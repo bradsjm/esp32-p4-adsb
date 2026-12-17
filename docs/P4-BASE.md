@@ -1,4 +1,4 @@
-# P4 receiver firmware 0.5.0
+# P4 receiver firmware 0.6.0
 
 This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
@@ -10,7 +10,7 @@ The first build downloads [esp-rtl-sdr v0.99](https://github.com/hardcoreerik/es
 
 ## USB acquisition
 
-Connect one high-speed RTL-SDR Blog V3 to USB-A before or after boot. The owner starts capture at 1090 MHz with fixed gain of 40.2 dB. The first complete block at that gain settles the tuner. The receiver then measures unsigned 8-bit I/Q pairs. Unplugging stops delivery. Leave the P4 powered and reconnect the dongle to start a new stream. WiFi and OTA confirmation do not depend on a tuner. Recovery mode skips USB. An update waits up to five seconds for capture to stop before writing flash. Failed updates release the pause.
+Connect one high-speed RTL-SDR Blog V3 to USB-A before or after boot. The owner starts capture at 1090 MHz with the selected fixed gain (40.2 dB at boot). The first complete block at that gain settles the tuner. The receiver then measures unsigned 8-bit I/Q pairs. Unplugging stops delivery. Leave the P4 powered and reconnect the dongle to start a new stream. WiFi and OTA confirmation do not depend on a tuner. Recovery mode skips USB. An update waits up to five seconds for capture to stop before writing flash. Failed updates release the pause.
 
 Check **Status** for the measured rate and **System** for boot totals. The `receiver` object in `/api/info`, `/api/state` and `/api/metrics` reports target and measured rates in pairs/s, frequency in Hz, gain in tenths of a dB and the last driver error code. The rate starts at zero until a full measurement window completes. A sequence gap counts one discontinuity, not a known number of missing samples. A zero error count does not prove lossless capture.
 
@@ -30,9 +30,13 @@ A queue drop advances the sample clock. A USB gap, invalid or short block, resta
 
 A two-minute outdoor check of 0.3.0 produced 24,535 validated frames without decoder drops. This does not establish sensitivity or sustained throughput.
 
-### Shadow gain
+### Fixed and shadow gain
 
-The V3 stays at 40.2 dB. **System** shows the last [policy decision](AUTOGAIN-TDS.md#3-measurement-and-policy) and the adjacent tuner step it would select. No decision changes the tuner. Each observation uses 21,429 windows of 56 sample pairs (500.01 ms). The noise estimate uses the median window mean magnitude in 64-unit bins relative to 65,535. It includes traffic. Clipping counts pairs with at least one component at 0 or 255. Neither measurement is calibrated RF power.
+In **System → Receiver gain**, select 38.6 or 40.2 dB. Select **Off** for fixed gain without measurements or **Shadow monitoring** for recommendations at the selected gain. A change drains and restarts capture, interrupting Beast output. Reapplying the same settings does not interrupt reception. Reboot restores 40.2 dB with monitoring on.
+
+Send `POST /api/gain` with `{"gain_tenth_db":386,"shadow_enabled":true}`. Success means the settings were accepted. Check **System** or `/api/info` for `receiver.state` equal to `streaming` and `gain_tenth_db` equal to `requested_tenth_db` before measuring. Actual gain is null while waiting for settled samples. With monitoring off the shadow data and rolling rates are unavailable. Boot totals continue in either mode.
+
+With monitoring on, **System** shows the last [policy decision](AUTOGAIN-TDS.md#3-measurement-and-policy) and the adjacent tuner step it would select. No decision changes the tuner. Each observation uses 21,429 windows of 56 sample pairs (500.01 ms). The noise estimate uses the median window mean magnitude in 64-unit bins relative to 65,535. It includes traffic. Clipping counts pairs with at least one component at 0 or 255. Neither measurement is calibrated RF power.
 
 The dashboard reads `receiver.decoder.shadow`. It is null until a complete interval and after signal discontinuities. A missing ladder makes the suggested step unavailable. Decisions accumulate over continuous input. Traffic counts and rates cover the most recent 20 observations or fewer during startup. They use the duration of the whole blocks that completed those observations. Weak and strong counts use Beast amplitude bytes ≤14 and ≥181. The position rate counts DF17 airborne position broadcasts (type codes 9–18 and 20–22), not map fixes. Meter time averages the measurement stage over 256 published blocks. Total decoder time includes it.
 

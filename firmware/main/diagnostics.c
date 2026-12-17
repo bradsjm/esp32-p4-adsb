@@ -65,7 +65,7 @@ static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, int actual
     cJSON_AddNumberToObject(obj, "strong", t->strong);
     cJSON_AddNumberToObject(obj, "messages_s", (t->weak + t->medium + t->strong) / seconds);
     cJSON_AddNumberToObject(obj, "positions_s", t->positions / seconds);
-    if (dsp->blocks >= 256) cJSON_AddNumberToObject(obj, "meter_us", dsp->shadow_us);
+    if (dsp->mean_us) cJSON_AddNumberToObject(obj, "meter_us", dsp->shadow_us);
     else cJSON_AddNullToObject(obj, "meter_us");
 }
 
@@ -115,6 +115,8 @@ cJSON *diagnostics(const char *path)
     optional(receiver, "profile", rx.profile ? rx.profile : "");
     cJSON_AddNumberToObject(receiver, "frequency_hz", RX_HZ);
     cJSON_AddNumberToObject(receiver, "target_sps", RX_SPS);
+    cJSON_AddNumberToObject(receiver, "requested_tenth_db", rx.requested_tenth_db);
+    cJSON_AddBoolToObject(receiver, "shadow_enabled", rx.shadow_enabled);
     if (rx.gain_tenth_db) cJSON_AddNumberToObject(receiver, "gain_tenth_db", rx.gain_tenth_db);
     else cJSON_AddNullToObject(receiver, "gain_tenth_db");
     cJSON_AddNumberToObject(receiver, "measured_sps", rx.measured_sps);
@@ -143,7 +145,7 @@ cJSON *diagnostics(const char *path)
     cJSON_AddNumberToObject(decoder, "queue_peak", dsp.queue_peak);
     cJSON_AddNumberToObject(decoder, "frames", dsp.frames);
     cJSON_AddNumberToObject(decoder, "df17_18", dsp.df17_18);
-    if (dsp.blocks >= 256) cJSON_AddNumberToObject(decoder, "mean_us", dsp.mean_us);
+    if (dsp.mean_us) cJSON_AddNumberToObject(decoder, "mean_us", dsp.mean_us);
     else cJSON_AddNullToObject(decoder, "mean_us");
     cJSON_AddNumberToObject(decoder, "peak_us", dsp.peak_us);
     report_shadow(decoder, &dsp, rx.gain_tenth_db);
