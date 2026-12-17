@@ -39,6 +39,10 @@ static struct {
 } samples;
 // These driver counters reset on successful stream initialization.
 static uint32_t errors, overruns;
+// Distinguish failures before v0.99 resets counters from those after submission.
+static bool check_attempt;
+// Retain the last drained completion stamp until a new attempt reaches USB.
+static uint32_t completed, completion_ms;
 
 // Copy only RAM under the callback lock.
 acquisition_t acquisition_snapshot(void)
@@ -74,7 +78,7 @@ static void account(const esp_rtl_sdr_iq_block_t *block)
     if (!block->data || !block->bytes || block->bytes > BLOCK_BYTES || (block->bytes & 1u) ||
         (block->flags & ~ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER) || block->frequency_hz != RX_HZ ||
         block->sample_rate_sps != RX_SPS || block->gain_tenth_db != GAIN) {
-        if (samples.last) status.invalid_blocks++;
+        status.invalid_blocks++;
         return;
     }
     if (!samples.last) {
@@ -190,6 +194,7 @@ static void begin_stream(unsigned epoch)
     config.sample_rate_sps = RX_SPS;
     // Never adopt a start result after the driver retired that attachment.
     esp_err_t err = esp_rtl_sdr_start(radio, &config);
+    check_attempt = err && (errors || overruns);
     if (!err) {
         errors = overruns = 0;
         if (!current(epoch)) return;
@@ -208,6 +213,33 @@ static void begin_stream(unsigned epoch)
     portEXIT_CRITICAL(&lock);
 }
 
+// Account final deltas before allowing another start to reset driver counters.
+static bool collect_stats(bool idle)
+{
+    // Only the owner starts a stream, so drained counters stay stable here.
+    esp_rtl_sdr_stream_stats_t stats;
+    esp_rtl_sdr_stream_stats_default(&stats);
+    if (esp_rtl_sdr_get_stream_stats(radio, &stats)) return false;
+    if (check_attempt || (idle && (stats.usb_transfer_errors || stats.buffer_overruns))) {
+        // A failed start before submission leaves the preceding statistics intact.
+        esp_rtl_sdr_progress_t progress = {.struct_size = sizeof(progress)};
+        if (esp_rtl_sdr_get_progress(radio, &progress)) return false;
+        if (check_attempt && (completed != progress.completion_count || completion_ms != progress.last_completion_ms)) {
+            errors = overruns = 0;
+            check_attempt = false;
+        }
+        completed = progress.completion_count;
+        completion_ms = progress.last_completion_ms;
+    }
+    portENTER_CRITICAL(&lock);
+    status.usb_errors += stats.usb_transfer_errors - errors;
+    status.overruns += stats.buffer_overruns - overruns;
+    portEXIT_CRITICAL(&lock);
+    errors = stats.usb_transfer_errors;
+    overruns = stats.buffer_overruns;
+    return true;
+}
+
 // Reconcile a level snapshot even if several events shared one notification.
 static void reconcile(void)
 {
@@ -222,20 +254,6 @@ static void reconcile(void)
         delay_s = 1;
         retry_at = 0;
     }
-    // Capture final deltas even when the device has already detached.
-    esp_rtl_sdr_stream_stats_t stats;
-    esp_rtl_sdr_stream_stats_default(&stats);
-    if (!esp_rtl_sdr_get_stream_stats(radio, &stats)) {
-        portENTER_CRITICAL(&lock);
-        // A failed start can also clear the driver's per-stream counters.
-        if (stats.usb_transfer_errors < errors) errors = 0;
-        if (stats.buffer_overruns < overruns) overruns = 0;
-        status.usb_errors += stats.usb_transfer_errors - errors;
-        status.overruns += stats.buffer_overruns - overruns;
-        portEXIT_CRITICAL(&lock);
-        errors = stats.usb_transfer_errors;
-        overruns = stats.buffer_overruns;
-    }
     // Query under driver locks only, never inside the callback critical section.
     esp_rtl_sdr_device_info_t info = {0};
     if (esp_rtl_sdr_get_device_info(radio, &info)) return;
@@ -243,6 +261,8 @@ static void reconcile(void)
     esp_rtl_sdr_profile_t profile = esp_rtl_sdr_get_profile(radio);
     // Use current state rather than assuming STOPPED means idle.
     esp_rtl_sdr_state_t state = esp_rtl_sdr_get_state(radio);
+    // Defer a new start if the previous stream's final snapshot was busy.
+    bool counted = collect_stats(state == ESP_RTL_SDR_STATE_IDLE);
     // Only issue RF commands to the qualified high-speed profile.
     bool supported = info.high_speed && profile == ESP_RTL_SDR_PROFILE_BLOG_V3;
     // Resolve the static profile name outside the callback lock.
@@ -277,7 +297,7 @@ static void reconcile(void)
         return;
     }
     // Pause is acknowledged only when no call or active stream remains.
-    bool start = !paused && info.present && supported && esp_timer_get_time() >= retry_at;
+    bool start = counted && !paused && info.present && supported && esp_timer_get_time() >= retry_at;
     reserved = start;
     status.state = paused ? "paused" : !info.present ? "waiting" : !supported ? "unsupported" :
                    start ? "starting" : "retrying";
