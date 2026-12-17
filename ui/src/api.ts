@@ -42,9 +42,11 @@ export interface Info {
         intervals:number; up:number; down:number;
         // Distinguish samples at converter limits from loud windows.
         noise_dbfs:number; clip_ppm:number; loud_windows:number; meter_us:number|null;
+        // Count repeat DF17 addresses when the full minute fits the address table.
+        aircraft_minute?:number;
+        // Count DF17 messages close to the local noise estimate over the last full minute.
+        low_margin_minute?:number;
         // Partition frames over the same rolling period as both rates.
-        /** Last complete minute, when the receiver can measure it. */
-        aircraft_minute?:number; low_margin_minute?:number;
         seconds:number; weak:number; medium:number; strong:number; messages_s:number; positions_s:number;
       }|null;
     };
