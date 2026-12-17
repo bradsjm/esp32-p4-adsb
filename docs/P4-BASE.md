@@ -14,6 +14,12 @@ Connect one high-speed RTL-SDR Blog V3 to USB-A before or after boot. The owner 
 
 Check **Status** for the measured rate and **System** for boot totals. The `receiver` object in `/api/info`, `/api/state` and `/api/metrics` reports target and measured rates in pairs/s, frequency in Hz, gain in tenths of a dB and the last driver error code. The rate starts at zero until a full measurement window completes. A sequence gap counts one discontinuity, not a known number of missing samples. A zero error count does not prove lossless capture.
 
+### Bench results for 0.2.0 (`c233a07`)
+
+The P4 confirmed the OTA image in `ota_1` with 0.1.0 in `ota_0`. The attached V3 started automatically. The first 30-second measurement averaged 2,399,979 pairs/s. After one physical unplug the device reported `waiting`, zero pairs/s and one disconnect. After reinsertion it started stream 2 without rebooting and averaged 2,400,018 pairs/s over 30 seconds. The idle and reconnect monitor reported no failed HTTP requests. Free internal heap was 296,239 bytes in both streaming snapshots.
+
+One USB error appeared across the unplug interval. Invalid blocks increased from one after boot to three after restart. The counters include rejected setup blocks; the precise cause was not isolated. No gaps, overruns, short blocks or retries were reported at the restart check. Monitoring did not cover the first unplug instant, so the two-second stop limit is unverified. Testing stopped after one cycle. Additional cycles, rapid reinsertion, long-term heap stability and boot without the V3 remain unverified on hardware.
+
 ## Initial installation requires separate approval
 
 The original table has only a factory app at `0x110000`. Do not upload or write this app to that layout. Before replacing it, verify the board revision, 16 MiB flash and C5 version. Save and verify a full flash backup and a restore procedure. The original stock application is no longer on the board.
