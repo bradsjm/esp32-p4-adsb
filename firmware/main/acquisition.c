@@ -335,7 +335,10 @@ static void retry(unsigned epoch, esp_err_t err)
     portENTER_CRITICAL(&lock);
     if (epoch == generation && !paused) {
         adaptive_cancel(&status.automatic);
-        if (interrupted) status.faults++;
+        if (interrupted) {
+            status.faults++;
+            status.gain_error = err;
+        }
         interrupted = 0;
         invalidate();
         status.state = "retrying";
@@ -524,7 +527,13 @@ static void reconcile(void)
             return;
         }
         portEXIT_CRITICAL(&lock);
-        retry(epoch, now >= deadline ? ESP_ERR_TIMEOUT : ESP_ERR_INVALID_STATE);
+        // Read the transport error before stop clears the stream's progress.
+        esp_rtl_sdr_progress_t progress = {.struct_size = sizeof(progress)};
+        // Fall back to the owner's reason if the driver has no recorded fault.
+        esp_err_t cause = now >= deadline ? ESP_ERR_TIMEOUT : ESP_ERR_INVALID_STATE;
+        if (!esp_rtl_sdr_get_progress(radio, &progress) && progress.transport_fault && progress.transport_error)
+            cause = progress.transport_error;
+        retry(epoch, cause);
         return;
     }
     invalidate();

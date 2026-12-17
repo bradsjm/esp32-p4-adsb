@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 # Keep the qualified USB driver local to this build, with the qualified V3 live tuner path.
 revision=f24844cf579fab1b74137edc80901f1c502cc478
 driver=firmware/components/esp_rtl_sdr
-patches=("$PWD/experiments/live-gain/v099.patch" "$PWD/components/autogain/continuous-v099.patch" "$PWD/firmware/live-stream.patch")
+patches=("$PWD/experiments/live-gain/v099.patch" "$PWD/components/autogain/continuous-v099.patch" "$PWD/firmware/live-stream.patch" "$PWD/firmware/recovery.patch")
 if [[ ! -e $driver ]]; then
   mkdir -p firmware/components
   tmp=$(mktemp -d firmware/components/.rtl.XXXXXXXX)
@@ -26,10 +26,14 @@ git -C "$driver" diff --cached --quiet
 verify read-tree HEAD
 for patch in "${patches[@]}"; do verify apply --cached "$patch"; done
 if ! verify diff --quiet; then
-  # Upgrade only a byte-identical generated 0.8 checkout.
+  # Accept only the exact 0.9/0.10 baseline or the earlier 0.8 generated checkout.
   GIT_INDEX_FILE="$index.old" git -C "$driver" read-tree HEAD
-  GIT_INDEX_FILE="$index.old" git -C "$driver" apply --cached "$PWD/firmware/rtl2832.patch"
-  GIT_INDEX_FILE="$index.old" git -C "$driver" diff --quiet || { echo "Unexpected RTL-SDR checkout in $driver" >&2; exit 1; }
+  for patch in "${patches[@]:0:3}"; do GIT_INDEX_FILE="$index.old" git -C "$driver" apply --cached "$patch"; done
+  if ! GIT_INDEX_FILE="$index.old" git -C "$driver" diff --quiet; then
+    GIT_INDEX_FILE="$index.old" git -C "$driver" read-tree HEAD
+    GIT_INDEX_FILE="$index.old" git -C "$driver" apply --cached "$PWD/firmware/rtl2832.patch"
+    GIT_INDEX_FILE="$index.old" git -C "$driver" diff --quiet || { echo "Unexpected RTL-SDR checkout in $driver" >&2; exit 1; }
+  fi
   verify checkout-index -f include/esp_rtl_sdr.h src/esp_rtl_sdr.cpp
   verify diff --quiet
 fi

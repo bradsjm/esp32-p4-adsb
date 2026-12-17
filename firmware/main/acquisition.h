@@ -29,6 +29,8 @@ typedef struct {
     uint32_t changes, excluded, faults;
     // Retain the most recent acquisition failure.
     esp_err_t last_error;
+    // Preserve the most recent failed live gain request across stream retries.
+    esp_err_t gain_error;
 } acquisition_t;
 
 // List the pinned V3's positive steps up to the boot gain, in tenths of a dB.

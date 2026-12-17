@@ -150,6 +150,8 @@ cJSON *diagnostics(const char *path)
     cJSON_AddNumberToObject(receiver, "invalid_blocks", rx.invalid_blocks);
     cJSON_AddNumberToObject(receiver, "usb_errors", rx.usb_errors);
     cJSON_AddNumberToObject(receiver, "overruns", rx.overruns);
+    if (rx.gain_error) cJSON_AddNumberToObject(receiver, "gain_error", rx.gain_error);
+    else cJSON_AddNullToObject(receiver, "gain_error");
     if (rx.last_error) cJSON_AddNumberToObject(receiver, "last_error", rx.last_error);
     else cJSON_AddNullToObject(receiver, "last_error");
     // Report worker availability independently of receiver attachment.

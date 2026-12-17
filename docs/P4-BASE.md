@@ -1,4 +1,4 @@
-# P4 receiver firmware 0.10.0
+# P4 receiver firmware 0.11.0
 
 This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
@@ -6,11 +6,13 @@ This bench build runs with or without an SDR. It decodes Mode S messages locally
 
 Install Git, Bun, Node.js 22.12 or later and Docker. Run `./tools/build.sh` from the project root. It builds the embedded UI and `firmware/build/adsb_p4.bin` for the Waveshare ESP32-P4-NANO-WIFI6-DB. The build uses ESP-IDF 5.5.4 with ESP-Hosted 2.12.9, C5 firmware 2.12.9, esp_wifi_remote 1.6.5 and SDIO at 25 MHz. It does not update the C5.
 
-The first build downloads [esp-rtl-sdr v0.99](https://github.com/hardcoreerik/esp-rtl-sdr/tree/f24844cf579fab1b74137edc80901f1c502cc478) (AGPL-3.0-only). The build verifies the revision and applies `experiments/live-gain/v099.patch`, `components/autogain/continuous-v099.patch` and `firmware/live-stream.patch` in order. It upgrades only an exact match of the previous generated driver. The driver numbers USB completions and requires a positive tuner probe for 0bda:2832.
+The first build downloads [esp-rtl-sdr v0.99](https://github.com/hardcoreerik/esp-rtl-sdr/tree/f24844cf579fab1b74137edc80901f1c502cc478) (AGPL-3.0-only). The build verifies the revision and applies `experiments/live-gain/v099.patch`, `components/autogain/continuous-v099.patch`, `firmware/live-stream.patch` and `firmware/recovery.patch` in order. It upgrades only an exact match of the previous generated driver. The driver numbers USB completions and requires a positive tuner probe for 0bda:2832.
 
 ## USB acquisition
 
 Connect one high-speed RTL-SDR Blog V3 to USB-A before or after boot. The owner starts capture at 1090 MHz with the selected fixed gain (40.2 dB at boot). The driver disables RTL AGC and sets manual gain in one drained startup transaction. The receiver excludes six matching blocks before decoding. The receiver then measures unsigned 8-bit I/Q pairs. Unplugging stops delivery. Leave the P4 powered and reconnect the dongle to start a new stream. WiFi and OTA confirmation do not depend on a tuner. Recovery mode skips USB. An update waits up to five seconds for capture to stop before writing flash. Failed updates release the pause.
+
+The USB driver keeps four 16 KiB DMA buffers across stops. After all transfers retire, it can reuse the buffers with the current device. A failed live gain write stops the stream and starts recovery without a reboot. Check `receiver.gain_error` for the last live gain failure. Later restart errors update `receiver.last_error` separately.
 
 Check **Status** for the measured rate and **System** for boot totals. The `receiver` object in `/api/info`, `/api/state` and `/api/metrics` reports target and measured rates in pairs/s, frequency in Hz, gain in tenths of a dB and the last driver error code. The rate starts at zero until a full measurement window completes. A sequence gap counts one discontinuity, not a known number of missing samples. A zero error count does not prove lossless capture.
 
