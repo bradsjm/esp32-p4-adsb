@@ -1,6 +1,6 @@
-# P4 receiver firmware 0.3.0
+# P4 receiver firmware 0.4.0
 
-This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It does not track aircraft or send data to Ultrafeeder. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
+This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
 ## Build
 
@@ -28,7 +28,15 @@ Check **Status** for the measured rate and **System** for boot totals. The `rece
 
 A queue drop advances the sample clock. A USB gap, invalid or short block, restart or OTA pause starts a new clock. Neither case lets a partial message or cached address cross the break. OTA waits for pending work to retire before writing flash.
 
-The integrated 0.3.0 build has not been measured on the P4. Sustained throughput, receiver sensitivity and comparison with real recordings remain unverified.
+A two-minute outdoor check of 0.3.0 produced 24,535 validated frames without decoder drops. This does not establish sensitivity or sustained throughput.
+
+### Beast TCP output
+
+In **Network**, enter the Ultrafeeder IPv4 address and TCP input port (normally 30004). **Save with output off** stores the destination separately from WiFi. Each boot starts with forwarding off. Before you select **Save and start**, check that the server accepts Beast input and that another connector does not already supply the same stream. **Save and stop** stops forwarding without disconnecting WiFi or stopping local decoding.
+
+The `beast` object in the diagnostics and settings responses reports the saved destination, current forwarding state, connection attempts and queue totals. Send a complete JSON object to `POST /api/beast`, for example `{"host":"192.0.2.10","port":30004,"enabled":false}`. Use a Boolean for `enabled`. An empty host is valid only with output off.
+
+**System** shows records sent and lost since boot. Sent means local TCP accepted the complete record. Check readsb separately for reception and position updates. The sender retries while samples and a confirmed WiFi route are available. It discards records during outages and drops the oldest queued records after one second or when the 512-record queue fills. Loss of sample timing closes the old stream. A TCP reconnect alone does not reset sample time.
 
 ### Bench results for 0.2.0 (`c233a07`)
 

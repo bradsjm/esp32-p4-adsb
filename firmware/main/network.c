@@ -21,6 +21,16 @@ static settings_t saved = {.version = SETTINGS_VERSION, .device_name = "ADS-B re
 static esp_err_t storage;
 // The event loop signals a fresh DHCP lease without taking the manager lock.
 static atomic_bool leased;
+// Separate event generation from the last verified generation to reject racing link loss.
+static atomic_uint generation = 1, verified;
+
+// A stale DHCP event must not revive an old TCP session.
+unsigned network_lease(void)
+{
+    // Read the verified token before checking for a newer event.
+    const unsigned token = verified;
+    return token == generation ? token : 0;
+}
 // Monotonic deadlines in microseconds.
 static int64_t switch_at, expires, started, offline, retry_at;
 // Delay in seconds between saved station retries.
@@ -31,9 +41,15 @@ static wifi_config_t hotspot = {.ap = {.password = "987654321", .max_connection 
 // Drop cached leases at the first indication of link loss.
 static void event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) leased = true;
+    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        leased = true;
+        generation++;
+    }
     if ((base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) ||
-        (base == WIFI_EVENT && (id == WIFI_EVENT_STA_DISCONNECTED || id == WIFI_EVENT_STA_STOP))) leased = false;
+        (base == WIFI_EVENT && (id == WIFI_EVENT_STA_DISCONNECTED || id == WIFI_EVENT_STA_STOP))) {
+        leased = false;
+        generation++;
+    }
 }
 
 // Expose the active identity without the password.
@@ -119,8 +135,12 @@ static void tick(int64_t now)
         if (connect_to(&candidate) == ESP_OK) return;
         expires = now;
     }
-    // Require a fresh IP before the join timeout.
+    // Publish only the station generation examined by refresh.
+    const unsigned token = generation;
+    // Staged credentials are not a confirmed route.
     bool online = refresh();
+    if (!online && verified == token) generation++;
+    verified = online && !state.stage ? token : 0;
     if (state.stage) {
         if (now < expires && (online || now - started < 30000000)) return;
         strcpy(state.error, online ? "Confirmation expired. Previous settings restored." : "No 5 GHz connection. Check the network and password.");
@@ -192,6 +212,8 @@ esp_err_t network_stage(const settings_t *cfg, uint32_t *id)
         xSemaphoreGive(lock);
         return ESP_ERR_INVALID_STATE;
     }
+    verified = 0;
+    generation++;
     candidate = *cfg;
     state.error[0] = 0;
     state.ip[0] = 0;

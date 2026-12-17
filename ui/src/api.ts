@@ -2,6 +2,15 @@ import {signal} from '@preact/signals';
 
 // Shape of GET /api/info. Nullable measurements are unavailable.
 export interface Info {
+  // Older firmware has no outbound Beast client.
+  beast?:{
+    // Saved destination and requested forwarding state.
+    host:string; port:number; enabled:boolean;
+    // Separate local availability from a live socket.
+    available:boolean; connected:boolean;
+    // Count records, connection attempts and queue occupancy since boot.
+    sent:number; lost:number; attempts:number; connections:number; queued:number; peak:number;
+  };
   // Management-only firmware has no receiver snapshot.
   receiver?:{
     // Earlier firmware reports acquisition only.
@@ -63,4 +72,19 @@ export async function poll(){
     }catch{offline.value=true}
   }
   setTimeout(poll,1000);
+}
+// Save forwarding independently of WiFi and verify the reported endpoint.
+export async function saveBeast(host:string,port:number,enabled:boolean){
+  if(busy.value)return;
+  busy.value=true;
+  notice.value='';
+  try{
+    await api('/api/beast',JSON.stringify({host,port,enabled}));
+    // Read the committed configuration before reporting success.
+    const next=await api<Info>('/api/info');
+    device.value=next;
+    if(next.beast?.host!==host||next.beast.port!==port||next.beast.enabled!==enabled)
+      throw Error('Could not verify the Beast settings.');
+    notice.value=enabled?'Beast forwarding enabled.':'Beast forwarding off.';
+  }catch(e){notice.value=String(e)}finally{busy.value=false}
 }

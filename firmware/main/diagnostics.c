@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "feed.h"
 #include "acquisition.h"
 #include "decoder.h"
 #include "network.h"
@@ -52,6 +53,7 @@ cJSON *diagnostics(const char *path)
         cJSON_AddNullToObject(doc, "channel");
         cJSON_AddNullToObject(doc, "rssi");
     }
+    feed_report(doc);
     if (!strcmp(path, "/api/settings")) return doc;
     cJSON_AddNumberToObject(doc, "uptime_s", esp_timer_get_time()/1000000);
     cJSON_AddNumberToObject(doc, "heap_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));

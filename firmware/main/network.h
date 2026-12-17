@@ -19,6 +19,8 @@ typedef struct {
     int rssi; // Signal level in dBm.
 } network_t;
 
+// Read a verified 5 GHz station generation without blocking capture.
+unsigned network_lease(void);
 // Initialize the hosted radio and its manager.
 esp_err_t network_start(void);
 // Return the latest coherent snapshot.

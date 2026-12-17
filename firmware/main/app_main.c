@@ -1,5 +1,6 @@
 #include "network.h"
 #include "web.h"
+#include "feed.h"
 #include "ota.h"
 #include "acquisition.h"
 
@@ -8,6 +9,7 @@ void app_main(void)
 {
     boot_start();
     ESP_ERROR_CHECK(network_start());
+    if (!boot_recovery()) feed_start();
     web_start();
     boot_online();
     if (!boot_recovery()) acquisition_start();

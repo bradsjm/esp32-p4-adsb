@@ -11,6 +11,8 @@ typedef struct {
     uint64_t first;
     // Retire old work on unknown loss or restart.
     uint32_t epoch;
+    // Bind queued samples to the connection open at acquisition.
+    unsigned session;
 } decoder_stamp_t;
 
 // Publish live state and boot totals independently of RF traffic.

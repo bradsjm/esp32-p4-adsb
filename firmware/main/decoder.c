@@ -1,5 +1,6 @@
 #include "decoder.h"
 #include "modes.h"
+#include "feed.h"
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -30,6 +31,7 @@ static decoder_stats_t stats;
 void decoder_reset(void)
 {
     portENTER_CRITICAL(&decoder_lock);
+    feed_reset();
     cursor.epoch++;
     cursor.first = 0;
     stats.active = false;
@@ -44,6 +46,7 @@ bool decoder_reserve(decoder_stamp_t *stamp)
     bool ready = stats.available;
     if (ready) {
         *stamp = cursor;
+        stamp->session = feed_session();
         cursor.first += BLOCK_BYTES / 2;
         outstanding++;
     }
@@ -95,13 +98,17 @@ decoder_stats_t decoder_snapshot(void)
 
 // Only the synchronous modes_feed callback on the single worker uses these tallies.
 static unsigned frames, broadcasts;
+// The worker alone owns the session associated with the current decode window.
+static unsigned session;
+// Reject preambles retained from before the first eligible block.
+static uint64_t boundary;
 
 // Count validated frames without retaining the decoder's temporary message.
 static void count_frame(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal)
 {
-    (void)length;
-    (void)ticks;
-    (void)signal;
+    // Subtract the end-of-bit-56 offset on the wrapping 48-bit sample clock.
+    if (!session || ((ticks - 768 - boundary) & 0xffffffffffffULL) < (1ULL << 47))
+        feed_submit(msg, length, ticks, signal, session);
     frames++;
     if (msg[0] >> 3 == 17 || msg[0] >> 3 == 18) broadcasts++;
 }
@@ -125,6 +132,10 @@ static void process(const transfer_t *item)
         decoder.received = decoder.next = item->stamp.first;
         epoch = item->stamp.epoch;
     }
+    // Slide the lower bound with the window so long sessions survive timestamp wrap.
+    boundary = 5 * item->stamp.first;
+    if (session == item->stamp.session) boundary -= 5 * (BLOCK_BYTES / 2);
+    session = item->stamp.session;
     frames = broadcasts = 0;
     // Include preemption in the elapsed decode time.
     int64_t start = esp_timer_get_time();
@@ -133,6 +144,7 @@ static void process(const transfer_t *item)
     unsigned elapsed = esp_timer_get_time() - start;
     portENTER_CRITICAL(&decoder_lock);
     if (epoch == cursor.epoch) {
+        if (!stats.active) feed_active();
         stats.active = true;
         stats.frames += frames;
         stats.df17_18 += broadcasts;

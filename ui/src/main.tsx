@@ -1,6 +1,6 @@
 import {render} from 'preact';
 import {signal} from '@preact/signals';
-import {device,offline,notice,poll} from './api';
+import {device,offline,notice,poll,busy,saveBeast} from './api';
 import {SetupWizard} from './parts/SetupWizard';
 import {FirmwareUpdate} from './parts/FirmwareUpdate';
 import {Icon} from './parts/Icon';
@@ -34,6 +34,11 @@ function App(){
   // Keep a quiet channel distinct from an idle worker.
   const decoding=dsp&&{Decoder:!dsp.available?'Unavailable':dsp.active?'Decoding':'Waiting for samples',
     'DF17/18 frames':dsp.df17_18.toLocaleString()};
+  // Keep older firmware usable after an OTA rollback.
+  const feed=d.beast;
+  // Separate disabled forwarding from connection loss and missing samples.
+  const forwarding=feed&&{'Beast output':!feed.available?'Unavailable':!feed.enabled?'Off':
+    feed.connected?'Connected':!dsp?.active?'Waiting for samples':'Connecting…'};
   // Restore the pending setup after DHCP.
   const setup=!d.configured||!!d.stage;
   return <main>
@@ -44,7 +49,21 @@ function App(){
     {d.error&&<p role="alert">{d.error}</p>}
     {notice.value&&<p role="status">{notice.value}</p>}
     {d.trial&&<p role="status">Trial firmware. Keep the upload page open until it confirms the update.</p>}
-    {setup||view.value==='Network'?<SetupWizard info={d} finish={()=>view.value='Status'}/>:
+    {setup||view.value==='Network'?<>
+      {!setup&&feed&&<form key={feed.host+':'+feed.port+':'+feed.enabled} onSubmit={e=>{
+        e.preventDefault();
+        // The primary action always saves with output off. Starting requires an explicit click.
+        const fields=new FormData(e.currentTarget);
+        void saveBeast(String(fields.get('host')).trim(),Number(fields.get('port')),e.submitter?.getAttribute('value')==='start');
+      }}><fieldset disabled={busy.value||offline.value||d.trial||!feed.available}>
+        <h2>Ultrafeeder · Beast output</h2>
+        <p>{forwarding?.['Beast output']} · Forwarding stops on restart. The receiver keeps the address and port.</p>
+        <label>Server IPv4 address<input name="host" maxLength={15} defaultValue={feed.host}/></label>
+        <label>TCP port<input name="port" type="number" min={1} max={65535} required defaultValue={feed.port}/></label>
+        <footer><button>{feed.enabled?'Save and stop':'Save with output off'}</button>
+          <button class="primary" value="start">{feed.enabled?'Save and restart':'Save and start'}</button></footer>
+      </fieldset></form>}
+      <SetupWizard info={d} finish={()=>view.value='Status'}/></>:
       view.value==='Firmware'?<FirmwareUpdate info={d}/>:
       view.value==='System'?<>
       {rx&&<Rows values={{...live,'USB device':rx.present?'Attached':'Not detected',
@@ -58,10 +77,13 @@ function App(){
         'Decoded blocks':dsp.blocks.toLocaleString(),'Dropped blocks':dsp.dropped.toLocaleString(),
         'Peak queue depth':dsp.queue_peak,'Mean per block':dsp.mean_us===null?null:dsp.mean_us+' µs',
         'Peak per block':dsp.blocks?dsp.peak_us+' µs':null}}/>}
+      {feed&&<Rows values={{...forwarding,Destination:feed.host?feed.host+':'+feed.port:null,
+        'TCP attempts':feed.attempts,Connections:feed.connections,'Records sent':feed.sent.toLocaleString(),
+        'Records lost':feed.lost.toLocaleString(),'Records queued':feed.queued,'Peak records queued':feed.peak}}/>}
       <Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz','C5 firmware':d.c5,'Station MAC':d.mac,'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'Build date':d.build,'ELF SHA-256':d.elf_sha256}}/>
       <Rows values={{'Free internal memory':memory(d.heap_free),'Minimum free':memory(d.heap_min),'Largest block':memory(d.heap_largest),'Free PSRAM':memory(d.psram_free),'Total PSRAM':memory(d.psram_total),Flash:memory(d.flash)}}/></>:
       <><section><h2 class={offline.value||!d.ip?'':'ok'}>{offline.value?'Offline':d.ip?'WiFi connected':'Reconnecting…'}</h2><p>{d.ssid} · {d.ip??'No address'}</p></section>
-      {live&&<Rows values={{...live,...decoding}}/>}
+      {live&&<Rows values={{...live,...decoding,...forwarding}}/>}
       <Rows values={{Signal:d.rssi===null?null:d.rssi+' dBm',Channel:d.channel,Uptime:d.uptime_s+' s','Free internal memory':memory(d.heap_free),Firmware:d.version+' · '+d.running,'Boot state':d.valid?'Confirmed':d.trial?'Trial':'Unknown'}}/></>}
   </main>;
 }

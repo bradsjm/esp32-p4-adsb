@@ -1,0 +1,312 @@
+// Keep all socket operations on a low-priority task, outside the decoder.
+#include "feed.h"
+#include "beast.h"
+#include <errno.h>
+#include <fcntl.h>
+#include "network.h"
+#include <string.h>
+#include <stdatomic.h>
+#include <unistd.h>
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lwip/sockets.h"
+#include "lwip/inet.h"
+
+// Store one complete record with its monotonic arrival time.
+typedef struct {
+    // Bound the time spent waiting for the socket.
+    int64_t queued;
+    // Include the marker and all duplicated bytes.
+    uint8_t size;
+    // Own the message independently of the decoder callback.
+    uint8_t data[BEAST_MAX];
+} record_t;
+
+// Limit the critical section to one record or an index reset.
+static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+// Use a bounded FIFO with oldest-first eviction.
+static record_t fifo[512];
+// Protect both cursors with the same lock because either task can evict.
+static unsigned head, count, peak;
+// Identify the stream allowed to enqueue new frames.
+static atomic_uint epoch = 1, connected, sent, lost, connections, attempts;
+// Capture and configuration transitions retire the socket independently.
+static atomic_bool active, enabled;
+// Initialize once before the HTTP server starts.
+static bool available;
+// Copy the endpoint under the FIFO lock, never during a socket call.
+static feed_config_t config;
+
+// Drop whole records from the old stream and stop accepting new records.
+static void offline(void)
+{
+    connected = 0;
+    if (!++epoch) epoch++;
+    lost += count;
+    head = count = 0;
+}
+
+// Retire the socket even when no more USB callbacks will arrive.
+void feed_reset(void)
+{
+    portENTER_CRITICAL(&lock);
+    active = false;
+    offline();
+    portEXIT_CRITICAL(&lock);
+}
+
+// Decoder serialization prevents this from racing a capture reset.
+void feed_active(void) { active = true; }
+
+// Sample the identity before the lease to avoid accepting an old token as new.
+unsigned feed_session(void)
+{
+    // Recheck against the current epoch when the decoder emits the frame.
+    const unsigned token = epoch, lease = connected;
+    return lease && lease == network_lease() ? token : 0;
+}
+
+// Encode outside the lock and never wait for network capacity.
+void feed_submit(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal, unsigned generation)
+{
+    if (!enabled) return;
+    // Reject frames observed before connection or during a lease transition.
+    const unsigned lease = network_lease();
+    if (!generation || generation != epoch || !lease || connected != lease) { lost++; return; }
+    // Keep the temporary bytes on the producer's stack.
+    record_t r = {.queued = esp_timer_get_time()};
+    r.size = beast_encode(r.data, msg, length, ticks, signal);
+    portENTER_CRITICAL(&lock);
+    if (lease != network_lease() || connected != lease || generation != epoch || !r.size) lost++;
+    else {
+        if (count == 512) { head++; count--; lost++; }
+        fifo[(head + count) % 512] = r;
+        if (++count > peak) peak = count;
+    }
+    portEXIT_CRITICAL(&lock);
+}
+
+// Copy a batch without removing records that are still eligible for eviction.
+static unsigned stage(uint8_t *data, uint16_t *ends, unsigned clock)
+{
+    // The head must stay unchanged until the batch is claimed for send.
+    unsigned first = 0, records = 0, used = 0;
+    while (used + BEAST_MAX <= 4096) {
+        // Copy only one record per lock acquisition.
+        record_t r;
+        portENTER_CRITICAL(&lock);
+        if (!records) first = head;
+        if (head != first || count <= records || clock != epoch) {
+            portEXIT_CRITICAL(&lock);
+            break;
+        }
+        r = fifo[(first + records) % 512];
+        portEXIT_CRITICAL(&lock);
+        if (!records && esp_timer_get_time() - r.queued >= 1000000) {
+            portENTER_CRITICAL(&lock);
+            if (head == first && count && clock == epoch) { head++; count--; lost++; }
+            portEXIT_CRITICAL(&lock);
+            continue;
+        }
+        memcpy(data + used, r.data, r.size);
+        used += r.size;
+        ends[records++] = used;
+    }
+    portENTER_CRITICAL(&lock);
+    if (head == first && clock == epoch) { head += records; count -= records; }
+    else records = 0;
+    portEXIT_CRITICAL(&lock);
+    return records;
+}
+
+// Put untouched records back ahead of new arrivals after a short write.
+static void restore(unsigned records, unsigned clock)
+{
+    portENTER_CRITICAL(&lock);
+    // Only the oldest slots could have been reused during the system call.
+    const unsigned free_slots = clock == epoch ? 512 - count : 0;
+    if (records > free_slots) { lost += records - free_slots; records = free_slots; }
+    head -= records;
+    count += records;
+    if (count > peak) peak = count;
+    portEXIT_CRITICAL(&lock);
+}
+
+// Bound connection establishment without blocking the decoder or Wi-Fi task.
+static bool dial(int fd, const struct sockaddr_in *destination)
+{
+    // Enable TCP liveness checks even during long gaps between aircraft.
+    int enable = 1;
+    if (fcntl(fd, F_SETFL, O_NONBLOCK) < 0 ||
+        setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &enable, sizeof(enable))) return false;
+    if (!connect(fd, (const struct sockaddr *)destination, sizeof(*destination))) return true;
+    if (errno != EINPROGRESS) return false;
+    // Wait for write readiness and verify the asynchronous result.
+    fd_set writable;
+    FD_ZERO(&writable);
+    FD_SET(fd, &writable);
+    // Limit each connection attempt to two seconds.
+    struct timeval timeout = {.tv_sec = 2};
+    // A refused connection can also become writable.
+    int error = 0;
+    // Pass the socket error size to lwIP.
+    socklen_t size = sizeof(error);
+    return select(fd + 1, NULL, &writable, NULL, &timeout) > 0 &&
+           !getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) && !error;
+}
+
+// Stop on a remote close, route change or capture reset, even during RF silence.
+static bool current(int fd, unsigned lease, unsigned clock)
+{
+    if (epoch != clock || network_lease() != lease) return false;
+    // Consume any peer control bytes without feeding them back into the receiver.
+    uint8_t input[64];
+    // A nonblocking read distinguishes EOF from an idle listener.
+    const int n = recv(fd, input, sizeof(input), 0);
+    return n > 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+}
+
+// Batch fresh records and retain the exact offset of any partial write.
+static void stream(int fd, unsigned lease, unsigned clock)
+{
+    // Only the socket owner can access this staging buffer.
+    static uint8_t data[4096];
+    // At least 16 bytes are needed for each escaped Beast record.
+    static uint16_t ends[sizeof(data) / 16];
+    // Retain only the unfinished suffix of a single in-flight record.
+    unsigned offset = 0, remaining = 0;
+    // Preserve the original deadline while blocked or finishing a record.
+    int64_t deadline = 0;
+    while (current(fd, lease, clock)) {
+        // Coalesce fresh arrivals unless a record is already in progress.
+        if (!remaining && !deadline) vTaskDelay(pdMS_TO_TICKS(10));
+        // Check for a stall before claiming more records.
+        const int64_t now = esp_timer_get_time();
+        if (deadline && now >= deadline) break;
+        // The suffix remains in the staging buffer until fully transmitted.
+        const unsigned records = remaining ? 1 : stage(data, ends, clock);
+        if (!records) { if (deadline) vTaskDelay(pdMS_TO_TICKS(5)); continue; }
+        if (remaining) ends[0] = offset + remaining;
+        if (clock != epoch || lease != network_lease()) { lost += records; return; }
+        if (!deadline) deadline = now + 2000000;
+        // Count a record only after the socket accepts its final byte.
+        const int n = send(fd, data + offset, ends[records-1] - offset, 0);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (!remaining) restore(records, clock);
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+        if (n <= 0) { lost += records; return; }
+        offset += n;
+        // Return every untouched record to the same FIFO eviction order.
+        unsigned complete = 0;
+        while (complete < records && ends[complete] <= offset) complete++;
+        sent += complete;
+        if (complete && ends[complete-1] == offset) {
+            remaining = offset = 0;
+            deadline = 0;
+        } else remaining = ends[complete] - offset;
+        restore(records - complete - (remaining != 0), clock);
+    }
+    if (remaining) lost++;
+}
+
+// Retry independently of the station and USB capture tasks.
+static void sender(void *arg)
+{
+    (void)arg;
+    // Back off only after TCP failures on an otherwise usable link.
+    unsigned retry = 1;
+    for (;;) {
+        // Bind each connection to a confirmed lease and a single endpoint.
+        const unsigned lease = network_lease();
+        if (!lease || !enabled || !active) {
+            retry = 1;
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+        portENTER_CRITICAL(&lock);
+        // Never let a concurrent configuration change retarget an open socket.
+        const feed_config_t target = config;
+        // This token expires on disconnect, reconfiguration or capture loss.
+        const unsigned clock = epoch;
+        portEXIT_CRITICAL(&lock);
+        // Construct a private destination from the validated snapshot.
+        struct sockaddr_in destination = {.sin_family = AF_INET, .sin_port = htons(target.port)};
+        if (!target.enabled || !active || inet_pton(AF_INET, target.host, &destination.sin_addr) != 1 ||
+            clock != epoch || lease != network_lease()) continue;
+        attempts++;
+        // Only a normal socket retirement advances the expected retry generation.
+        unsigned wait_epoch = clock;
+        // Release the descriptor on every exit, including refused connections.
+        const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (fd >= 0) {
+            if (dial(fd, &destination)) {
+                // Measure stability after the handshake rather than during retries.
+                const int64_t start = esp_timer_get_time();
+                portENTER_CRITICAL(&lock);
+                if (clock == epoch && lease == network_lease()) { connected = lease; connections++; }
+                portEXIT_CRITICAL(&lock);
+                stream(fd, lease, clock);
+                portENTER_CRITICAL(&lock);
+                if (clock == epoch) { offline(); wait_epoch = epoch; }
+                portEXIT_CRITICAL(&lock);
+                if (esp_timer_get_time() - start >= 30000000) retry = 1;
+            }
+            close(fd);
+        }
+        // Stop a long retry delay promptly if management or the receiver changes.
+        for (unsigned i = 0; i < retry * 10 && epoch == wait_epoch && lease == network_lease(); i++)
+            vTaskDelay(pdMS_TO_TICKS(100));
+        retry = epoch != wait_epoch || lease != network_lease() ? 1 : retry < 16 ? retry * 2 : 30;
+    }
+}
+
+// Persist before making a new destination visible to the socket owner.
+esp_err_t feed_configure(const feed_config_t *next)
+{
+    if (!available) return ESP_ERR_INVALID_STATE;
+    // Only the serialized management task calls this function.
+    esp_err_t err = feed_config_save(next);
+    if (err != ESP_OK && (next->enabled || err == ESP_ERR_INVALID_ARG)) return err;
+    portENTER_CRITICAL(&lock);
+    if (!err) config = *next;
+    config.enabled = next->enabled;
+    enabled = config.enabled;
+    offline();
+    portEXIT_CRITICAL(&lock);
+    return err;
+}
+
+// Keep a missing or unreadable configuration from starting a connection.
+void feed_start(void)
+{
+    if (feed_config_load(&config) != ESP_OK) return;
+    available = xTaskCreatePinnedToCore(sender, "beast", 4096, NULL, 3, NULL, 0) == pdPASS;
+}
+
+// Report local socket acceptance separately from remote decoding.
+void feed_report(cJSON *doc)
+{
+    // Allocate JSON outside the short producer lock.
+    cJSON *out = cJSON_AddObjectToObject(doc, "beast");
+    if (!out) return;
+    portENTER_CRITICAL(&lock);
+    // Snapshot queue occupancy and configuration together.
+    const unsigned queued = count, high = peak;
+    // The web service is the only configuration writer.
+    const feed_config_t cfg = config;
+    portEXIT_CRITICAL(&lock);
+    cJSON_AddBoolToObject(out, "available", available);
+    cJSON_AddStringToObject(out, "host", cfg.host);
+    cJSON_AddNumberToObject(out, "port", cfg.port);
+    cJSON_AddBoolToObject(out, "enabled", cfg.enabled);
+    cJSON_AddBoolToObject(out, "connected", feed_session() != 0);
+    cJSON_AddNumberToObject(out, "attempts", attempts);
+    cJSON_AddNumberToObject(out, "connections", connections);
+    cJSON_AddNumberToObject(out, "sent", sent);
+    cJSON_AddNumberToObject(out, "lost", lost);
+    cJSON_AddNumberToObject(out, "queued", queued);
+    cJSON_AddNumberToObject(out, "peak", high);
+}

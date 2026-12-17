@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "feed.h"
 #include "network.h"
 #include "lwip/sockets.h"
 #include <string.h>
@@ -84,7 +85,32 @@ static bool field(cJSON *doc, const char *key, char *dest, size_t size)
     return value && strlcpy(dest, value, size) < size;
 }
 
-// Stage a complete proposal or confirm the one shown on the new network.
+// Change only the Beast endpoint. Do not restart the station.
+static esp_err_t beast_settings(httpd_req_t *req, cJSON *doc)
+{
+    if (boot_recovery() || network_status().stage) return reject(req, 409, "Finish network setup first.");
+    // Reject fractional ports before narrowing to the stored integer.
+    const cJSON *port = cJSON_GetObjectItemCaseSensitive(doc, "port");
+    // Require explicit consent to forward, rather than interpreting strings as booleans.
+    const cJSON *enable = cJSON_GetObjectItemCaseSensitive(doc, "enabled");
+    // Never reuse omitted fields from a previous configuration.
+    feed_config_t next = {0};
+    if (!cJSON_IsNumber(port) || port->valuedouble < 1 || port->valuedouble > 65535 ||
+        port->valuedouble != port->valueint) return reject(req, 400, "Enter a TCP port from 1 to 65535.");
+    if (!cJSON_IsBool(enable) || !field(doc, "host", next.host, sizeof(next.host)))
+        return reject(req, 400, "Check the IPv4 address and forwarding setting.");
+    next.port = port->valueint;
+    next.enabled = cJSON_IsTrue(enable);
+    // Publish only validated settings.
+    esp_err_t err = feed_configure(&next);
+    if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Enter the server’s IPv4 address.");
+    if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Beast forwarding is unavailable.");
+    if (err) return reject(req, 500, "Cannot save the Beast destination.");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+// Read one bounded proposal for the requested settings group.
 static esp_err_t settings(httpd_req_t *req)
 {
     if (boot_locked()) return reject(req, 409, "Wait for the firmware update.");
@@ -104,6 +130,12 @@ static esp_err_t settings(httpd_req_t *req)
     // Parse exactly one complete settings document.
     cJSON *doc = cJSON_ParseWithOpts(body, NULL, true);
     if (!doc) return reject(req, 400, "Invalid JSON.");
+    if (!strcmp(req->uri, "/api/beast")) {
+        // Free the request tree after all borrowed fields have been copied.
+        esp_err_t result = beast_settings(req, doc);
+        cJSON_Delete(doc);
+        return result;
+    }
     // A numeric stage identifies a confirmation, not a new configuration.
     cJSON *confirm = cJSON_GetObjectItemCaseSensitive(doc, "confirm");
     // Status and identifier for a proposal or a completed save.
@@ -178,6 +210,7 @@ void web_start(void)
         {"/api/info", HTTP_GET, get, NULL}, {"/api/state", HTTP_GET, get, NULL},
         {"/api/metrics", HTTP_GET, get, NULL}, {"/api/settings", HTTP_GET, get, NULL},
         {"/api/wifi/scan", HTTP_GET, get, NULL}, {"/api/settings", HTTP_POST, settings, NULL},
+        {"/api/beast", HTTP_POST, settings, NULL},
         {"/ota", HTTP_POST, ota_request, NULL}, {"/api/ota/confirm", HTTP_POST, ota_request, NULL},
         {"/api/ota/rollback", HTTP_POST, ota_request, NULL},
         {"/*", HTTP_GET, page, NULL}
