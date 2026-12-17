@@ -1,4 +1,5 @@
 #include "acquisition.h"
+#include "decoder.h"
 #include <string.h>
 #include "esp_log.h"
 #include "esp_rtl_sdr.h"
@@ -6,8 +7,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-// Match the four high-speed transfers used for qualification.
-enum { BLOCK_BYTES = 16384, GAIN = 402 };
+// Match the qualified tuner gain in tenths of a decibel.
+enum { GAIN = 402 };
 // Protect only the small snapshot and callback admission state.
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 // Report disabled until the monitor starts, including in recovery mode.
@@ -57,37 +58,42 @@ acquisition_t acquisition_snapshot(void)
 // Reset live readings with the lock held, without losing boot totals.
 static void invalidate(void)
 {
+    if (accepting) decoder_reset();
     accepting = false;
     memset(&samples, 0, sizeof(samples));
     status.measured_sps = status.gain_tenth_db = 0;
 }
 
-// Consume the borrowed descriptor only under the callback lock.
-static void account(const esp_rtl_sdr_iq_block_t *block)
+// Reserve only settled, complete blocks under the callback lock.
+static bool account(const esp_rtl_sdr_iq_block_t *block, decoder_stamp_t *stamp)
 {
-    if (!accepting || paused) return;
+    if (!accepting || paused) return false;
     // Use callback time for liveness and delivered rate, not RF timestamps.
     int64_t now = esp_timer_get_time();
     // Only short transfers may contribute fewer than the nominal number of pairs.
     bool short_block = block->bytes < BLOCK_BYTES || (block->flags & ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER);
     if (short_block) status.short_blocks++;
+    // Start a new clock at the first complete transfer after a missing sequence.
+    bool gap = samples.last && block->sequence != samples.next;
     if (samples.last) {
-        if (block->sequence != samples.next) status.gaps++;
+        if (gap) status.gaps++;
         samples.next = block->sequence + 1u;
     }
     if (!block->data || !block->bytes || block->bytes > BLOCK_BYTES || (block->bytes & 1u) ||
         (block->flags & ~ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER) || block->frequency_hz != RX_HZ ||
         block->sample_rate_sps != RX_SPS || block->gain_tenth_db != GAIN) {
         status.invalid_blocks++;
-        return;
+        decoder_reset();
+        return false;
     }
+    if (gap || short_block) decoder_reset();
     if (!samples.last) {
-        if (short_block) return;
+        if (short_block) return false;
         // Discard the settling block before computing the delivered rate.
         samples.window = samples.last = now;
         samples.next = block->sequence + 1u;
         status.gain_tenth_db = GAIN;
-        return;
+        return false;
     }
     if (!samples.flowing) {
         samples.flowing = true;
@@ -103,6 +109,7 @@ static void account(const esp_rtl_sdr_iq_block_t *block)
         samples.pairs = 0;
         samples.window = now;
     }
+    return !short_block && decoder_reserve(stamp);
 }
 
 // Only the serialized HTTP task changes the maintenance flag.
@@ -121,7 +128,7 @@ bool acquisition_pause(void)
     portENTER_CRITICAL(&lock);
     paused = true;
     invalidate();
-    while (reserved) {
+    while (reserved || decoder_busy()) {
         portEXIT_CRITICAL(&lock);
         if (esp_timer_get_time() >= deadline) {
             acquisition_resume();
@@ -139,9 +146,15 @@ static void receive(esp_rtl_sdr_event_t event, const void *payload, void *contex
 {
     (void)context;
     if (event == ESP_RTL_SDR_EVT_IQ_BLOCK) {
+        // The driver lends this buffer until the callback returns.
+        const esp_rtl_sdr_iq_block_t *block = payload;
+        // Stamp under the same lock that fences pause and unplug.
+        decoder_stamp_t stamp;
         portENTER_CRITICAL(&lock);
-        account(payload);
+        // Copy into PSRAM only after leaving the acquisition lock.
+        bool submit = account(block, &stamp);
         portEXIT_CRITICAL(&lock);
+        if (submit) decoder_submit(stamp, block->data);
         return;
     }
     if (event == ESP_RTL_SDR_EVT_DISCONNECTED) {
@@ -309,6 +322,7 @@ static void reconcile(void)
 static void monitor(void *arg)
 {
     (void)arg;
+    decoder_start();
     // Publish the callback target before starting any driver task.
     owner = xTaskGetCurrentTaskHandle();
     // Use callbacks only, without a second undrained pull queue.
