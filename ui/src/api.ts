@@ -21,6 +21,17 @@ export interface Info {
       blocks:number; dropped:number; queue_peak:number; frames:number; df17_18:number;
       // Wait for the first 256 blocks before reporting a mean.
       mean_us:number|null; peak_us:number;
+      // Older builds omit shadow mode. A gap invalidates the last estimate.
+      shadow?:{
+        // The recommendation never changes the actual tuner setting.
+        recommended_tenth_db:number|null; reason:'hold'|'quiet'|'noisy'|'loud'|'severe';
+        // Count decisions since samples became continuous.
+        intervals:number; up:number; down:number;
+        // Distinguish samples at converter limits from loud windows.
+        noise_dbfs:number; clip_ppm:number; loud_windows:number; meter_us:number|null;
+        // Partition frames over the same rolling period as both rates.
+        seconds:number; weak:number; medium:number; strong:number; messages_s:number; positions_s:number;
+      }|null;
     };
     // Identify the attachment without relying on a USB address.
     state:'waiting'|'starting'|'streaming'|'stopping'|'retrying'|'unsupported'|'paused'|'disabled';

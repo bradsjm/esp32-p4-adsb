@@ -37,13 +37,18 @@ bool gain_measure(gain_meter_t *m, const uint8_t *iq, gain_counts_t *completed)
         const unsigned n = left < 56 - m->pairs ? left : 56 - m->pairs;
         // A complete window fits in 22 bits.
         unsigned sum = m->sum;
+        // Count a pair once even when both converter channels hit a rail.
+        unsigned clipped = 0;
         #pragma GCC unroll 8
         for (unsigned j = 0; j < n; j++) {
             // A ring item and its payload are four-byte aligned. Avoid type punning.
             uint16_t pair;
             __builtin_memcpy(&pair, __builtin_assume_aligned(iq + 2*j, 2), sizeof(pair));
             sum += magnitude[pair];
+            // Adding one maps both byte endpoints into the bottom two codes modulo 256.
+            clipped += (((pair + 1) & 254) == 0) | ((((pair >> 8) + 1) & 254) == 0);
         }
+        m->counts.clipped += clipped;
         iq += n * 2;
         left -= n;
         m->pairs += n;
@@ -52,10 +57,15 @@ bool gain_measure(gain_meter_t *m, const uint8_t *iq, gain_counts_t *completed)
             break;
         }
         m->sum = m->pairs = 0;
+        m->levels[sum / (56 * 64)]++;
         m->counts.low += sum < 56 * 34 * 34;
         m->counts.below_high += sum < 56 * 36 * 36;
         m->counts.loud += sum > 56 * 243 * 243;
         if (++m->windows == 21429) {
+            // Select the bin containing the 10,715th ordered window and report its midpoint.
+            unsigned seen = 0, bin = 0;
+            while (seen + m->levels[bin] < 10715) seen += m->levels[bin++];
+            m->counts.median = bin * 64 + 32;
             *completed = m->counts;
             ready = true;
             *m = (gain_meter_t){0};

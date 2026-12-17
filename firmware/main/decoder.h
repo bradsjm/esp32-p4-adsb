@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "shadow.h"
 
 // One complete high-speed USB transfer contains 8192 CU8 pairs.
 enum { BLOCK_BYTES = 16384 };
@@ -23,8 +24,16 @@ typedef struct {
     uint64_t blocks, dropped, frames, df17_18;
     // Report peak backlog and elapsed processing times in microseconds.
     unsigned queue_peak, mean_us, peak_us;
+    // Separate meter cost from total decoder time.
+    unsigned shadow_us;
+    // Report the measured ladder neighbors, or zero when unavailable.
+    int lower, higher;
+    // Zero intervals means no current recommendation.
+    shadow_t shadow;
 } decoder_stats_t;
 
+// Start the shadow policy with this attachment's adjacent gain steps.
+void decoder_ladder(int lower, int higher);
 // Initialize once before USB delivery starts.
 void decoder_start(void);
 // Invalidate overlap and in-flight work without discarding boot totals.

@@ -31,9 +31,14 @@ function App(){
   const live=rx&&{'RTL-SDR':states[rx.state],'Sample rate':rx.measured_sps.toLocaleString()+' pairs/s'};
   // Older receiver builds do not expose the decoder.
   const dsp=rx?.decoder;
+  // Hide rolling values until a complete observation is available.
+  const shadow=dsp?.shadow;
+  // Describe the threshold that selected the next single step.
+  const reason={hold:'Hold',quiet:'Quiet channel',noisy:'High noise',loud:'Loud signal',severe:'Severe overload'};
   // Keep a quiet channel distinct from an idle worker.
   const decoding=dsp&&{Decoder:!dsp.available?'Unavailable':dsp.active?'Decoding':'Waiting for samples',
-    'DF17/18 frames':dsp.df17_18.toLocaleString()};
+    'DF17/18 frames':dsp.df17_18.toLocaleString(),
+    ...(shadow&&{'Mode S messages/s':shadow.messages_s.toFixed(1),'DF17 airborne positions/s':shadow.positions_s.toFixed(1)})};
   // Keep older firmware usable after an OTA rollback.
   const feed=d.beast;
   // Separate disabled forwarding from connection loss and missing samples.
@@ -73,6 +78,16 @@ function App(){
         Streams:rx.streams,Disconnects:rx.disconnects,Retries:rx.retries,'Sequence gaps':rx.gaps,
         'Short blocks':rx.short_blocks,'Invalid blocks':rx.invalid_blocks,'USB errors':rx.usb_errors,
         Overruns:rx.overruns,'Last error code':rx.last_error}}/>}
+      {dsp?.shadow!==undefined&&<>
+        <h2>Gain · Shadow mode</h2>
+        <p>{shadow?'The receiver measures signals without changing gain.':'Waiting for continuous samples.'}</p>
+        {shadow&&<><Rows values={{'Recommended gain':shadow.recommended_tenth_db===null?null:shadow.recommended_tenth_db/10+' dB',
+          'Latest decision':reason[shadow.reason], 'Raise / hold / lower':shadow.up+' / '+(shadow.intervals-shadow.up-shadow.down)+' / '+shadow.down,
+          'Estimated noise floor':shadow.noise_dbfs.toFixed(1)+' dBFS','Clipped pairs per million':shadow.clip_ppm.toFixed(1),
+          'Loud windows':shadow.loud_windows,'Meter time per block':shadow.meter_us===null?null:shadow.meter_us+' µs'}}/>
+          <h2>Message strength · last {shadow.seconds.toFixed(1)} s</h2>
+          <Rows values={{'Weak (≤ −25 dBFS)':shadow.weak,Moderate:shadow.medium,'Strong (≥ −3 dBFS)':shadow.strong}}/></>}
+      </>}
       {dsp&&<Rows values={{...decoding,'Mode S frames':dsp.frames.toLocaleString(),
         'Decoded blocks':dsp.blocks.toLocaleString(),'Dropped blocks':dsp.dropped.toLocaleString(),
         'Peak queue depth':dsp.queue_peak,'Mean per block':dsp.mean_us===null?null:dsp.mean_us+' µs',

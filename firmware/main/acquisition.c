@@ -218,8 +218,25 @@ static void begin_stream(unsigned epoch)
         retry(epoch, err);
         return;
     }
+    // Query the driver's local ladder without submitting a tuner transaction.
+    int steps[32], lower = 0, higher = 0;
+    // Use only a complete, strictly increasing ladder with both neighbors.
+    size_t count = 0;
+    if (esp_rtl_sdr_get_tuner_gains(radio, steps, 32, &count) == ESP_OK && count <= 32) {
+        for (size_t i = 1; i < count; i++) {
+            if (steps[i] <= steps[i - 1]) {
+                lower = higher = 0;
+                break;
+            }
+            if (steps[i] == GAIN && i + 1 < count) {
+                lower = steps[i - 1];
+                higher = steps[i + 1];
+            }
+        }
+    }
     portENTER_CRITICAL(&lock);
     if (generation == epoch && !paused) {
+        decoder_ladder(lower, higher);
         samples.started = esp_timer_get_time();
         accepting = true;
     }

@@ -1,0 +1,31 @@
+#pragma once
+#include "autogain.h"
+
+// Keep one signal distribution and DF17 airborne position count per observation.
+typedef struct {
+    // Partition validated frames by their existing Beast amplitude byte.
+    unsigned weak, medium, strong;
+    // Count position messages, not aircraft or resolved coordinates.
+    unsigned positions;
+    // Measure duration in complete transfers, not worker wall time.
+    unsigned blocks;
+} traffic_t;
+
+// Copy the last completed observation together with its rolling traffic totals.
+typedef struct {
+    // Count continuous observations and decisions relative to fixed gain.
+    unsigned intervals, up, down;
+    // Explain the most recent decision.
+    gain_reason_t reason;
+    // Retain the latest half-second measurements.
+    gain_counts_t counts;
+    // Sum up to twenty consecutive observations.
+    traffic_t traffic;
+} shadow_t;
+
+// Count only validated frames on the decoder worker.
+void shadow_frame(const uint8_t *msg, uint8_t signal);
+// Consume one transfer after its frame callbacks and publish only complete observations.
+bool shadow_block(const uint8_t *iq, shadow_t *out);
+// Discard unfinished work on a gap, renewing startup only for a new stream.
+void shadow_reset(bool restart);

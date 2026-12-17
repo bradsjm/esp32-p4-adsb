@@ -8,6 +8,8 @@ typedef struct {
     unsigned low, below_high;
     // Count windows above the strong-signal threshold.
     unsigned loud;
+    // Count pairs at either converter rail and estimate the median window magnitude.
+    unsigned clipped, median;
 } gain_counts_t;
 
 // Carry only unfinished measurements between consecutive transfers.
@@ -18,6 +20,8 @@ typedef struct {
     unsigned windows;
     // Preserve the three classification counts.
     gain_counts_t counts;
+    // Group 56-pair means into bins of 64 magnitude units.
+    uint16_t levels[1024];
 } gain_meter_t;
 
 // Keep the policy independent of receiver and RTOS state.

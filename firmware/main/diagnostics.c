@@ -11,6 +11,7 @@
 #include "esp_system.h"
 #include "esp_mac.h"
 #include <string.h>
+#include <math.h>
 
 // Compare builds by ELF identity even when version labels are equal.
 void running_digest(char hex[65])
@@ -26,6 +27,46 @@ static void optional(cJSON *doc, const char *key, const char *value)
 {
     if (*value) cJSON_AddStringToObject(doc, key, value);
     else cJSON_AddNullToObject(doc, key);
+}
+
+// Present recommendations separately from the actual hardware gain.
+static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, int actual)
+{
+    // Suppress stale estimates during acquisition changes or incomplete windows.
+    const shadow_t *s = &dsp->shadow;
+    if (!actual || !s->intervals) {
+        cJSON_AddNullToObject(decoder, "shadow");
+        return;
+    }
+    // Keep wire values stable across UI changes.
+    static const char *const reasons[] = {"hold", "quiet", "noisy", "loud", "severe"};
+    // Never extrapolate beyond the actual tuner's adjacent steps.
+    const int target = s->reason == GAIN_HOLD ? actual :
+        s->reason == GAIN_QUIET ? dsp->higher : dsp->lower;
+    // Allocate only on the HTTP task, outside the decoder lock.
+    cJSON *obj = cJSON_AddObjectToObject(decoder, "shadow");
+    if (!obj) return;
+    if (target) cJSON_AddNumberToObject(obj, "recommended_tenth_db", target);
+    else cJSON_AddNullToObject(obj, "recommended_tenth_db");
+    cJSON_AddStringToObject(obj, "reason", reasons[s->reason]);
+    cJSON_AddNumberToObject(obj, "intervals", s->intervals);
+    cJSON_AddNumberToObject(obj, "up", s->up);
+    cJSON_AddNumberToObject(obj, "down", s->down);
+    cJSON_AddNumberToObject(obj, "noise_dbfs", 20 * log10(s->counts.median / 65535.0));
+    cJSON_AddNumberToObject(obj, "clip_ppm", s->counts.clipped * 1e6 / 1200024);
+    cJSON_AddNumberToObject(obj, "loud_windows", s->counts.loud);
+    // The rolling window starts with one interval and grows to twenty.
+    const traffic_t *t = &s->traffic;
+    // Derive duration from whole transfers rather than rounding to half seconds.
+    const double seconds = (double)t->blocks * (BLOCK_BYTES / 2) / RX_SPS;
+    cJSON_AddNumberToObject(obj, "seconds", seconds);
+    cJSON_AddNumberToObject(obj, "weak", t->weak);
+    cJSON_AddNumberToObject(obj, "medium", t->medium);
+    cJSON_AddNumberToObject(obj, "strong", t->strong);
+    cJSON_AddNumberToObject(obj, "messages_s", (t->weak + t->medium + t->strong) / seconds);
+    cJSON_AddNumberToObject(obj, "positions_s", t->positions / seconds);
+    if (dsp->blocks >= 256) cJSON_AddNumberToObject(obj, "meter_us", dsp->shadow_us);
+    else cJSON_AddNullToObject(obj, "meter_us");
 }
 
 // The network manager owns credentials and provides only a public copy.
@@ -105,6 +146,7 @@ cJSON *diagnostics(const char *path)
     if (dsp.blocks >= 256) cJSON_AddNumberToObject(decoder, "mean_us", dsp.mean_us);
     else cJSON_AddNullToObject(decoder, "mean_us");
     cJSON_AddNumberToObject(decoder, "peak_us", dsp.peak_us);
+    report_shadow(decoder, &dsp, rx.gain_tenth_db);
     if (strcmp(path, "/api/info")) return doc;
     // Gather static details only for explicit information requests.
     esp_chip_info_t chip;
