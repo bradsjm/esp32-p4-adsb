@@ -1,4 +1,6 @@
 #include "acquisition.h"
+#include "settings.h"
+#include "nvs.h"
 #include "decoder.h"
 #include <string.h>
 #include "esp_log.h"
@@ -245,14 +247,67 @@ const int receiver_gains[] = {
     9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372, 386, 402
 };
 
+// Check stored and live requests against the same ladder and automatic seed.
+static bool valid_gain(int gain, unsigned shadow, unsigned automatic)
+{
+    if (shadow > 1 || automatic > 1) return false;
+    if (automatic) return shadow && gain == 364;
+    for (unsigned i = 0; i < sizeof(receiver_gains) / sizeof(receiver_gains[0]); i++)
+        if (receiver_gains[i] == gain) return true;
+    return false;
+}
+
+// Load the user's seed once, before any task can observe the acquisition snapshot.
+void acquisition_restore(void)
+{
+    // Default to fixed monitoring on a first installation or upgrade.
+    gain_request_t request = {402, 1, 0};
+    // Read a separate key without altering WiFi or forwarding configuration.
+    nvs_handle_t handle;
+    // A missing key is normal. Other errors leave the startup setting unknown.
+    esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (!err) {
+        // Reject shorter and longer records, even if the leading fields are valid.
+        size_t length = sizeof(request);
+        err = nvs_get_blob(handle, "gain_v1", &request, &length);
+        nvs_close(handle);
+        if (!err && (length != sizeof(request) || !valid_gain(request.gain, request.shadow, request.automatic))) return;
+    }
+    if (err == ESP_ERR_NVS_NOT_FOUND) request = (gain_request_t){402, 1, 0};
+    else if (err) return;
+    status.saved = request;
+    status.requested_tenth_db = request.gain;
+    status.shadow_enabled = request.shadow;
+    status.automatic_enabled = request.automatic;
+    status.automatic = (adaptive_t){.stable = request.gain, .target = request.gain};
+}
+
+// Write the accepted request outside the USB lock, including after a temporary change.
+esp_err_t acquisition_save(void)
+{
+    // The web task serializes changes to requested settings.
+    const acquisition_t current = acquisition_snapshot();
+    // Never save the live trial or the current stable step.
+    const gain_request_t request = {current.requested_tenth_db, current.shadow_enabled, current.automatic_enabled};
+    // Use one NVS record so flags cannot become detached from the selected gain.
+    nvs_handle_t handle;
+    // Report write failures without disturbing the active gain.
+    esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (!err) {
+        err = nvs_set_blob(handle, "gain_v1", &request, sizeof(request));
+        if (!err) err = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    portENTER_CRITICAL(&lock);
+    status.saved = err ? (gain_request_t){0} : request;
+    portEXIT_CRITICAL(&lock);
+    return err;
+}
+
 // The HTTP task serializes gain settings with OTA and never calls the driver.
 esp_err_t acquisition_configure(int gain, bool shadow, bool automatic)
 {
-    if (automatic && (!shadow || gain != 364)) return ESP_ERR_INVALID_ARG;
-    // Validate against the same choices the dashboard presents, even without a tuner.
-    size_t step = 0;
-    while (step < sizeof(receiver_gains) / sizeof(receiver_gains[0]) && receiver_gains[step] != gain) step++;
-    if (step == sizeof(receiver_gains) / sizeof(receiver_gains[0])) return ESP_ERR_INVALID_ARG;
+    if (!valid_gain(gain, shadow, automatic)) return ESP_ERR_INVALID_ARG;
     // Reapplying the current settings must not interrupt capture.
     const acquisition_t before = acquisition_snapshot();
     if (before.requested_tenth_db == gain && before.shadow_enabled == shadow &&

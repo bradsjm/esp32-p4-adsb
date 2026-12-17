@@ -2,9 +2,13 @@ import {signal} from '@preact/signals';
 
 // Shape of GET /api/info. Nullable measurements are unavailable.
 export interface Info {
+  // Missing fields identify older firmware. Null indicates an unknown startup state.
+  saved_gain?:{gain_tenth_db:number;shadow_enabled:boolean;automatic_enabled:boolean}|null;
   // Older firmware has no outbound Beast client.
   beast?:{
-    // Saved destination and requested forwarding state.
+    // Keep startup permission bound to the saved address and port.
+    saved?:{host:string;port:number;enabled:boolean}|null;
+    // Current destination and requested forwarding state.
     host:string; port:number; enabled:boolean;
     // Separate local availability from a live socket.
     available:boolean; connected:boolean;
@@ -102,33 +106,37 @@ export async function poll(){
   setTimeout(poll,1000);
 }
 // Check the requested gain separately from the first settled samples.
-export async function setGain(gain:number,shadow:boolean,automatic=false){
+export async function setGain(gain:number,shadow:boolean,automatic=false,persist=false){
   if(busy.value)return;
   busy.value=true;
   notice.value='';
   try{
-    await api('/api/gain',JSON.stringify({gain_tenth_db:gain,shadow_enabled:shadow,automatic_enabled:automatic||undefined}));
+    await api('/api/gain',JSON.stringify({gain_tenth_db:gain,shadow_enabled:shadow,automatic_enabled:automatic||undefined,persist:persist||undefined}));
     // The radio may still be starting or unplugged.
     const next=await api<Info>('/api/info');
     device.value=next;
     if(next.receiver?.requested_tenth_db!==gain||next.receiver.shadow_enabled!==shadow||
        !!next.receiver.automatic_enabled!==automatic)
       throw Error('Could not verify the gain settings.');
-    notice.value='Gain settings accepted for this boot.';
+    if(persist&&(next.saved_gain?.gain_tenth_db!==gain||next.saved_gain.shadow_enabled!==shadow||
+       next.saved_gain.automatic_enabled!==automatic))throw Error('Could not verify the startup gain.');
+    notice.value=persist?'Gain settings saved.':'Gain settings applied until restart.';
   }catch(e){notice.value=String(e)}finally{busy.value=false}
 }
 // Save forwarding independently of WiFi and verify the reported endpoint.
-export async function saveBeast(host:string,port:number,enabled:boolean){
+export async function saveBeast(host:string,port:number,enabled:boolean,persist?:boolean){
   if(busy.value)return;
   busy.value=true;
   notice.value='';
   try{
-    await api('/api/beast',JSON.stringify({host,port,enabled}));
+    await api('/api/beast',JSON.stringify({host,port,enabled,persist}));
     // Read the committed configuration before reporting success.
     const next=await api<Info>('/api/info');
     device.value=next;
     if(next.beast?.host!==host||next.beast.port!==port||next.beast.enabled!==enabled)
       throw Error('Could not verify the Beast settings.');
+    if(persist&&(next.beast.saved?.host!==host||next.beast.saved.port!==port||next.beast.saved.enabled!==enabled))
+      throw Error('Could not verify forwarding after restart.');
     notice.value=enabled?'Beast forwarding enabled.':'Beast forwarding off.';
   }catch(e){notice.value=String(e)}finally{busy.value=false}
 }

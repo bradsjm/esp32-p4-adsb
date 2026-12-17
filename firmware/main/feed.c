@@ -1,5 +1,6 @@
 // Keep all socket operations on a low-priority task, outside the decoder.
 #include "feed.h"
+#include "ota.h"
 #include "beast.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -37,6 +38,10 @@ static atomic_bool active, enabled;
 static bool available;
 // Copy the endpoint under the FIFO lock, never during a socket call.
 static feed_config_t config;
+// Only the management task reads and updates the boot settings after startup.
+static feed_config_t saved;
+// Do not report a guessed boot state after a storage failure.
+static bool saved_known;
 
 // Drop whole records from the old stream and stop accepting new records.
 static void offline(void)
@@ -221,7 +226,7 @@ static void sender(void *arg)
     for (;;) {
         // Bind each connection to a confirmed lease and a single endpoint.
         const unsigned lease = network_lease();
-        if (!lease || !enabled || !active) {
+        if (!lease || !enabled || !active || boot_locked()) {
             retry = 1;
             vTaskDelay(pdMS_TO_TICKS(200));
             continue;
@@ -264,12 +269,21 @@ static void sender(void *arg)
 }
 
 // Persist before making a new destination visible to the socket owner.
-esp_err_t feed_configure(const feed_config_t *next)
+esp_err_t feed_configure(const feed_config_t *next, feed_save_t save)
 {
     if (!available) return ESP_ERR_INVALID_STATE;
-    // Only the serialized management task calls this function.
-    esp_err_t err = feed_config_save(next);
-    if (err != ESP_OK && (next->enabled || err == ESP_ERR_INVALID_ARG)) return err;
+    if (!feed_config_valid(next)) return ESP_ERR_INVALID_ARG;
+    // Keep temporary changes out of NVS and never grant startup to a legacy request.
+    esp_err_t err = ESP_OK;
+    if (save != FEED_TEMPORARY) {
+        err = feed_config_save(next, save == FEED_PERSIST);
+        saved_known = !err;
+        if (!err) {
+            saved = *next;
+            saved.enabled = save == FEED_PERSIST && next->enabled;
+        } else if (next->enabled) return err;
+    }
+    // Stop the live stream on a valid disable request even if the save failed.
     portENTER_CRITICAL(&lock);
     if (!err) config = *next;
     config.enabled = next->enabled;
@@ -283,6 +297,9 @@ esp_err_t feed_configure(const feed_config_t *next)
 void feed_start(void)
 {
     if (feed_config_load(&config) != ESP_OK) return;
+    saved = config;
+    saved_known = true;
+    enabled = config.enabled;
     available = xTaskCreatePinnedToCore(sender, "beast", 4096, NULL, 3, NULL, 0) == pdPASS;
 }
 
@@ -298,6 +315,15 @@ void feed_report(cJSON *doc)
     // The web service is the only configuration writer.
     const feed_config_t cfg = config;
     portEXIT_CRITICAL(&lock);
+    if (saved_known) {
+        // Report the authorized destination separately from the active socket.
+        cJSON *boot = cJSON_AddObjectToObject(out, "saved");
+        if (boot) {
+            cJSON_AddStringToObject(boot, "host", saved.host);
+            cJSON_AddNumberToObject(boot, "port", saved.port);
+            cJSON_AddBoolToObject(boot, "enabled", saved.enabled);
+        }
+    } else cJSON_AddNullToObject(out, "saved");
     cJSON_AddBoolToObject(out, "available", available);
     cJSON_AddStringToObject(out, "host", cfg.host);
     cJSON_AddNumberToObject(out, "port", cfg.port);

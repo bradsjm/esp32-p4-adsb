@@ -101,6 +101,17 @@ cJSON *diagnostics(const char *path)
         cJSON_AddNullToObject(doc, "rssi");
     }
     feed_report(doc);
+    // Expose boot preferences even when only settings were requested.
+    const acquisition_t rx = acquisition_snapshot();
+    if (rx.saved.gain) {
+        // Keep requested startup settings independent of tuner availability.
+        cJSON *gain = cJSON_AddObjectToObject(doc, "saved_gain");
+        if (gain) {
+            cJSON_AddNumberToObject(gain, "gain_tenth_db", rx.saved.gain);
+            cJSON_AddBoolToObject(gain, "shadow_enabled", rx.saved.shadow);
+            cJSON_AddBoolToObject(gain, "automatic_enabled", rx.saved.automatic);
+        }
+    } else cJSON_AddNullToObject(doc, "saved_gain");
     if (!strcmp(path, "/api/settings")) return doc;
     cJSON_AddNumberToObject(doc, "uptime_s", esp_timer_get_time()/1000000);
     cJSON_AddNumberToObject(doc, "heap_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
@@ -108,8 +119,6 @@ cJSON *diagnostics(const char *path)
     cJSON_AddNumberToObject(doc, "heap_largest", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(doc, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     cJSON_AddNumberToObject(doc, "psram_total", heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
-    // Copy acquisition state before formatting so USB never waits for JSON.
-    acquisition_t rx = acquisition_snapshot();
     // Include live receiver data on all three diagnostics endpoints.
     cJSON *receiver = cJSON_AddObjectToObject(doc, "receiver");
     if (!receiver) {

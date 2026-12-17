@@ -1,4 +1,4 @@
-# P4 receiver firmware 0.13.0
+# P4 receiver firmware 0.14.0
 
 This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
@@ -18,7 +18,7 @@ Off-core time runs from selection of another task on core 1 until the decoder is
 
 ## USB acquisition
 
-Connect one high-speed RTL-SDR Blog V3 to USB-A before or after boot. The owner starts capture at 1090 MHz with the selected fixed gain (40.2 dB at boot). The driver disables RTL AGC and sets manual gain in one drained startup transaction. The receiver excludes six matching blocks before decoding. The receiver then measures unsigned 8-bit I/Q pairs. Unplugging stops delivery. Leave the P4 powered and reconnect the dongle to start a new stream. WiFi and OTA confirmation do not depend on a tuner. Recovery mode skips USB. An update waits up to five seconds for capture to stop before writing flash. Failed updates release the pause.
+Connect one high-speed RTL-SDR Blog V3 to USB-A before or after boot. The owner starts capture at 1090 MHz with the selected fixed gain (40.2 dB unless configured). The driver disables RTL AGC and sets manual gain in one drained startup transaction. The receiver excludes six matching blocks before decoding. The receiver then measures unsigned 8-bit I/Q pairs. Unplugging stops delivery. Leave the P4 powered and reconnect the dongle to start a new stream. WiFi and OTA confirmation do not depend on a tuner. Recovery mode skips USB. An update waits up to five seconds for capture to stop before writing flash. Failed updates release the pause.
 
 The USB driver keeps four 16 KiB DMA buffers across stops. After all transfers retire, it can reuse the buffers with the current device. A failed live gain write stops the stream and starts recovery without a reboot. Check `receiver.gain_error` for the last live gain failure. Later restart errors update `receiver.last_error` separately.
 
@@ -42,7 +42,7 @@ A two-minute outdoor check of 0.3.0 produced 24,535 validated frames without dec
 
 ### Fixed and shadow gain
 
-In **System → Receiver gain**, select one of the 22 V3 steps from 0.9 through 40.2 dB listed in `receiver.gains_tenth_db`. Zero is not selectable because it can also mean unknown gain. Select **Fixed** for no measurements or **Fixed with monitoring** for recommendations at the selected gain. Gain changes keep USB capture and Beast connected. The decoder skips uncertain blocks and six consecutive matching blocks. A rejected, failed or unconfirmed write forces a new stream. Check `receiver.gain_changes`, `excluded_blocks`, `gain_faults` and `last_gain_ms` (request to first eligible block). Reapplying the same settings does not interrupt reception. Reboot restores 40.2 dB with monitoring on.
+In **System → Receiver gain**, select one of the 22 V3 steps from 0.9 through 40.2 dB listed in `receiver.gains_tenth_db`. Zero is not selectable because it can also mean unknown gain. Select **Fixed** for no measurements or **Fixed with monitoring** for recommendations at the selected gain. Gain changes keep USB capture and Beast connected. The decoder skips uncertain blocks and six consecutive matching blocks. A rejected, failed or unconfirmed write forces a new stream. Check `receiver.gain_changes`, `excluded_blocks`, `gain_faults` and `last_gain_ms` (request to first eligible block). Reapplying the same settings does not interrupt reception. **Apply for this boot** leaves the startup settings unchanged. **Apply and save** stores the mode and requested gain. Without saved settings the receiver starts at 40.2 dB with monitoring.
 
 Send `POST /api/gain` with `{"gain_tenth_db":386,"shadow_enabled":true}`. Success means the settings were accepted. Check **System** or `/api/info` for `receiver.state` equal to `streaming` and `gain_tenth_db` equal to `requested_tenth_db` before measuring. Actual gain is null while waiting for settled samples. With monitoring off the shadow data and rolling rates are unavailable. Boot totals continue in either mode.
 
@@ -54,7 +54,7 @@ After each full minute, `low_margin_minute` counts DF17 broadcasts with a payloa
 
 ### Automatic gain (bench)
 
-Connect the Blog V3 and select **Automatic** in **System → Receiver gain**. The equivalent request to `POST /api/gain` is `{"gain_tenth_db":364,"shadow_enabled":true,"automatic_enabled":true}`. An omitted automatic flag selects fixed mode. Automatic mode starts at 36.4 dB and lasts for this boot. Reapplying it does not reset a trial. Select either fixed mode to stop it. Beast timestamps include the skipped samples. The isolated live write uses a 16 ms USB budget. The owner allows one second for confirmation before recovery.
+Connect the Blog V3 and select **Automatic** in **System → Receiver gain**. The equivalent request to `POST /api/gain` is `{"gain_tenth_db":364,"shadow_enabled":true,"automatic_enabled":true}`. An omitted automatic flag selects fixed mode. Automatic mode starts at 36.4 dB. Add `"persist":true` to save the mode across restarts. Omit it or use false for this boot only. Check `saved_gain` in the settings response. Neither trial results nor cooldowns persist. Reapplying it does not reset a trial. Select either fixed mode to stop it. Beast timestamps include the skipped samples. The isolated live write uses a 16 ms USB budget. The owner allows one second for confirmation before recovery.
 
 The acquisition task evaluates 120 continuous half-second measurements at a time. It needs at least 100 DF17/18 broadcasts per minute. At least 90 noisy or loud intervals, 12 severe intervals, or 60 intervals with ≥0.1% clipped pairs permit a trial one step down. Two consecutive minutes with at least 114 quiet intervals, at most six noisy or loud intervals and no severe or ≥0.1% clipping intervals permit one step up. Reject an upward trial if 60 intervals reach that clipping threshold. Steps are 33.8, 36.4, 37.2, 38.6 and 40.2 dB. Each change starts a new measurement window without resetting the sample clock.
 
@@ -62,9 +62,9 @@ A trial must improve the DF17/18 rate by at least 5% in each of two minutes agai
 
 ### Beast TCP output
 
-In **Network**, enter the Ultrafeeder IPv4 address and TCP input port (normally 30004). **Save with output off** stores the destination separately from WiFi. Each boot starts with forwarding off. Before you select **Save and start**, check that the server accepts Beast input and that another connector does not already supply the same stream. **Save and stop** stops forwarding without disconnecting WiFi or stopping local decoding.
+In **Network**, enter the Ultrafeeder IPv4 address and TCP input port (normally 30004). **Save with output off** stores the destination separately from WiFi. **Start for this boot** leaves all saved settings unchanged, including any previous permission to forward. **Start now and on boot** saves startup permission for the exact destination. Forwarding waits for firmware confirmation, capture and a verified WiFi lease. Before starting, check that the server accepts Beast input and that another connector does not already supply the same stream. **Save and stop** stops forwarding without disconnecting WiFi or stopping local decoding.
 
-The `beast` object in the diagnostics and settings responses reports the saved destination, current forwarding state, connection attempts and queue totals. Send a complete JSON object to `POST /api/beast`, for example `{"host":"192.0.2.10","port":30004,"enabled":false}`. Use a Boolean for `enabled`. An empty host is valid only with output off.
+The `beast` object in the diagnostics and settings responses reports the live destination, current forwarding state, connection attempts and queue totals. Send a complete JSON object to `POST /api/beast`, for example `{"host":"192.0.2.10","port":30004,"enabled":false}`. Use a Boolean for `enabled`. An empty host is valid only with output off. Add `"persist":true` to save the destination and forwarding switch, or use false for temporary changes. Legacy requests without this field save the endpoint and clear any startup permission. Check `beast.saved` for the startup state. A null startup setting means storage could not be verified. Save again before restarting. Stop and save before downgrading: earlier firmware cannot revoke automatic startup for the same endpoint when you upgrade again.
 
 **System** shows records sent and lost since boot. Sent means local TCP accepted the complete record. Check readsb separately for reception and position updates. The sender retries while samples and a confirmed WiFi route are available. It discards records during outages and drops the oldest queued records after one second or when the 512-record queue fills. Loss of sample timing closes the old stream. A TCP reconnect alone does not reset sample time.
 

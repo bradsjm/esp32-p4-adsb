@@ -5,10 +5,12 @@
 
 // Separate NVS key for the Beast endpoint, independent of the Wi-Fi settings blob.
 #define FEED_CONFIG_NVS_KEY "beast_v1"
+// Authorize startup only for the exact endpoint the user selected.
+#define FEED_START_KEY "beast_on_v1"
 // Default TCP port used while no endpoint has been saved.
 #define FEED_CONFIG_DEFAULT_PORT 30004
 
-// Persist only endpoint fields; the forwarding switch applies to one boot.
+// Preserve the legacy endpoint format so rollback can still load the address.
 typedef struct {
     // Canonical dotted-decimal IPv4 address, zero-filled after its terminator.
     char host[16];
@@ -71,6 +73,13 @@ esp_err_t feed_config_load(feed_config_t *out)
     stored_endpoint_t stored = {0};
     size_t size = sizeof(stored);
     err = nvs_get_blob(h, FEED_CONFIG_NVS_KEY, &stored, &size);
+    // A missing, mismatched or unreadable grant never enables forwarding.
+    stored_endpoint_t grant = {0};
+    // Read the grant independently of the legacy endpoint size.
+    size_t length = sizeof(grant);
+    // Require an exact match including the zero padding in the stored host.
+    const bool authorized = !err && nvs_get_blob(h, FEED_START_KEY, &grant, &length) == ESP_OK &&
+        length == sizeof(grant) && !memcmp(&grant, &stored, length);
     nvs_close(h);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         set_defaults(out);
@@ -82,18 +91,22 @@ esp_err_t feed_config_load(feed_config_t *out)
     if (size != sizeof(stored) ||
         !endpoint_valid(stored.host, sizeof(stored.host), stored.port, false))
         return ESP_ERR_INVALID_ARG;
-    // Publish only the validated endpoint and always start disabled.
+    // An empty endpoint can never grant permission.
     memset(out, 0, sizeof(*out));
     memcpy(out->host, stored.host, strlen(stored.host) + 1);
     out->port = stored.port;
-    out->enabled = false;
+    out->enabled = authorized && stored.host[0];
     return ESP_OK;
 }
 
-esp_err_t feed_config_save(const feed_config_t *cfg)
+bool feed_config_valid(const feed_config_t *cfg)
 {
-    if (!cfg || !endpoint_valid(cfg->host, sizeof(cfg->host), cfg->port, cfg->enabled))
-        return ESP_ERR_INVALID_ARG;
+    return cfg && endpoint_valid(cfg->host, sizeof(cfg->host), cfg->port, cfg->enabled);
+}
+
+esp_err_t feed_config_save(const feed_config_t *cfg, bool resume)
+{
+    if (!feed_config_valid(cfg)) return ESP_ERR_INVALID_ARG;
     // Build a zeroed record so only the endpoint reaches NVS.
     stored_endpoint_t stored = {0};
     memcpy(stored.host, cfg->host, strlen(cfg->host) + 1);
@@ -102,9 +115,16 @@ esp_err_t feed_config_save(const feed_config_t *cfg)
     nvs_handle_t h;
     esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &h);
     if (err != ESP_OK) return err;
-    // Commit the single blob replacement.
-    err = nvs_set_blob(h, FEED_CONFIG_NVS_KEY, &stored, sizeof(stored));
-    if (err == ESP_OK) err = nvs_commit(h);
+    // Revoke first. A partial update must not enable a replacement endpoint.
+    err = nvs_erase_key(h, FEED_START_KEY);
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    else if (!err) err = nvs_commit(h);
+    if (!err) err = nvs_set_blob(h, FEED_CONFIG_NVS_KEY, &stored, sizeof(stored));
+    if (!err) err = nvs_commit(h);
+    if (!err && resume && cfg->enabled) {
+        err = nvs_set_blob(h, FEED_START_KEY, &stored, sizeof(stored));
+        if (!err) err = nvs_commit(h);
+    }
     nvs_close(h);
     return err;
 }

@@ -103,10 +103,14 @@ static esp_err_t beast_settings(httpd_req_t *req, cJSON *doc)
     next.port = port->valueint;
     next.enabled = cJSON_IsTrue(enable);
     // Publish only validated settings.
-    esp_err_t err = feed_configure(&next);
+    // Older clients saved the endpoint but never authorized automatic startup.
+    const cJSON *persist = cJSON_GetObjectItemCaseSensitive(doc, "persist");
+    if (persist && !cJSON_IsBool(persist)) return reject(req, 400, "Use true or false for persist.");
+    esp_err_t err = feed_configure(&next, !persist ? FEED_LEGACY :
+        cJSON_IsTrue(persist) ? FEED_PERSIST : FEED_TEMPORARY);
     if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Enter the server’s IPv4 address.");
     if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Beast forwarding is unavailable.");
-    if (err) return reject(req, 500, "Cannot save the Beast destination.");
+    if (err) return reject(req, 500, "Could not save Beast settings. Check forwarding before restarting.");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
@@ -124,10 +128,15 @@ static esp_err_t gain_settings(httpd_req_t *req, cJSON *doc)
     if (!cJSON_IsNumber(gain) || gain->valuedouble != gain->valueint || !cJSON_IsBool(shadow) ||
         (automatic && !cJSON_IsBool(automatic)))
         return reject(req, 400, "Select a fixed gain and measurement mode.");
+    // Save only on an explicit request from the dashboard or API.
+    const cJSON *persist = cJSON_GetObjectItemCaseSensitive(doc, "persist");
+    if (persist && !cJSON_IsBool(persist)) return reject(req, 400, "Use true or false for persist.");
     // A successful response confirms the request, not the subsequent stream start.
     const esp_err_t err = acquisition_configure(gain->valueint, cJSON_IsTrue(shadow), cJSON_IsTrue(automatic));
     if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Wait for the tuner to settle. Automatic gain requires an active V3 decoder.");
     if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Select a listed tuner gain.");
+    if (cJSON_IsTrue(persist) && acquisition_save())
+        return reject(req, 500, "Gain applied. Could not verify the startup setting. Save again before restarting.");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }

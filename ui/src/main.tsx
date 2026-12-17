@@ -59,14 +59,19 @@ function App(){
         e.preventDefault();
         // The primary action always saves with output off. Starting requires an explicit click.
         const fields=new FormData(e.currentTarget);
-        void saveBeast(String(fields.get('host')).trim(),Number(fields.get('port')),e.submitter?.getAttribute('value')==='start');
+        // Only an explicit startup choice grants forwarding after a reboot.
+        const action=e.submitter?.getAttribute('value');
+        void saveBeast(String(fields.get('host')).trim(),Number(fields.get('port')),action==='start'||action==='resume',
+          feed.saved===undefined?undefined:action!=='start');
       }}><fieldset disabled={busy.value||offline.value||d.trial||!feed.available}>
         <h2>Ultrafeeder · Beast output</h2>
-        <p>{forwarding?.['Beast output']} · Forwarding stops on restart. The receiver keeps the address and port.</p>
+        <p>{forwarding?.['Beast output']} · After restart: {feed.saved===null?'unknown':feed.saved?.enabled?
+          feed.saved.host+':'+feed.saved.port:'off'}</p>
         <label>Server IPv4 address<input name="host" maxLength={15} defaultValue={feed.host}/></label>
         <label>TCP port<input name="port" type="number" min={1} max={65535} required defaultValue={feed.port}/></label>
         <footer><button>{feed.enabled?'Save and stop':'Save with output off'}</button>
-          <button class="primary" value="start">{feed.enabled?'Save and restart':'Save and start'}</button></footer>
+          <button value="start">{feed.saved===undefined?'Save and start':'Start for this boot'}</button>
+          {feed.saved!==undefined&&<button class="primary" value="resume">Start now and on boot</button>}</footer>
       </fieldset></form>}
       <SetupWizard info={d} finish={()=>view.value='Status'}/></>:
       view.value==='Firmware'?<FirmwareUpdate info={d}/>:
@@ -84,10 +89,11 @@ function App(){
         const fields=new FormData(e.currentTarget);
         // Automatic operation always starts at the measured 36.4 dB baseline.
         const automatic=fields.get('mode')==='automatic';
-        void setGain(automatic?364:Number(fields.get('gain')),fields.get('mode')!=='fixed',automatic);
+        void setGain(automatic?364:Number(fields.get('gain')),fields.get('mode')!=='fixed',automatic,e.submitter?.getAttribute('value')==='save');
       }}><fieldset disabled={busy.value||offline.value||d.trial}>
         <h2>Receiver gain</h2>
-        <p>The decoder skips samples while the tuner settles. Restarting restores 40.2 dB with monitoring.</p>
+        <p>After restart: {d.saved_gain===undefined?'40.2 dB with monitoring':!d.saved_gain?'unknown':
+          d.saved_gain.automatic_enabled?'Automatic from 36.4 dB':d.saved_gain.gain_tenth_db/10+' dB'+(d.saved_gain.shadow_enabled?' with monitoring':'')}</p>
         <label>Gain mode<select name="mode" onChange={e=>{
           // Keep the unsubmitted choice local to this form during polling.
           const manual=e.currentTarget.form?.elements.namedItem('gain') as HTMLSelectElement;
@@ -106,7 +112,8 @@ function App(){
           'Stable gain':rx.automatic.stable_tenth_db/10+' dB','Target gain':rx.automatic.target_tenth_db/10+' dB',
           Trials:rx.automatic.trials,Reversions:rx.automatic.reversions,
           'Last interruption':rx.automatic.last_pause_ms?rx.automatic.last_pause_ms+' ms':null}}/>}
-        <footer><button class="primary">Apply for this boot</button></footer>
+        <footer><button>Apply for this boot</button>
+          {d.saved_gain!==undefined&&<button class="primary" value="save">Apply and save</button>}</footer>
       </fieldset></form>}
       {dsp?.shadow!==undefined&&rx?.shadow_enabled!==false&&<>
         <h2>Signal measurements</h2>
