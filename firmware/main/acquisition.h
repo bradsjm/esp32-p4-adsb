@@ -1,0 +1,28 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+// Fixed receiver settings in Hz and complex pairs per second.
+enum { RX_HZ = 1090000000, RX_SPS = 2400000 };
+
+// Keep a copyable RAM snapshot; strings have static lifetime.
+typedef struct {
+    // Describe the current service state and accepted tuner.
+    const char *state, *profile;
+    // Report attachment independently of sample delivery.
+    bool present;
+    // Clear live readings between streams.
+    uint32_t measured_sps, gain_tenth_db;
+    // Count lifecycle events since boot.
+    uint32_t streams, disconnects, retries;
+    // Count transfer and delivery faults since boot.
+    uint32_t gaps, short_blocks, invalid_blocks, usb_errors, overruns;
+    // Retain the most recent acquisition failure.
+    esp_err_t last_error;
+} acquisition_t;
+
+// Start the single USB owner without blocking management.
+void acquisition_start(void);
+// Read live measurements without calling USB.
+acquisition_t acquisition_snapshot(void);

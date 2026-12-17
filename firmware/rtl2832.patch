@@ -20,10 +20,7 @@
                  if (n != static_cast<size_t>(h->bulk_len)) ++h->metrics.short_transfers;
                  h->last_xfer_timestamp_us = slot->host_timestamp_us;
              }
-@@ -3904,8 +3907,13 @@
-     str_desc_ascii(info->str_desc_product, prod, sizeof(prod));
-     str_desc_ascii(info->str_desc_serial_num, ser, sizeof(ser));
- 
+@@ -3907,5 +3910,10 @@
      RtlProfileProbeResult probe{};
      RtlProfileId profile = rtl_profile_from_descriptors(dd->idVendor, dd->idProduct, mfg, prod);
 +    // Accept the alternate Realtek PID only after a positive tuner ID read.

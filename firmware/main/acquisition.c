@@ -1,1 +1,312 @@
-// Own the RTL-SDR USB session independently of network management.
+#include "acquisition.h"
+#include <string.h>
+#include "esp_log.h"
+#include "esp_rtl_sdr.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+// Match the four high-speed transfers used for qualification.
+enum { BLOCK_BYTES = 16384, GAIN = 402 };
+// Protect only the small snapshot and callback admission state.
+static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+// Report disabled until the monitor starts, including in recovery mode.
+static acquisition_t status = {.state = "disabled"};
+// Keep the notification target valid for the lifetime of the driver.
+static TaskHandle_t owner;
+// Invalidate old operations even if the next attachment uses the same address.
+static unsigned generation;
+// Prevent delivery during teardown and update handover.
+static bool accepting, paused;
+// Only the owner calls the driver or changes its handle.
+static esp_rtl_sdr_handle_t radio;
+// Schedule bounded retries independently of USB event traffic.
+static int64_t retry_at;
+// Increase the delay until stable delivery or a new attachment.
+static unsigned delay_s = 1;
+// Use a fresh sequence and timing window after every start.
+static struct {
+    // Bound settling and track continuous delivery in microseconds.
+    int64_t started, last, window;
+    // Accumulate actual CU8 pairs for the current rate interval.
+    uint64_t pairs;
+    // Store the next sequence modulo 2^32.
+    uint32_t next;
+    // Distinguish first delivery from later measurement windows.
+    bool flowing;
+} samples;
+// These driver counters reset on successful stream initialization.
+static uint32_t errors, overruns;
+
+// Copy only RAM under the callback lock.
+acquisition_t acquisition_snapshot(void)
+{
+    portENTER_CRITICAL(&lock);
+    // Return an internally consistent copy, not a pointer to live data.
+    acquisition_t copy = status;
+    portEXIT_CRITICAL(&lock);
+    return copy;
+}
+
+// Reset live readings with the lock held, without losing boot totals.
+static void invalidate(void)
+{
+    accepting = false;
+    memset(&samples, 0, sizeof(samples));
+    status.measured_sps = status.gain_tenth_db = 0;
+}
+
+// Consume the borrowed descriptor only under the callback lock.
+static void account(const esp_rtl_sdr_iq_block_t *block)
+{
+    if (!accepting || paused) return;
+    // Use callback time for liveness and delivered rate, not RF timestamps.
+    int64_t now = esp_timer_get_time();
+    // Only short transfers may contribute fewer than the nominal number of pairs.
+    bool short_block = block->bytes < BLOCK_BYTES || (block->flags & ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER);
+    if (short_block) status.short_blocks++;
+    if (samples.last) {
+        if (block->sequence != samples.next) status.gaps++;
+        samples.next = block->sequence + 1u;
+    }
+    if (!block->data || !block->bytes || block->bytes > BLOCK_BYTES || (block->bytes & 1u) ||
+        (block->flags & ~ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER) || block->frequency_hz != RX_HZ ||
+        block->sample_rate_sps != RX_SPS || block->gain_tenth_db != GAIN) {
+        if (samples.last) status.invalid_blocks++;
+        return;
+    }
+    if (!samples.last) {
+        if (short_block) return;
+        // Discard the settling block before computing the delivered rate.
+        samples.window = samples.last = now;
+        samples.next = block->sequence + 1u;
+        status.gain_tenth_db = GAIN;
+        return;
+    }
+    if (!samples.flowing) {
+        samples.flowing = true;
+        status.streams++;
+        status.state = "streaming";
+    }
+    samples.last = now;
+    samples.pairs += block->bytes / 2;
+    // Measure across full seconds to reduce scheduling jitter.
+    int64_t elapsed = now - samples.window;
+    if (elapsed >= 1000000) {
+        status.measured_sps = samples.pairs * 1000000ULL / elapsed;
+        samples.pairs = 0;
+        samples.window = now;
+    }
+}
+
+// Wake the owner to reconcile current driver state, not replay stale edges.
+static void receive(esp_rtl_sdr_event_t event, const void *payload, void *context)
+{
+    (void)context;
+    if (event == ESP_RTL_SDR_EVT_IQ_BLOCK) {
+        portENTER_CRITICAL(&lock);
+        account(payload);
+        portEXIT_CRITICAL(&lock);
+        return;
+    }
+    if (event == ESP_RTL_SDR_EVT_DISCONNECTED) {
+        portENTER_CRITICAL(&lock);
+        generation++;
+        invalidate();
+        status.present = false;
+        status.profile = NULL;
+        status.disconnects++;
+        status.state = "waiting";
+        portEXIT_CRITICAL(&lock);
+    } else if (event != ESP_RTL_SDR_EVT_READY && event != ESP_RTL_SDR_EVT_STOPPED &&
+               event != ESP_RTL_SDR_EVT_ERROR) return;
+    xTaskNotify(owner, 1u << event, eSetBits);
+}
+
+// Reject stale results and give maintenance priority between blocking calls.
+static bool current(unsigned epoch)
+{
+    portENTER_CRITICAL(&lock);
+    // Only a live, unpaused attachment can accept further commands.
+    bool ok = generation == epoch && !paused;
+    portEXIT_CRITICAL(&lock);
+    return ok;
+}
+
+// Schedule recovery without sleeping through detach or maintenance requests.
+static void retry(unsigned epoch, esp_err_t err)
+{
+    portENTER_CRITICAL(&lock);
+    if (epoch == generation && !paused) {
+        invalidate();
+        status.state = "retrying";
+        status.last_error = err;
+        status.retries++;
+        retry_at = esp_timer_get_time() + delay_s * 1000000LL;
+        delay_s = delay_s < 16 ? delay_s * 2 : 30;
+    }
+    portEXIT_CRITICAL(&lock);
+}
+
+// Start only from a verified idle attachment on the owner task.
+static void begin_stream(unsigned epoch)
+{
+    // Keep the V3 in tuner mode with the qualified bandwidth defaults.
+    esp_rtl_sdr_stream_config_t config;
+    esp_rtl_sdr_stream_config_default(&config);
+    config.preset = ESP_RTL_SDR_PRESET_CUSTOM_HZ;
+    config.frequency_hz = RX_HZ;
+    config.sample_rate_sps = RX_SPS;
+    // Never adopt a start result after the driver retired that attachment.
+    esp_err_t err = esp_rtl_sdr_start(radio, &config);
+    if (!err) {
+        errors = overruns = 0;
+        if (!current(epoch)) return;
+        err = esp_rtl_sdr_set_rtl_agc(radio, false);
+        if (!err && current(epoch)) err = esp_rtl_sdr_set_tuner_gain(radio, GAIN);
+    }
+    if (err) {
+        retry(epoch, err);
+        return;
+    }
+    portENTER_CRITICAL(&lock);
+    if (generation == epoch && !paused) {
+        samples.started = esp_timer_get_time();
+        accepting = true;
+    }
+    portEXIT_CRITICAL(&lock);
+}
+
+// Reconcile a level snapshot even if several events shared one notification.
+static void reconcile(void)
+{
+    // Reset retries when the previous attachment has retired.
+    static unsigned seen;
+    portENTER_CRITICAL(&lock);
+    // Capture the fence before any driver query can block.
+    unsigned epoch = generation;
+    portEXIT_CRITICAL(&lock);
+    if (seen != epoch) {
+        seen = epoch;
+        delay_s = 1;
+        retry_at = 0;
+    }
+    // Capture final deltas even when the device has already detached.
+    esp_rtl_sdr_stream_stats_t stats;
+    esp_rtl_sdr_stream_stats_default(&stats);
+    if (!esp_rtl_sdr_get_stream_stats(radio, &stats)) {
+        portENTER_CRITICAL(&lock);
+        // A failed start can also clear the driver's per-stream counters.
+        if (stats.usb_transfer_errors < errors) errors = 0;
+        if (stats.buffer_overruns < overruns) overruns = 0;
+        status.usb_errors += stats.usb_transfer_errors - errors;
+        status.overruns += stats.buffer_overruns - overruns;
+        portEXIT_CRITICAL(&lock);
+        errors = stats.usb_transfer_errors;
+        overruns = stats.buffer_overruns;
+    }
+    // Query under driver locks only, never inside the callback critical section.
+    esp_rtl_sdr_device_info_t info = {0};
+    if (esp_rtl_sdr_get_device_info(radio, &info)) return;
+    // Distinguish a supported tuner from an enumerated but unsuitable device.
+    esp_rtl_sdr_profile_t profile = esp_rtl_sdr_get_profile(radio);
+    // Use current state rather than assuming STOPPED means idle.
+    esp_rtl_sdr_state_t state = esp_rtl_sdr_get_state(radio);
+    // Only issue RF commands to the qualified high-speed profile.
+    bool supported = info.high_speed && profile == ESP_RTL_SDR_PROFILE_BLOG_V3;
+    // Resolve the static profile name outside the callback lock.
+    const char *name = info.present ? esp_rtl_sdr_profile_to_name(profile) : NULL;
+    portENTER_CRITICAL(&lock);
+    if (epoch != generation) {
+        portEXIT_CRITICAL(&lock);
+        return;
+    }
+    status.present = info.present;
+    status.profile = name;
+    if (accepting && !paused) {
+        // A quiet RF environment still produces continuous USB bytes.
+        int64_t now = esp_timer_get_time();
+        // Allow for the initial tuner setup before enforcing the progress limit.
+        int64_t deadline = samples.last ? samples.last + 1000000 : samples.started + 5000000;
+        if (state == ESP_RTL_SDR_STATE_STREAMING && now < deadline) {
+            if (samples.last && now - samples.started >= 10000000) delay_s = 1;
+            portEXIT_CRITICAL(&lock);
+            return;
+        }
+        portEXIT_CRITICAL(&lock);
+        retry(epoch, now >= deadline ? ESP_ERR_TIMEOUT : ESP_ERR_INVALID_STATE);
+        return;
+    }
+    invalidate();
+    if (state != ESP_RTL_SDR_STATE_IDLE) {
+        status.state = "stopping";
+        portEXIT_CRITICAL(&lock);
+        // On busy or timeout the driver keeps ownership. Retry on the next pass.
+        esp_rtl_sdr_stop(radio, 250);
+        return;
+    }
+    // Pause is acknowledged only when no call or active stream remains.
+    bool start = !paused && info.present && supported && esp_timer_get_time() >= retry_at;
+    status.state = paused ? "paused" : !info.present ? "waiting" : !supported ? "unsupported" :
+                   start ? "starting" : "retrying";
+    portEXIT_CRITICAL(&lock);
+    if (start && current(epoch)) begin_stream(epoch);
+}
+
+// Keep one installed host across detachments and retire partial installs first.
+static void monitor(void *arg)
+{
+    (void)arg;
+    // Publish the callback target before starting any driver task.
+    owner = xTaskGetCurrentTaskHandle();
+    // Use callbacks only, without a second undrained pull queue.
+    esp_rtl_sdr_config_t config;
+    esp_rtl_sdr_config_default(&config);
+    config.delivery_mode = ESP_RTL_SDR_DELIVERY_CALLBACK;
+    config.transfer_count = 4;
+    config.transfer_bytes = BLOCK_BYTES;
+    config.usb_task_core_id = 0;
+    config.event_cb = receive;
+    for (;;) {
+        // Failed installation can return a handle solely for cleanup.
+        esp_err_t err = esp_rtl_sdr_install(&config, &radio);
+        if (!err) break;
+        while (radio && esp_rtl_sdr_uninstall(radio) != ESP_OK) vTaskDelay(pdMS_TO_TICKS(500));
+        radio = NULL;
+        if (err == ESP_RTL_SDR_ERR_USB_SAFE_MODE) {
+            portENTER_CRITICAL(&lock);
+            status.state = "disabled";
+            status.last_error = err;
+            portEXIT_CRITICAL(&lock);
+            vTaskDelete(NULL);
+            return;
+        }
+        // No callbacks survive successful cleanup of a partial install.
+        retry(generation, err);
+        // Delay failed installations even if an update has disabled RF retries.
+        int64_t wait = retry_at - esp_timer_get_time();
+        vTaskDelay(pdMS_TO_TICKS(wait > 1000000 ? wait / 1000 : 1000));
+    }
+    // Log transitions only, never individual transfers.
+    const char *previous = "";
+    for (;;) {
+        reconcile();
+        // Keep logging outside the callback lock.
+        acquisition_t snapshot = acquisition_snapshot();
+        if (strcmp(previous, snapshot.state)) {
+            ESP_LOGI("receiver", "%s, last error: %d", snapshot.state, snapshot.last_error);
+            previous = snapshot.state;
+        }
+        xTaskNotifyWait(0, UINT32_MAX, NULL, pdMS_TO_TICKS(250));
+    }
+}
+
+// Do not fail boot or watchdog supervision if USB resources are unavailable.
+void acquisition_start(void)
+{
+    if (xTaskCreate(monitor, "receiver", 8192, NULL, 5, NULL) != pdPASS) {
+        portENTER_CRITICAL(&lock);
+        status.last_error = ESP_ERR_NO_MEM;
+        portEXIT_CRITICAL(&lock);
+    }
+}
