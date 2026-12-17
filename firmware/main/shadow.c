@@ -11,6 +11,8 @@ static traffic_t pending;
 static traffic_t history[20];
 // Preserve decision counts across rolling window expiration.
 static shadow_t observation;
+// Keep the partial minute private to the worker.
+static reception_t minute;
 
 void shadow_reset(bool restart)
 {
@@ -18,6 +20,7 @@ void shadow_reset(bool restart)
     policy.quiet = 0;
     if (restart) policy.startup = 4;
     pending = (traffic_t){0};
+    minute = (reception_t){0};
     memset(history, 0, sizeof(history));
     observation = (shadow_t){0};
 }
@@ -27,6 +30,7 @@ void shadow_frame(const uint8_t *msg, uint8_t signal)
     if (signal <= 14) pending.weak++;
     else if (signal >= 181) pending.strong++;
     else pending.medium++;
+    if (msg[0] >> 3 == 17 || msg[0] >> 3 == 18) minute.frames++;
     if (msg[0] >> 3 != 17) return;
     // Exclude velocity, surface, identity and status reports.
     const unsigned code = msg[4] >> 3;
@@ -40,6 +44,14 @@ bool shadow_block(const uint8_t *iq, shadow_t *out)
     observation.clipped_total += observation.counts.clipped;
     observation.positions_total += pending.positions;
     observation.reason = gain_decide(&policy, observation.counts);
+    minute.positions += pending.positions;
+    minute.pressure += observation.reason >= GAIN_NOISY;
+    minute.severe += observation.reason == GAIN_SEVERE;
+    minute.quiet += !observation.counts.loud && observation.counts.below_high > 214 && observation.counts.low >= 1072;
+    if ((observation.intervals + 1) % RECEPTION_INTERVALS == 0) {
+        observation.minute = minute;
+        minute = (reception_t){0};
+    }
     observation.up += observation.reason == GAIN_QUIET;
     observation.down += observation.reason >= GAIN_NOISY;
     history[observation.intervals++ % 20] = pending;

@@ -1,4 +1,4 @@
-# P4 receiver firmware 0.7.0
+# P4 receiver firmware 0.8.0
 
 This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
@@ -32,13 +32,21 @@ A two-minute outdoor check of 0.3.0 produced 24,535 validated frames without dec
 
 ### Fixed and shadow gain
 
-In **System → Receiver gain**, select one of the 22 V3 steps from 0.9 through 40.2 dB listed in `receiver.gains_tenth_db`. Zero is not selectable because it can also mean unknown gain. Select **Off** for fixed gain without measurements or **Shadow monitoring** for recommendations at the selected gain. A change drains and restarts capture, interrupting Beast output. Reapplying the same settings does not interrupt reception. Reboot restores 40.2 dB with monitoring on.
+In **System → Receiver gain**, select one of the 22 V3 steps from 0.9 through 40.2 dB listed in `receiver.gains_tenth_db`. Zero is not selectable because it can also mean unknown gain. Select **Fixed** for no measurements or **Fixed with monitoring** for recommendations at the selected gain. A change drains and restarts capture, interrupting Beast output. Reapplying the same settings does not interrupt reception. Reboot restores 40.2 dB with monitoring on.
 
 Send `POST /api/gain` with `{"gain_tenth_db":386,"shadow_enabled":true}`. Success means the settings were accepted. Check **System** or `/api/info` for `receiver.state` equal to `streaming` and `gain_tenth_db` equal to `requested_tenth_db` before measuring. Actual gain is null while waiting for settled samples. With monitoring off the shadow data and rolling rates are unavailable. Boot totals continue in either mode.
 
-With monitoring on, **System** shows the last [policy decision](AUTOGAIN-TDS.md#3-measurement-and-policy) and the adjacent tuner step it would select. No decision changes the tuner. Each observation uses 21,429 windows of 56 sample pairs (500.01 ms). The noise estimate uses the median window mean magnitude in 64-unit bins relative to 65,535. It includes traffic. Clipping counts pairs with at least one component at 0 or 255. Neither measurement is calibrated RF power.
+In fixed mode with monitoring on, **System** shows the last [policy decision](AUTOGAIN-TDS.md#3-measurement-and-policy) and the adjacent tuner step it would select. No decision changes the tuner. Each observation uses 21,429 windows of 56 sample pairs (500.01 ms). The noise estimate uses the median window mean magnitude in 64-unit bins relative to 65,535. It includes traffic. Clipping counts pairs with at least one component at 0 or 255. Neither measurement is calibrated RF power.
 
 The dashboard reads `receiver.decoder.shadow`. It is null until a complete interval and after signal discontinuities. A missing ladder makes the suggested step unavailable. Decisions, `positions_total` (DF17 airborne position broadcasts) and `clipped_total` (clipped pairs) accumulate over completed intervals of continuous input. Compare differences within one stream only. Each interval contains 1,200,024 sample pairs. Traffic counts and rates cover the most recent 20 observations or fewer during startup. They use the duration of the whole blocks that completed those observations. Weak and strong counts use Beast amplitude bytes ≤14 and ≥181. The position rate counts DF17 airborne position broadcasts (type codes 9–18 and 20–22), not map fixes. Meter time averages the measurement stage over 256 published blocks. Total decoder time includes it.
+
+### Automatic gain (bench)
+
+Stop Beast output, connect the Blog V3 and select **Automatic** in **System → Receiver gain**. The equivalent request to `POST /api/gain` is `{"gain_tenth_db":364,"shadow_enabled":true,"automatic_enabled":true}`. An omitted automatic flag selects fixed mode. Automatic mode starts at 36.4 dB and lasts for this boot. Reapplying it does not reset a trial. Select either fixed mode to stop it. This build rejects simultaneous automatic gain and Beast output because a tuner restart interrupts reception and resets the Beast clock.
+
+The acquisition task evaluates 120 continuous half-second measurements at a time. It needs at least 100 DF17/18 broadcasts per minute. At least 90 noisy or loud intervals or 12 severe intervals permit a trial one step down. Two consecutive minutes with at least 114 quiet intervals, at most six noisy or loud intervals and no severe intervals permit one step up. Steps are 33.8, 36.4, 37.2, 38.6 and 40.2 dB. Each change retires the stream and excludes six matching blocks before decoding resumes.
+
+A trial must improve the DF17/18 rate by at least 5% in each of two minutes against the preceding baseline minute. If the baseline has at least 20 airborne position broadcasts, each minute must also retain 90% of their rate. The first minute includes the measured interruption. A failed comparison returns to the stable gain. After a rejection the controller skips 30 minutes of trials; after acceptance it skips five. A disconnect cancels the trial and cooldown. Check `receiver.automatic` for the phase, stable and target gains, trial and reversion counts, and the last interruption in milliseconds. The thresholds are experimental. Changing traffic can affect the comparison.
 
 ### Beast TCP output
 

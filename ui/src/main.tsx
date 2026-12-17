@@ -78,27 +78,41 @@ function App(){
         Streams:rx.streams,Disconnects:rx.disconnects,Retries:rx.retries,'Sequence gaps':rx.gaps,
         'Short blocks':rx.short_blocks,'Invalid blocks':rx.invalid_blocks,'USB errors':rx.usb_errors,
         Overruns:rx.overruns,'Last error code':rx.last_error}}/>}
-      {rx?.requested_tenth_db!==undefined&&<form key={rx.requested_tenth_db+':'+rx.shadow_enabled} onSubmit={e=>{
+      {rx?.requested_tenth_db!==undefined&&<form key={rx.requested_tenth_db+':'+rx.shadow_enabled+':'+rx.automatic_enabled} onSubmit={e=>{
         e.preventDefault();
         // Submit both settings together to avoid a second capture interruption.
         const fields=new FormData(e.currentTarget);
-        void setGain(Number(fields.get('gain')),fields.get('mode')==='shadow');
+        // Automatic operation always starts at the measured 36.4 dB baseline.
+        const automatic=fields.get('mode')==='automatic';
+        void setGain(automatic?364:Number(fields.get('gain')),fields.get('mode')!=='fixed',automatic);
       }}><fieldset disabled={busy.value||offline.value||d.trial}>
         <h2>Receiver gain</h2>
         <p>Changes briefly stop capture and Beast output. Restarting restores 40.2 dB with shadow monitoring.</p>
-        <label>Fixed gain<select name="gain">
+        <label>Gain mode<select name="mode" onChange={e=>{
+          // Keep the unsubmitted choice local to this form during polling.
+          const manual=e.currentTarget.form?.elements.namedItem('gain') as HTMLSelectElement;
+          manual.disabled=e.currentTarget.value==='automatic';
+        }}>
+          <option value="shadow" selected={rx.shadow_enabled&&!rx.automatic_enabled}>Fixed with monitoring</option>
+          <option value="fixed" selected={!rx.shadow_enabled}>Fixed</option>
+          {rx.automatic_enabled!==undefined&&<option value="automatic" selected={rx.automatic_enabled}
+            disabled={!rx.automatic_enabled&&(!rx.automatic_available||!!feed?.enabled)}>Automatic</option>}
+        </select></label>
+        {rx.automatic_enabled!==undefined&&<p>Automatic gain starts at 36.4 dB and adjusts between 33.8 and 40.2 dB. It requires a connected V3 and Beast output off.</p>}
+        <label>Fixed gain<select name="gain" disabled={rx.automatic_enabled}>
           {(rx.gains_tenth_db??[386,402]).map(gain=><option key={gain} value={gain} selected={rx.requested_tenth_db===gain}>{(gain/10).toFixed(1)} dB</option>)}
         </select></label>
-        <label>Measurement<select name="mode">
-          <option value="shadow" selected={rx.shadow_enabled}>Shadow monitoring</option><option value="fixed" selected={!rx.shadow_enabled}>Off</option>
-        </select></label>
+        {rx.automatic&&<Rows values={{'Automatic gain':rx.automatic.phase,
+          'Stable gain':rx.automatic.stable_tenth_db/10+' dB','Target gain':rx.automatic.target_tenth_db/10+' dB',
+          Trials:rx.automatic.trials,Reversions:rx.automatic.reversions,
+          'Last interruption':rx.automatic.last_pause_ms?rx.automatic.last_pause_ms+' ms':null}}/>}
         <footer><button class="primary">Apply for this boot</button></footer>
       </fieldset></form>}
       {dsp?.shadow!==undefined&&rx?.shadow_enabled!==false&&<>
-        <h2>Gain · Shadow mode</h2>
-        <p>{shadow?'The receiver measures signals without changing gain.':'Waiting for continuous samples.'}</p>
-        {shadow&&<><Rows values={{'Recommended gain':shadow.recommended_tenth_db===null?null:shadow.recommended_tenth_db/10+' dB',
-          'Latest decision':reason[shadow.reason], 'Raise / hold / lower':shadow.up+' / '+(shadow.intervals-shadow.up-shadow.down)+' / '+shadow.down,
+        <h2>Signal measurements</h2>
+        {!shadow&&<p>Waiting for continuous samples.</p>}
+        {shadow&&<><Rows values={{...(!rx?.automatic_enabled&&{'Recommended gain':shadow.recommended_tenth_db===null?null:shadow.recommended_tenth_db/10+' dB',
+          'Latest decision':reason[shadow.reason], 'Raise / hold / lower':shadow.up+' / '+(shadow.intervals-shadow.up-shadow.down)+' / '+shadow.down}),
           'Estimated noise floor':shadow.noise_dbfs.toFixed(1)+' dBFS','Clipped pairs per million':shadow.clip_ppm.toFixed(1),
           'Loud windows':shadow.loud_windows,'Meter time per block':shadow.meter_us===null?null:shadow.meter_us+' µs'}}/>
           <h2>Message strength · last {shadow.seconds.toFixed(1)} s</h2>

@@ -11,12 +11,25 @@ typedef struct {
     unsigned blocks;
 } traffic_t;
 
+// Measure disjoint minutes of continuous samples, independent of HTTP polling.
+typedef struct {
+    // Count accepted broadcasts and airborne position messages.
+    unsigned frames, positions;
+    // Count pressure, severe overload and quiet half-seconds.
+    unsigned pressure, severe, quiet;
+} reception_t;
+
+// A minute contains 120 complete 500.01 ms observations.
+enum { RECEPTION_INTERVALS = 120 };
+
 // Copy the last completed observation together with its rolling traffic totals.
 typedef struct {
     // Count continuous observations and decisions relative to fixed gain.
     unsigned intervals, up, down;
     // Count all clipped pairs and DF17 position broadcasts in completed intervals since reset.
     uint64_t clipped_total, positions_total;
+    // Publish the last full minute until the next one completes.
+    reception_t minute;
     // Explain the most recent decision.
     gain_reason_t reason;
     // Retain the latest half-second measurements.

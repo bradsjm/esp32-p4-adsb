@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "adaptive.h"
 
 // Fixed receiver settings in Hz and complex pairs per second.
 enum { RX_HZ = 1090000000, RX_SPS = 2400000 };
@@ -14,8 +15,10 @@ typedef struct {
     bool present;
     // Keep the requested boot-only settings separate from settled samples.
     int requested_tenth_db;
-    // Enable measurement without automatic gain changes.
-    bool shadow_enabled;
+    // Keep monitoring enabled for every automatic trial.
+    bool shadow_enabled, automatic_enabled, automatic_available;
+    // Keep the configured seed separate from the provisional and stable gains.
+    adaptive_t automatic;
     // Clear live readings between streams.
     uint32_t measured_sps, gain_tenth_db;
     // Count lifecycle events since boot.
@@ -28,8 +31,8 @@ typedef struct {
 
 // List the pinned V3's positive steps up to the boot gain, in tenths of a dB.
 extern const int receiver_gains[22];
-// Change the fixed gain and observation mode through a drained restart.
-esp_err_t acquisition_configure(int gain, bool shadow);
+// Change the gain mode through a drained restart.
+esp_err_t acquisition_configure(int gain, bool shadow, bool automatic);
 // Start the single USB owner without blocking management.
 void acquisition_start(void);
 // Prevent new streams and wait for the owner to report idle.

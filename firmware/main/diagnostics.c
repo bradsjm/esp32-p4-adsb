@@ -121,6 +121,20 @@ cJSON *diagnostics(const char *path)
         sizeof(receiver_gains) / sizeof(receiver_gains[0])));
     cJSON_AddNumberToObject(receiver, "requested_tenth_db", rx.requested_tenth_db);
     cJSON_AddBoolToObject(receiver, "shadow_enabled", rx.shadow_enabled);
+    cJSON_AddBoolToObject(receiver, "automatic_enabled", rx.automatic_enabled);
+    cJSON_AddBoolToObject(receiver, "automatic_available", rx.automatic_available);
+    if (rx.automatic_enabled) {
+        // Distinguish a trial from a confirmed change in the live snapshot.
+        cJSON *mode = cJSON_AddObjectToObject(receiver, "automatic");
+        if (mode) {
+            cJSON_AddStringToObject(mode, "phase", adaptive_phase(&rx.automatic));
+            cJSON_AddNumberToObject(mode, "stable_tenth_db", rx.automatic.stable);
+            cJSON_AddNumberToObject(mode, "target_tenth_db", rx.automatic.target);
+            cJSON_AddNumberToObject(mode, "trials", rx.automatic.trials);
+            cJSON_AddNumberToObject(mode, "reversions", rx.automatic.reversions);
+            cJSON_AddNumberToObject(mode, "last_pause_ms", rx.automatic.last_pause_ms);
+        }
+    }
     if (rx.gain_tenth_db) cJSON_AddNumberToObject(receiver, "gain_tenth_db", rx.gain_tenth_db);
     else cJSON_AddNullToObject(receiver, "gain_tenth_db");
     cJSON_AddNumberToObject(receiver, "measured_sps", rx.measured_sps);
