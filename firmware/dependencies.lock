@@ -86,6 +86,6 @@ direct_dependencies:
 - espressif/esp_wifi_remote
 - espressif/mdns
 - idf
-manifest_hash: 9c5223385805f477392e0ebff71b89cc6f9eece620e0372861828d36baebf0b2
+manifest_hash: 34b4b06df023c0d3bad5066838156880b33552d717c356e27d682f4722c54a87
 target: esp32p4
 version: 2.0.0
