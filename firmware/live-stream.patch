@@ -1,0 +1,124 @@
+diff --git b/include/esp_rtl_sdr.h a/include/esp_rtl_sdr.h
+index 57152d8..a1aaceb 100644
+--- b/include/esp_rtl_sdr.h
++++ a/include/esp_rtl_sdr.h
+@@ -472,7 +472,7 @@ typedef struct {
+     int gain_tenth_db;       /**< last requested tuner gain; 0 if unknown */
+     uint32_t bandwidth_hz;   /**< occupied IQ bandwidth (= sample_rate); not analog IF */
+     uint32_t flags;          /**< ESP_RTL_SDR_IQ_FLAG_* */
+-    uint32_t gain_serial;    /**< Count successful live writes before this slot. */
++    uint32_t gain_serial;    /**< Identify the committed manual gain for this slot. */
+ } esp_rtl_sdr_iq_block_t;
+
+ /** IQ / capture flags (bitmask). Host-time alignment only — not RF coherence. */
+diff --git b/src/esp_rtl_sdr.cpp a/src/esp_rtl_sdr.cpp
+index 794fc55..d4b5411 100644
+--- b/src/esp_rtl_sdr.cpp
++++ a/src/esp_rtl_sdr.cpp
+@@ -473,12 +473,10 @@ struct esp_rtl_sdr_handle {
+     /** True while apply_pending_retune() runs (delivery or app task). */
+     std::atomic<bool> retune_busy{false};
+     std::atomic<bool> ep0_sideband_busy{false}; /* shared retune/sideband EP0 window */
+-#if CONFIG_ADSB_LIVE_GAIN_SPIKE
+-    // Protect the bench label and transition marker with metrics_mux.
++    // Protect the gain label and transition marker with metrics_mux.
+     bool gain_writing = false;
+-    // Count committed changes for this single-session receiver.
++    // Serial one confirms this stream's drained startup transaction.
+     uint32_t gain_serial = 0;
+-#endif
+     std::atomic<bool> control_configuration_certain{false}; // includes legacy delivery
+     bool rate_configuration_certain = false; // EP0/start owner only
+
+@@ -2586,10 +2584,8 @@ static void bulk_cb(usb_transfer_t *xfer)
+             {
+                 RtlMetricsGuard guard(h->metrics_mux);
+                 slot->gain_tenth_db = h->gain_tenth_db;
+-#if CONFIG_ADSB_LIVE_GAIN_SPIKE
+                 slot->gain_serial = h->gain_serial;
+                 if (h->gain_writing) slot->flags |= ESP_RTL_SDR_IQ_FLAG_CONTROL_UNCERTAIN;
+-#endif
+                 slot->sequence = completion_sequence;
+                 if (n != static_cast<size_t>(h->bulk_len)) ++h->metrics.short_transfers;
+                 h->last_xfer_timestamp_us = slot->host_timestamp_us;
+@@ -3929,7 +3925,6 @@ static RtlProfileId identify_profile(esp_rtl_sdr_handle *h, usb_device_handle_t
+     str_desc_ascii(info->str_desc_product, prod, sizeof(prod));
+     str_desc_ascii(info->str_desc_serial_num, ser, sizeof(ser));
+
+-    ESP_LOGI(TAG, "USB descriptor %04x:%04x class=%u speed=%u", dd->idVendor, dd->idProduct, dd->bDeviceClass, (unsigned)info->speed);
+     RtlProfileProbeResult probe{};
+     RtlProfileId profile = rtl_profile_from_descriptors(dd->idVendor, dd->idProduct, mfg, prod);
+     // Accept the alternate Realtek PID only after a positive tuner ID read.
+@@ -5542,11 +5537,6 @@ esp_err_t esp_rtl_sdr_start(esp_rtl_sdr_handle_t handle,
+                 break;
+             }
+         }
+-#if CONFIG_ADSB_COUNTER_SOAK
+-        // Select the RTL2832U incrementing byte pattern before queuing transfers.
+-        ret = run_record(handle, measured_v4_demod_reg_write(0x19, 0x03), false);
+-        if (ret != ESP_OK) break;
+-#endif
+         ret = alloc_bulk_pool(handle, static_cast<uint32_t>(handle->cfg.transfer_count),
+                               static_cast<uint32_t>(handle->cfg.transfer_bytes));
+         if (ret != ESP_OK) {
+@@ -5628,6 +5618,9 @@ esp_err_t esp_rtl_sdr_start(esp_rtl_sdr_handle_t handle,
+             handle->queue_high_water = 0;
+             handle->last_xfer_timestamp_us = 0;
+             handle->iq_sequence = 0;
++            // Clear any failed write and require conservative startup after every stop.
++            handle->gain_writing = false;
++            handle->gain_serial = 0;
+             handle->stream_start_ms = started_ms;
+         }
+         handle->progress.reset(started_ms);
+@@ -7189,9 +7182,8 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+     const auto live_batch = [&] {
+         return h->streaming && !h->device_gone && !h->destroying && h->control_mailbox.current(batch);
+     };
+-#if CONFIG_ADSB_LIVE_GAIN_SPIKE
+     // Only an isolated V3 manual-to-manual write may overlap bulk submissions.
+-    if (batch.mask == rtl_control::bit(rtl_control::Kind::Gain) && h->profile == RtlProfileId::BlogV3 &&
++    if (h->gain_serial && batch.mask == rtl_control::bit(rtl_control::Kind::Gain) && h->profile == RtlProfileId::BlogV3 &&
+         h->frequency_hz == 1090000000 && h->sample_rate_sps == 2400000 && h->acquisition &&
+         h->cfg.delivery_mode == ESP_RTL_SDR_DELIVERY_CALLBACK && h->control_configuration_certain &&
+         h->gain_mode == ESP_RTL_SDR_GAIN_MODE_MANUAL && !h->pause_resubmit && live_batch()) {
+@@ -7235,12 +7227,11 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+         } else if (h->streaming && !h->device_gone) {
+             h->tuner_reg_known = 0;
+             h->control_configuration_certain = false;
+-            bulk_stream_fault(h, result, "bench gain write", ESP_RTL_SDR_TRANSPORT_FAULT_COMPLETION);
++            bulk_stream_fault(h, result, "live gain write", ESP_RTL_SDR_TRANSPORT_FAULT_COMPLETION);
+         }
+         h->ep0_sideband_busy = false;
+         return result;
+     }
+-#endif
+     if (!bulk_pause_and_drain(h)) {
+         // No flag restoration: only unconsumed, unsuperseded revisions survive.
+         (void)h->control_mailbox.finish(batch, 0);
+@@ -7256,7 +7247,12 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+         return ESP_RTL_SDR_ERR_NOT_STREAMING;
+     }
+
+-    esp_err_t err = apply_captured_sideband(h, batch, batch.mask, h->frequency_hz, live_batch);
++    // Apply AGC-off and manual gain in one drained startup transaction.
++    const bool startup = !h->gain_serial && h->profile == RtlProfileId::BlogV3 &&
++        batch.mask == rtl_control::bit(rtl_control::Kind::Gain);
++    esp_err_t err = startup ? apply_rtl_agc_records(h, false) : ESP_OK;
++    if (err == ESP_OK && live_batch())
++        err = apply_captured_sideband(h, batch, batch.mask, h->frequency_hz, live_batch);
+
+     if (!live_batch() && err == ESP_OK) err = ESP_RTL_SDR_ERR_USB;
+     if (err == ESP_OK) {
+@@ -7267,6 +7263,11 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+     if (!acquisition_epoch(h, err == ESP_OK ? ESP_RTL_SDR_ACQ_CONTROL : ESP_RTL_SDR_ACQ_CONTROL_FAILED,
+                       err == ESP_OK && h->control_configuration_certain.load()) && err == ESP_OK)
+         err = ESP_RTL_SDR_ERR_FAULT;
++    if (startup && err == ESP_OK && live_batch() && h->control_configuration_certain) {
++        // Publish only after control, FIFO reset and metadata all succeeded.
++        RtlMetricsGuard guard(h->metrics_mux);
++        h->gain_serial = 1;
++    }
+     if (live_batch() && h->state != ESP_RTL_SDR_STATE_FAULT) {
+         const esp_err_t resumed = bulk_resume(h);
+         if (resumed != ESP_OK && err == ESP_OK) err = resumed;

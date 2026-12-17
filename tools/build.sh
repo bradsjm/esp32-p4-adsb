@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Keep the qualified USB driver local to this build, with only the V3 probe and sequence fixes.
+# Keep the qualified USB driver local to this build, with the qualified V3 live tuner path.
 revision=f24844cf579fab1b74137edc80901f1c502cc478
 driver=firmware/components/esp_rtl_sdr
-patchfile=$PWD/firmware/rtl2832.patch
+patches=("$PWD/experiments/live-gain/v099.patch" "$PWD/components/autogain/continuous-v099.patch" "$PWD/firmware/live-stream.patch")
 if [[ ! -e $driver ]]; then
   mkdir -p firmware/components
   tmp=$(mktemp -d firmware/components/.rtl.XXXXXXXX)
   trap 'rm -rf -- "$tmp"' EXIT
   git -c advice.detachedHead=false clone --quiet --depth 1 --branch v0.99 https://github.com/hardcoreerik/esp-rtl-sdr.git "$tmp"
   [[ $(git -C "$tmp" rev-parse HEAD) == "$revision" ]] || { echo 'Unexpected RTL-SDR revision' >&2; exit 1; }
-  git -C "$tmp" apply "$patchfile"
+  for patch in "${patches[@]}"; do git -C "$tmp" apply "$patch"; done
   mv "$tmp" "$driver"
   trap - EXIT
 fi
@@ -19,13 +19,19 @@ fi
 tmp=$(mktemp -d firmware/components/.verify.XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
 index=$PWD/$tmp/index
-if [[ $(git -C "$driver" rev-parse HEAD) != "$revision" ||
-      $(git -C "$driver" status --porcelain --untracked-files=all) != ' M src/esp_rtl_sdr.cpp' ]] ||
-   ! GIT_INDEX_FILE="$index" git -C "$driver" read-tree HEAD ||
-   ! GIT_INDEX_FILE="$index" git -C "$driver" apply --cached "$patchfile" ||
-   ! GIT_INDEX_FILE="$index" git -C "$driver" diff --quiet; then
-  echo "Unexpected RTL-SDR checkout or patch in $driver" >&2
-  exit 1
+# Reproduce each layer without touching the driver's own index.
+verify() { GIT_INDEX_FILE="$index" git -C "$driver" "$@"; }
+[[ $(git -C "$driver" rev-parse HEAD) == "$revision" && -z $(git -C "$driver" ls-files --others --exclude-standard) ]]
+git -C "$driver" diff --cached --quiet
+verify read-tree HEAD
+for patch in "${patches[@]}"; do verify apply --cached "$patch"; done
+if ! verify diff --quiet; then
+  # Upgrade only a byte-identical generated 0.8 checkout.
+  GIT_INDEX_FILE="$index.old" git -C "$driver" read-tree HEAD
+  GIT_INDEX_FILE="$index.old" git -C "$driver" apply --cached "$PWD/firmware/rtl2832.patch"
+  GIT_INDEX_FILE="$index.old" git -C "$driver" diff --quiet || { echo "Unexpected RTL-SDR checkout in $driver" >&2; exit 1; }
+  verify checkout-index -f include/esp_rtl_sdr.h src/esp_rtl_sdr.cpp
+  verify diff --quiet
 fi
 rm -rf -- "$tmp"
 trap - EXIT
