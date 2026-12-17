@@ -18,6 +18,8 @@ static TaskHandle_t owner;
 static unsigned generation;
 // Prevent delivery during teardown and update handover.
 static bool accepting, paused;
+// Reserve RF from admission through confirmed idle, including in-flight starts.
+static bool reserved;
 // Only the owner calls the driver or changes its handle.
 static esp_rtl_sdr_handle_t radio;
 // Schedule bounded retries independently of USB event traffic.
@@ -97,6 +99,35 @@ static void account(const esp_rtl_sdr_iq_block_t *block)
         samples.pairs = 0;
         samples.window = now;
     }
+}
+
+// Only the serialized HTTP task changes the maintenance flag.
+void acquisition_resume(void)
+{
+    portENTER_CRITICAL(&lock);
+    paused = false;
+    portEXIT_CRITICAL(&lock);
+}
+
+// Sample the owner's actual reservation instead of consuming stale acknowledgements.
+bool acquisition_pause(void)
+{
+    // Limit the HTTP wait even if a USB transfer never completes.
+    int64_t deadline = esp_timer_get_time() + 5000000;
+    portENTER_CRITICAL(&lock);
+    paused = true;
+    invalidate();
+    while (reserved) {
+        portEXIT_CRITICAL(&lock);
+        if (esp_timer_get_time() >= deadline) {
+            acquisition_resume();
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+        portENTER_CRITICAL(&lock);
+    }
+    portEXIT_CRITICAL(&lock);
+    return true;
 }
 
 // Wake the owner to reconcile current driver state, not replay stale edges.
@@ -247,6 +278,7 @@ static void reconcile(void)
     }
     // Pause is acknowledged only when no call or active stream remains.
     bool start = !paused && info.present && supported && esp_timer_get_time() >= retry_at;
+    reserved = start;
     status.state = paused ? "paused" : !info.present ? "waiting" : !supported ? "unsupported" :
                    start ? "starting" : "retrying";
     portEXIT_CRITICAL(&lock);

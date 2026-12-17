@@ -24,5 +24,9 @@ typedef struct {
 
 // Start the single USB owner without blocking management.
 void acquisition_start(void);
+// Prevent new streams and wait for the owner to report idle.
+bool acquisition_pause(void);
+// Release the OTA interlock after a failed change.
+void acquisition_resume(void);
 // Read live measurements without calling USB.
 acquisition_t acquisition_snapshot(void);

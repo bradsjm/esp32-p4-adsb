@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "acquisition.h"
 #include "network.h"
 #include "esp_chip_info.h"
 #include "esp_app_format.h"
@@ -47,6 +48,13 @@ static esp_err_t restart(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":true,\"restart_ms\":1000}");
 }
 
+// Cancel maintenance on every error after the receiver has drained.
+static esp_err_t cancel_update(httpd_req_t *req, int code, const char *reason)
+{
+    acquisition_resume();
+    return reject(req, code, reason);
+}
+
 // Stream only to the inactive application; never erase the running slot.
 static esp_err_t upload(httpd_req_t *req, const esp_partition_t *other)
 {
@@ -62,16 +70,17 @@ static esp_err_t upload(httpd_req_t *req, const esp_partition_t *other)
     if (req->content_len < 288 || req->content_len > other->size || !receive(req, block, 288) ||
         !compatible(block, req->content_len, other->size, chip.revision))
         return reject(req, 400, "Select an ADS-B P4 application for this chip revision.");
+    if (!acquisition_pause()) return reject(req, 409, "Receiver did not stop. Try again.");
     // Sequential writes defer erasure until metadata invalidation is checked.
     esp_ota_handle_t handle;
-    if (esp_ota_begin(other, OTA_WITH_SEQUENTIAL_WRITES, &handle)) return reject(req, 500, "Cannot start the update.");
+    if (esp_ota_begin(other, OTA_WITH_SEQUENTIAL_WRITES, &handle)) return cancel_update(req, 500, "Cannot start the update.");
     // Refuse to overwrite an image still advertised as valid.
     esp_ota_img_states_t state;
     // The blank inactive entry normally returns NOT_FOUND.
     esp_err_t err = esp_ota_get_state_partition(other, &state);
     if (err != ESP_ERR_NOT_FOUND && (err || state == ESP_OTA_IMG_VALID)) {
         esp_ota_abort(handle);
-        return reject(req, 500, "Cannot clear the previous slot state.");
+        return cancel_update(req, 500, "Cannot clear the previous slot state.");
     }
     err = esp_ota_write(handle, block, 288);
     // Keep uploads bounded even when a client trickles bytes.
@@ -87,10 +96,10 @@ static esp_err_t upload(httpd_req_t *req, const esp_partition_t *other)
     }
     if (err || remaining) {
         esp_ota_abort(handle);
-        return reject(req, err ? 500 : 400, err ? "Cannot write the update." : "Incomplete upload.");
+        return cancel_update(req, err ? 500 : 400, err ? "Cannot write the update." : "Incomplete upload.");
     }
-    if (esp_ota_end(handle)) return reject(req, 400, "Image verification failed.");
-    if (esp_ota_set_boot_partition(other)) return reject(req, 500, "Cannot select the new image.");
+    if (esp_ota_end(handle)) return cancel_update(req, 400, "Image verification failed.");
+    if (esp_ota_set_boot_partition(other)) return cancel_update(req, 500, "Cannot select the new image.");
     return restart(req);
 }
 
@@ -128,6 +137,7 @@ esp_err_t ota_request(httpd_req_t *req)
     if (esp_ota_get_state_partition(other, &state) || state != ESP_OTA_IMG_VALID ||
         esp_ota_get_partition_description(other, &previous) || strncmp(previous.project_name, "adsb_p4", sizeof(previous.project_name)) ||
         !esp_ota_check_rollback_is_possible()) return reject(req, 409, "No verified previous firmware.");
-    if (esp_ota_mark_app_invalid_rollback()) return reject(req, 500, "Cannot restore previous firmware.");
+    if (!acquisition_pause()) return reject(req, 409, "Receiver did not stop. Try again.");
+    if (esp_ota_mark_app_invalid_rollback()) return cancel_update(req, 500, "Cannot restore previous firmware.");
     return restart(req);
 }
