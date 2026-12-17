@@ -110,7 +110,7 @@ static void segment(int target)
 static void adjust(int64_t now)
 {
     segment(target_gain());
-    if (target_gain() == status.gain_tenth_db) return;
+    if ((unsigned)target_gain() == status.gain_tenth_db) return;
     interrupted = now;
     // Reserve zero for unconfirmed startup even at serial exhaustion.
     if (samples.serial == UINT32_MAX) {
@@ -131,7 +131,11 @@ static bool account(const esp_rtl_sdr_iq_block_t *block, const esp_rtl_sdr_sampl
     // Measure owner deadlines independently of USB timestamps.
     const int64_t now = esp_timer_get_time();
     // Serial one is published only by the drained manual startup batch.
-    if (!samples.epoch && !block->gain_serial) return false;
+    if (!samples.epoch && !block->gain_serial) {
+        // Failed startup controls cannot publish serial one. Retire without waiting for a timeout.
+        if (m->flags & ESP_RTL_SDR_ACQ_CONTROL_FAILED) samples.fault = true;
+        return false;
+    }
     // Every admitted or intentionally excluded transfer must have a known duration.
     const bool short_block = block->bytes != BLOCK_BYTES || (block->flags & ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER);
     if (short_block) status.short_blocks++;
