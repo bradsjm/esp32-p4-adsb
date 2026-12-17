@@ -263,12 +263,6 @@ static void sender(void *arg)
     }
 }
 
-// Read the same atomic gate used by the sender.
-bool feed_enabled(void)
-{
-    return enabled;
-}
-
 // Persist before making a new destination visible to the socket owner.
 esp_err_t feed_configure(const feed_config_t *next)
 {

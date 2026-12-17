@@ -87,7 +87,7 @@ function App(){
         void setGain(automatic?364:Number(fields.get('gain')),fields.get('mode')!=='fixed',automatic);
       }}><fieldset disabled={busy.value||offline.value||d.trial}>
         <h2>Receiver gain</h2>
-        <p>Changes briefly stop capture and Beast output. Restarting restores 40.2 dB with shadow monitoring.</p>
+        <p>The decoder skips samples while the tuner settles. Restarting restores 40.2 dB with monitoring.</p>
         <label>Gain mode<select name="mode" onChange={e=>{
           // Keep the unsubmitted choice local to this form during polling.
           const manual=e.currentTarget.form?.elements.namedItem('gain') as HTMLSelectElement;
@@ -96,9 +96,9 @@ function App(){
           <option value="shadow" selected={rx.shadow_enabled&&!rx.automatic_enabled}>Fixed with monitoring</option>
           <option value="fixed" selected={!rx.shadow_enabled}>Fixed</option>
           {rx.automatic_enabled!==undefined&&<option value="automatic" selected={rx.automatic_enabled}
-            disabled={!rx.automatic_enabled&&(!rx.automatic_available||!!feed?.enabled)}>Automatic</option>}
+            disabled={!rx.automatic_enabled&&!rx.automatic_available}>Automatic</option>}
         </select></label>
-        {rx.automatic_enabled!==undefined&&<p>Automatic gain starts at 36.4 dB and adjusts between 33.8 and 40.2 dB. It requires a connected V3 and Beast output off.</p>}
+        {rx.automatic_enabled!==undefined&&<p>Automatic gain starts at 36.4 dB and adjusts between 33.8 and 40.2 dB. It requires a connected V3.</p>}
         <label>Fixed gain<select name="gain" disabled={rx.automatic_enabled}>
           {(rx.gains_tenth_db??[386,402]).map(gain=><option key={gain} value={gain} selected={rx.requested_tenth_db===gain}>{(gain/10).toFixed(1)} dB</option>)}
         </select></label>

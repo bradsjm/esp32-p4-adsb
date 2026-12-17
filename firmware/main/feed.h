@@ -6,8 +6,6 @@
 void feed_start(void);
 // Save and publish a complete replacement endpoint.
 esp_err_t feed_configure(const feed_config_t *next);
-// Exclude automatic tuner trials while forwarding is requested.
-bool feed_enabled(void);
 // Retire a sample clock before the decoder accepts more work.
 void feed_reset(void);
 // Stamp samples with the connected socket or zero during outages.

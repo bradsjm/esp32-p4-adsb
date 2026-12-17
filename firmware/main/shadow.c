@@ -45,6 +45,7 @@ bool shadow_block(const uint8_t *iq, shadow_t *out)
     observation.positions_total += pending.positions;
     observation.reason = gain_decide(&policy, observation.counts);
     minute.positions += pending.positions;
+    minute.clipping += observation.counts.clipped >= 1201;
     minute.pressure += observation.reason >= GAIN_NOISY;
     minute.severe += observation.reason == GAIN_SEVERE;
     minute.quiet += !observation.counts.loud && observation.counts.below_high > 214 && observation.counts.low >= 1072;

@@ -102,8 +102,6 @@ static esp_err_t beast_settings(httpd_req_t *req, cJSON *doc)
         return reject(req, 400, "Check the IPv4 address and forwarding setting.");
     next.port = port->valueint;
     next.enabled = cJSON_IsTrue(enable);
-    if (next.enabled && acquisition_snapshot().automatic_enabled)
-        return reject(req, 409, "Select fixed gain before starting Beast output.");
     // Publish only validated settings.
     esp_err_t err = feed_configure(&next);
     if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Enter the server’s IPv4 address.");
@@ -126,13 +124,10 @@ static esp_err_t gain_settings(httpd_req_t *req, cJSON *doc)
     if (!cJSON_IsNumber(gain) || gain->valuedouble != gain->valueint || !cJSON_IsBool(shadow) ||
         (automatic && !cJSON_IsBool(automatic)))
         return reject(req, 400, "Select a fixed gain and measurement mode.");
-    if (cJSON_IsTrue(automatic) && feed_enabled())
-        return reject(req, 409, "Stop Beast output before starting automatic gain.");
     // A successful response confirms the request, not the subsequent stream start.
     const esp_err_t err = acquisition_configure(gain->valueint, cJSON_IsTrue(shadow), cJSON_IsTrue(automatic));
-    if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Automatic gain needs a connected V3 and an active decoder.");
+    if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Wait for the tuner to settle. Automatic gain requires an active V3 decoder.");
     if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Select a listed tuner gain.");
-    if (err) return reject(req, 409, "Could not stop capture. The gain settings did not change.");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }

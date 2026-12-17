@@ -25,13 +25,15 @@ typedef struct {
     uint32_t streams, disconnects, retries;
     // Count transfer and delivery faults since boot.
     uint32_t gaps, short_blocks, invalid_blocks, usb_errors, overruns;
+    // Count successful live writes, excluded blocks and failed transitions.
+    uint32_t changes, excluded, faults;
     // Retain the most recent acquisition failure.
     esp_err_t last_error;
 } acquisition_t;
 
 // List the pinned V3's positive steps up to the boot gain, in tenths of a dB.
 extern const int receiver_gains[22];
-// Change the gain mode through a drained restart.
+// Change the gain mode on the receiver owner.
 esp_err_t acquisition_configure(int gain, bool shadow, bool automatic);
 // Start the single USB owner without blocking management.
 void acquisition_start(void);

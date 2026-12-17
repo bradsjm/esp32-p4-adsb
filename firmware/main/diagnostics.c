@@ -139,6 +139,10 @@ cJSON *diagnostics(const char *path)
     else cJSON_AddNullToObject(receiver, "gain_tenth_db");
     cJSON_AddNumberToObject(receiver, "measured_sps", rx.measured_sps);
     cJSON_AddNumberToObject(receiver, "streams", rx.streams);
+    cJSON_AddNumberToObject(receiver, "gain_changes", rx.changes);
+    cJSON_AddNumberToObject(receiver, "excluded_blocks", rx.excluded);
+    cJSON_AddNumberToObject(receiver, "gain_faults", rx.faults);
+    cJSON_AddNumberToObject(receiver, "last_gain_ms", rx.automatic.last_pause_ms);
     cJSON_AddNumberToObject(receiver, "disconnects", rx.disconnects);
     cJSON_AddNumberToObject(receiver, "retries", rx.retries);
     cJSON_AddNumberToObject(receiver, "gaps", rx.gaps);

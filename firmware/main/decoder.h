@@ -38,8 +38,8 @@ void decoder_ladder(int lower, int higher, bool shadow);
 void decoder_start(void);
 // Invalidate overlap and in-flight work without discarding boot totals.
 void decoder_reset(void);
-// Reserve under the acquisition lock before borrowing a block outside it.
-bool decoder_reserve(decoder_stamp_t *stamp);
+// Keep the original sample index across excluded blocks and decoder drops.
+bool decoder_reserve(decoder_stamp_t *stamp, uint64_t first);
 // Consume exactly one reservation and copy before returning to USB.
 void decoder_submit(decoder_stamp_t stamp, const uint8_t *data);
 // Include copies in progress and work still owned by the consumer.

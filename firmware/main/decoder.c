@@ -37,6 +37,10 @@ static uint64_t resume_at;
 void decoder_ladder(int lower, int higher, bool shadow)
 {
     portENTER_CRITICAL(&decoder_lock);
+    // Retire stale work without changing the Beast connection or sample clock.
+    cursor.epoch++;
+    stats.shadow.intervals = 0;
+    resume_at = 0;
     observe = shadow;
     stats.mean_us = stats.shadow_us = 0;
     stats.lower = lower;
@@ -59,7 +63,7 @@ void decoder_reset(void)
 }
 
 // Keep the sample clock independent of ring capacity.
-bool decoder_reserve(decoder_stamp_t *stamp)
+bool decoder_reserve(decoder_stamp_t *stamp, uint64_t first)
 {
     portENTER_CRITICAL(&decoder_lock);
     // Publish the queue only after its consumer exists.
@@ -67,7 +71,7 @@ bool decoder_reserve(decoder_stamp_t *stamp)
     if (ready) {
         *stamp = cursor;
         stamp->session = feed_session();
-        cursor.first += BLOCK_BYTES / 2;
+        stamp->first = first;
         outstanding++;
     }
     portEXIT_CRITICAL(&decoder_lock);

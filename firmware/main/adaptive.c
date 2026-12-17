@@ -16,7 +16,8 @@ void adaptive_step(adaptive_t *a, reception_t sample, int lower, int higher)
         // Charge the measured interruption to the first candidate minute.
         const uint64_t elapsed = 60000ULL + (a->confirming ? 0 : a->last_pause_ms);
         // Require 5% more broadcasts without losing over 10% of the position rate.
-        if (sample.frames * 6000000ULL < 105 * elapsed * a->baseline.frames ||
+        if ((a->target > a->stable && sample.clipping >= 60) ||
+            sample.frames * 6000000ULL < 105 * elapsed * a->baseline.frames ||
             (a->baseline.positions >= 20 && sample.positions * 6000000ULL < 90 * elapsed * a->baseline.positions)) {
             adaptive_cancel(a);
         } else if (!a->confirming) {
@@ -37,9 +38,9 @@ void adaptive_step(adaptive_t *a, reception_t sample, int lower, int higher)
         return;
     }
     // Avoid sacrificing reception for a single nearby transmission.
-    const bool pressure = sample.pressure >= 90 || sample.severe >= 12;
+    const bool pressure = sample.pressure >= 90 || sample.severe >= 12 || sample.clipping >= 60;
     // Require two minutes of low noise without severe overload before raising gain.
-    const bool quiet = sample.quiet >= 114 && !sample.severe && sample.pressure <= 6;
+    const bool quiet = sample.quiet >= 114 && !sample.clipping && !sample.severe && sample.pressure <= 6;
     a->quiet = quiet ? a->quiet + 1 : 0;
     if (pressure && lower >= 338 && lower < a->stable) a->target = lower;
     else if (a->quiet >= 2 && higher <= 402 && higher > a->stable) a->target = higher;

@@ -3,6 +3,7 @@
 #include <string.h>
 #include "esp_log.h"
 #include "esp_rtl_sdr.h"
+#include "esp_rtl_sdr_acquisition.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -19,7 +20,13 @@ static unsigned generation;
 static unsigned scored, usb_errors, overruns_seen;
 // A dropped queue entry invalidates the decoder measurement even without a USB gap.
 static uint64_t dropped;
-// Measure from stream retirement to the first matching settled block.
+// Configure extended delivery once per installed driver handle.
+static bool metadata;
+// Preserve the upper neighbor outside the selectable gain range.
+static int upper_step;
+// Keep automatic trials restricted to the exact verified V3 ladder.
+static bool ladder_valid;
+// Measure from the live request to the first admitted block.
 static int64_t interrupted;
 // Reset the comparison if streaming input becomes discontinuous.
 static bool broken;
@@ -46,7 +53,11 @@ static struct {
     // Accumulate actual CU8 pairs for the current rate interval.
     uint64_t pairs;
     // Store the next sequence modulo 2^32.
-    uint32_t next;
+    uint32_t next, serial;
+    // Keep the driver sample clock across live tuner transitions.
+    uint64_t epoch, origin, index;
+    // Reject further delivery on transport failure and serialize live requests.
+    bool fault, issue;
     // Distinguish first delivery from later measurement windows.
     bool flowing;
     // Exclude six consecutive matching blocks during automatic settling.
@@ -79,63 +90,119 @@ static void invalidate(void)
     status.measured_sps = status.gain_tenth_db = 0;
 }
 
-// Reserve only settled, complete blocks under the callback lock.
-static bool account(const esp_rtl_sdr_iq_block_t *block, decoder_stamp_t *stamp)
+// Reuse the driver's verified ladder when a live change starts a new observation.
+static void segment(int target)
 {
-    if (!accepting || paused) return false;
-    // Use callback time for liveness and delivered rate, not RF timestamps.
-    int64_t now = esp_timer_get_time();
-    // Only short transfers may contribute fewer than the nominal number of pairs.
-    bool short_block = block->bytes < BLOCK_BYTES || (block->flags & ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER);
-    if (short_block) status.short_blocks++;
-    // Start a new clock at the first complete transfer after a missing sequence.
-    bool gap = (samples.last || samples.guard) && block->sequence != samples.next;
-    if (samples.last || samples.guard) {
-        if (gap) status.gaps++;
-        samples.next = block->sequence + 1u;
-    }
-    if (!block->data || !block->bytes || block->bytes > BLOCK_BYTES || (block->bytes & 1u) ||
-        (block->flags & ~ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER) || block->frequency_hz != RX_HZ ||
-        block->sample_rate_sps != RX_SPS || block->gain_tenth_db != target_gain()) {
-        samples.guard = 0;
-        if (samples.last) broken = true;
-        status.invalid_blocks++;
-        decoder_reset();
-        return false;
-    }
-    if (gap || short_block) {
-        if (samples.last) broken = true;
-        samples.guard = 0;
-        decoder_reset();
-    }
-    if (!samples.last) {
-        if (short_block) return false;
-        samples.next = block->sequence + 1u;
-        if (status.automatic_enabled && ++samples.guard < 6) return false;
-        // Start timing after the guard, not when the queued tuner request returns.
-        samples.window = samples.last = now;
-        status.gain_tenth_db = target_gain();
-        return false;
-    }
-    if (!samples.flowing) {
-        if (interrupted) {
-            status.automatic.last_pause_ms = (now - interrupted + 999) / 1000;
-            interrupted = 0;
+    // Only the positive portion of the V3 ladder is selectable.
+    int lower = 0, higher = 0;
+    if (ladder_valid) {
+        for (unsigned i = 0; i < 22; i++) {
+            if (receiver_gains[i] != target) continue;
+            lower = i ? receiver_gains[i - 1] : 0;
+            higher = i < 21 ? receiver_gains[i + 1] : upper_step;
         }
-        samples.flowing = true;
-        status.streams++;
-        status.state = "streaming";
     }
+    decoder_ladder(lower, higher, status.shadow_enabled);
+    scored = 0;
+}
+
+// Reserve one serial before releasing the lock to publish a live write.
+static void adjust(int64_t now)
+{
+    segment(target_gain());
+    if (target_gain() == status.gain_tenth_db) return;
+    interrupted = now;
+    // Reserve zero for unconfirmed startup even at serial exhaustion.
+    if (samples.serial == UINT32_MAX) {
+        samples.fault = true;
+        return;
+    }
+    samples.serial++;
+    samples.guard = 0;
+    samples.issue = true;
+    status.gain_tenth_db = 0;
+}
+
+// Exclude uncertain samples without advancing acceptance on a broken clock.
+static bool account(const esp_rtl_sdr_iq_block_t *block, const esp_rtl_sdr_sample_meta_t *m,
+                    decoder_stamp_t *stamp)
+{
+    if (!accepting || paused || samples.fault || m->host_timestamp_us <= samples.started) return false;
+    // Measure owner deadlines independently of USB timestamps.
+    const int64_t now = esp_timer_get_time();
+    // Serial one is published only by the drained manual startup batch.
+    if (!samples.epoch && !block->gain_serial) return false;
+    // Every admitted or intentionally excluded transfer must have a known duration.
+    const bool short_block = block->bytes != BLOCK_BYTES || (block->flags & ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER);
+    if (short_block) status.short_blocks++;
+    if (!block->data || short_block || block->frequency_hz != RX_HZ || block->sample_rate_sps != RX_SPS ||
+        !m->epoch || m->sample_count != BLOCK_BYTES / 2 || m->center_frequency_hz != RX_HZ ||
+        m->programmed_rate_sps != RX_SPS || (block->flags & ~ESP_RTL_SDR_IQ_FLAG_CONTROL_UNCERTAIN) ||
+        (m->flags & (ESP_RTL_SDR_ACQ_CONTROL_FAILED | ESP_RTL_SDR_ACQ_SHORT_TRANSFER |
+                     ESP_RTL_SDR_ACQ_USB_ERROR | ESP_RTL_SDR_ACQ_DISCONNECTED))) {
+        status.invalid_blocks++;
+        samples.fault = true;
+        return false;
+    }
+    if (!samples.epoch) {
+        samples.epoch = m->epoch;
+        samples.origin = m->sample_index;
+        samples.window = now;
+    } else {
+        // Accept known missing transfers only when both independent counters agree.
+        const uint64_t missing = (uint64_t)(uint32_t)(block->sequence - samples.next) * (BLOCK_BYTES / 2);
+        if (samples.epoch != m->epoch || (m->flags & ESP_RTL_SDR_ACQ_UNKNOWN_LOSS) ||
+            samples.index + missing != m->sample_index || m->known_lost_samples != missing ||
+            !!(m->flags & ESP_RTL_SDR_ACQ_KNOWN_LOSS) != !!missing) {
+            status.gaps++;
+            samples.fault = true;
+            return false;
+        }
+        if (missing) {
+            status.gaps++;
+            samples.guard = 0;
+            broken = true;
+            segment(target_gain());
+        }
+        samples.pairs += BLOCK_BYTES / 2;
+    }
+    samples.next = block->sequence + 1u;
+    samples.index = m->sample_index + m->sample_count;
     samples.last = now;
-    samples.pairs += block->bytes / 2;
-    // Measure across full seconds to reduce scheduling jitter.
-    int64_t elapsed = now - samples.window;
+    // Measure delivered pairs, including deliberate settling exclusions.
+    const int64_t elapsed = now - samples.window;
     if (elapsed >= 1000000) {
         status.measured_sps = samples.pairs * 1000000ULL / elapsed;
         samples.pairs = 0;
         samples.window = now;
     }
-    return !short_block && decoder_reserve(stamp);
+    if (interrupted && now - interrupted >= 1000000) {
+        samples.fault = true;
+        return false;
+    }
+    if (block->flags || block->gain_serial != samples.serial || block->gain_tenth_db != target_gain()) {
+        if (!interrupted) samples.fault = true;
+        samples.guard = 0;
+        status.excluded++;
+        return false;
+    }
+    if (samples.guard < 6) {
+        samples.guard++;
+        status.excluded++;
+        return false;
+    }
+    if (interrupted) {
+        status.automatic.last_pause_ms = (now - interrupted + 999) / 1000;
+        status.changes++;
+        interrupted = 0;
+    }
+    if (!samples.flowing) {
+        samples.flowing = true;
+        status.streams++;
+        status.state = "streaming";
+    }
+    status.gain_tenth_db = target_gain();
+    return decoder_reserve(stamp, m->sample_index - samples.origin);
 }
 
 // Only the serialized HTTP task changes the maintenance flag.
@@ -186,15 +253,22 @@ esp_err_t acquisition_configure(int gain, bool shadow, bool automatic)
     const acquisition_t before = acquisition_snapshot();
     if (before.requested_tenth_db == gain && before.shadow_enabled == shadow &&
         before.automatic_enabled == automatic) return ESP_OK;
-    if (automatic && !before.automatic_available) return ESP_ERR_INVALID_STATE;
-    if (!acquisition_pause()) return ESP_ERR_TIMEOUT;
     portENTER_CRITICAL(&lock);
+    // A user change can share the live path only on a settled stream.
+    if (paused || interrupted || (reserved && (!accepting || !samples.flowing || samples.fault)) ||
+        (automatic && !status.automatic_available)) {
+        portEXIT_CRITICAL(&lock);
+        return ESP_ERR_INVALID_STATE;
+    }
     status.requested_tenth_db = gain;
     status.shadow_enabled = shadow;
     status.automatic_enabled = automatic;
     status.automatic = (adaptive_t){.stable = gain, .target = gain};
-    paused = false;
+    // The owner exists before it can publish an active stream.
+    const bool wake = accepting;
+    if (wake) adjust(esp_timer_get_time());
     portEXIT_CRITICAL(&lock);
+    if (wake) xTaskNotify(owner, 1, eSetBits);
     return ESP_OK;
 }
 
@@ -202,16 +276,26 @@ esp_err_t acquisition_configure(int gain, bool shadow, bool automatic)
 static void receive(esp_rtl_sdr_event_t event, const void *payload, void *context)
 {
     (void)context;
+    // The single delivery task emits a legacy label immediately before its extended view.
+    static esp_rtl_sdr_iq_block_t label;
     if (event == ESP_RTL_SDR_EVT_IQ_BLOCK) {
-        // The driver lends this buffer until the callback returns.
-        const esp_rtl_sdr_iq_block_t *block = payload;
+        label = *(const esp_rtl_sdr_iq_block_t *)payload;
+        label.data = NULL;
+        return;
+    }
+    if (event == ESP_RTL_SDR_EVT_IQ_BLOCK_EX) {
+        // Borrow samples only within the extended callback.
+        const esp_rtl_sdr_iq_block_ex_t *ex = payload;
+        // Restore the exact byte count and gain label from this delivery.
+        esp_rtl_sdr_iq_block_t block = label;
+        block.data = ex->data;
         // Stamp under the same lock that fences pause and unplug.
         decoder_stamp_t stamp;
         portENTER_CRITICAL(&lock);
         // Copy into PSRAM only after leaving the acquisition lock.
-        bool submit = account(block, &stamp);
+        bool submit = account(&block, &ex->metadata, &stamp);
         portEXIT_CRITICAL(&lock);
-        if (submit) decoder_submit(stamp, block->data);
+        if (submit) decoder_submit(stamp, block.data);
         return;
     }
     if (event == ESP_RTL_SDR_EVT_DISCONNECTED) {
@@ -247,6 +331,7 @@ static void retry(unsigned epoch, esp_err_t err)
     portENTER_CRITICAL(&lock);
     if (epoch == generation && !paused) {
         adaptive_cancel(&status.automatic);
+        if (interrupted) status.faults++;
         interrupted = 0;
         invalidate();
         status.state = "retrying";
@@ -271,51 +356,60 @@ static void begin_stream(unsigned epoch)
     config.preset = ESP_RTL_SDR_PRESET_CUSTOM_HZ;
     config.frequency_hz = RX_HZ;
     config.sample_rate_sps = RX_SPS;
+    if (!metadata) {
+        // Enable sample indices without a second signal measurement pass.
+        esp_rtl_sdr_acquisition_config_t acq;
+        esp_rtl_sdr_acquisition_config_default(&acq);
+        acq.enabled = true;
+        acq.quality_stride_pairs = 0;
+        // Configuration is locked after the first start, including across unplug.
+        const esp_err_t result = esp_rtl_sdr_configure_acquisition(radio, &acq);
+        if (result) {
+            retry(epoch, result);
+            return;
+        }
+        metadata = true;
+    }
+    // Reject queued completions from a previous attachment or stream.
+    const int64_t cutoff = esp_timer_get_time();
     // Never adopt a start result after the driver retired that attachment.
     esp_err_t err = esp_rtl_sdr_start(radio, &config);
     check_attempt = err && (errors || overruns);
-    if (!err) {
-        errors = overruns = 0;
-        if (!current(epoch)) return;
-        err = esp_rtl_sdr_set_rtl_agc(radio, false);
-        if (!err && current(epoch)) err = esp_rtl_sdr_set_tuner_gain(radio, target);
-    }
     if (err) {
         retry(epoch, err);
         return;
     }
+    errors = overruns = 0;
+    if (!current(epoch)) return;
     // Query the driver's local ladder without submitting a tuner transaction.
-    int steps[32], lower = 0, higher = 0;
-    // Use only a complete, strictly increasing ladder with both neighbors.
+    int steps[32];
+    // Verify every allowed step and both outer neighbors before enabling trials.
     size_t count = 0;
-    if (esp_rtl_sdr_get_tuner_gains(radio, steps, 32, &count) == ESP_OK && count <= 32) {
-        for (size_t i = 1; i < count; i++) {
-            if (steps[i] <= steps[i - 1]) {
-                lower = higher = 0;
-                break;
-            }
-            if (steps[i] == target && i + 1 < count) {
-                lower = steps[i - 1];
-                higher = steps[i + 1];
-            }
-        }
-    }
+    // Require a complete ladder with the pinned positive gain sequence.
+    const bool valid = !esp_rtl_sdr_get_tuner_gains(radio, steps, 32, &count) && count >= 24 && count <= 32 &&
+        steps[0] == 0 && steps[23] > 402 && !memcmp(steps + 1, receiver_gains, sizeof(receiver_gains));
     portENTER_CRITICAL(&lock);
     if (generation == epoch && !paused) {
-        decoder_ladder(lower, higher, request.shadow_enabled);
+        ladder_valid = valid;
+        upper_step = valid ? steps[23] : 0;
+        segment(target);
         // Snapshot loss counters before admitting any samples.
         const decoder_stats_t dsp = decoder_snapshot();
-        scored = 0;
         broken = false;
         dropped = dsp.dropped;
         usb_errors = status.usb_errors;
         overruns_seen = status.overruns;
-        status.automatic_available = dsp.available && lower < target && higher > target &&
-            count >= 23 && !memcmp(steps + 1, receiver_gains, sizeof(receiver_gains));
-        samples.started = esp_timer_get_time();
+        status.automatic_available = dsp.available && valid;
+        samples.started = cutoff;
+        samples.serial = 1;
         accepting = true;
     }
     portEXIT_CRITICAL(&lock);
+    // The pinned driver drains once for AGC-off and the first manual gain together.
+    if (current(epoch)) {
+        err = esp_rtl_sdr_set_tuner_gain(radio, target);
+        if (err) retry(epoch, err);
+    }
 }
 
 // Account final deltas before allowing another start to reset driver counters.
@@ -350,7 +444,7 @@ static void adapt(int64_t now)
 {
     // Check one coherent worker snapshot against the current attachment.
     const decoder_stats_t dsp = decoder_snapshot();
-    // A target change retires the clock before the next callback can accept a block.
+    // Keep the current clock if only the target changes.
     const int before = target_gain();
     // Score whole minutes, never count polls as separate observations.
     const unsigned minute = dsp.shadow.intervals / RECEPTION_INTERVALS;
@@ -368,11 +462,7 @@ static void adapt(int64_t now)
         adaptive_step(&status.automatic, dsp.shadow.minute, dsp.lower, dsp.higher);
         scored = minute;
     }
-    if (before != target_gain()) {
-        interrupted = now;
-        invalidate();
-        status.state = "stopping";
-    }
+    if (before != target_gain()) adjust(now);
 }
 
 // Reconcile a level snapshot even if several events shared one notification.
@@ -414,10 +504,19 @@ static void reconcile(void)
         int64_t now = esp_timer_get_time();
         // Allow for the initial tuner setup before enforcing the progress limit.
         int64_t deadline = samples.last ? samples.last + 1000000 : samples.started + 5000000;
-        if (state == ESP_RTL_SDR_STATE_STREAMING && now < deadline) {
+        if (interrupted) deadline = interrupted + 1000000;
+        if (state == ESP_RTL_SDR_STATE_STREAMING && !samples.fault && now < deadline) {
             if (samples.last && now - samples.started >= 10000000) delay_s = 1;
-            if (status.automatic_enabled && samples.flowing) adapt(now);
+            if (!interrupted && status.automatic_enabled && samples.flowing) adapt(now);
+            // Issue exactly once, outside both the callback and the admission lock.
+            const int write = samples.issue ? target_gain() : 0;
+            samples.issue = false;
             portEXIT_CRITICAL(&lock);
+            if (write && current(epoch)) {
+                // Only labeled samples can confirm this queued command.
+                const esp_err_t result = esp_rtl_sdr_set_tuner_gain(radio, write);
+                if (result) retry(epoch, result);
+            }
             return;
         }
         portEXIT_CRITICAL(&lock);

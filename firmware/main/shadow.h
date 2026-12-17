@@ -17,6 +17,8 @@ typedef struct {
     unsigned frames, positions;
     // Count pressure, severe overload and quiet half-seconds.
     unsigned pressure, severe, quiet;
+    // Count intervals with at least one clipped pair per thousand.
+    unsigned clipping;
 } reception_t;
 
 // A minute contains 120 complete 500.01 ms observations.
