@@ -113,7 +113,28 @@ static inline unsigned half_bit(const uint8_t *m, unsigned tick)
     return (5 - offset) * m[tick / 5] + (1 + offset) * m[tick / 5 + 1];
 }
 
-// Attempt one alignment only after it passes the inexpensive pulse check.
+// Slice a fresh message at one timing offset. Only the primary pass can accept overlaid parity.
+static unsigned slice(modes_t *s, const uint8_t *m, int phase, bool retry, uint8_t msg[14])
+{
+    // The shortest frame is 56 bits. The first bit selects the full length.
+    unsigned length = 7;
+    memset(msg, 0, 14);
+    // Slice one bit every twelve ticks after the eight-microsecond preamble.
+    for (unsigned bit = 0; bit < length * 8; bit++) {
+        // Require the full half-bit pair, including the last partially occupied bin.
+        const unsigned tick = 96 + phase + bit * 12;
+        if ((tick + 11) / 5 >= s->received - s->next) return 0;
+        // Reject ties instead of guessing a bit.
+        const int delta = (int)half_bit(m, tick) - (int)half_bit(m, tick + 6);
+        if (!delta) return 0;
+        msg[bit / 8] |= (delta > 0) << (7 - bit % 8);
+        if (!bit && delta > 0) length = 14;
+        if (retry && bit == 4 && (msg[0] >> 3) != 17 && (msg[0] >> 3) != 18) return 0;
+    }
+    return valid(s, msg, length) ? length : 0;
+}
+
+// Keep the detected preamble as the time reference even when payload timing differs.
 static void candidate(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit)
 {
     // Use the strongest preamble phase for both slicing and timestamps.
@@ -128,22 +149,13 @@ static void candidate(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit
         const unsigned neighbor = pulse_floor(m + 1);
         if (neighbor && preamble(m + 1, neighbor - 1, &adjacent) >= 0 && adjacent > score) return;
     }
-    // Start with the short length until the first byte identifies the format.
-    unsigned length = 7;
-    // Preserve the original parity bytes for the consumer.
-    uint8_t msg[14] = {0};
-    // Slice one bit every twelve ticks after the eight-microsecond preamble.
-    for (unsigned bit = 0; bit < length * 8; bit++) {
-        // Require every sample used by the current half-bit pair.
-        const unsigned tick = 96 + phase + bit * 12;
-        if ((tick + 11) / 5 >= s->received - s->next) return;
-        // Compare early and late pulse energy, rejecting ambiguous ties.
-        const int delta = (int)half_bit(m, tick) - (int)half_bit(m, tick + 6);
-        if (!delta) return;
-        msg[bit / 8] |= (delta > 0) << (7 - bit % 8);
-        if (!bit && delta > 0) length = 14;
-    }
-    if (!valid(s, msg, length)) return;
+    // Keep only the first parity-validated slice of this preamble.
+    uint8_t msg[14];
+    // A noisy preamble can put the payload one 12 MHz tick off center.
+    unsigned length = slice(s, m, phase, false, msg);
+    if (!length && phase > 0) length = slice(s, m, phase - 1, true, msg);
+    if (!length && phase < 4) length = slice(s, m, phase + 1, true, msg);
+    if (!length) return;
     // Measure payload RMS using whole bins inside the data interval.
     const unsigned first = (96 + phase + 4) / 5, end = (96 + phase + length * 96) / 5;
     // The mirrored magnitudes are already centered and bounded by 176.

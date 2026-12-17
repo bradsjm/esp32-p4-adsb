@@ -1,4 +1,4 @@
-# P4 receiver firmware 0.9.0
+# P4 receiver firmware 0.10.0
 
 This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
@@ -16,7 +16,7 @@ Check **Status** for the measured rate and **System** for boot totals. The `rece
 
 ### Local decoder
 
-**Status** shows the decoder state and the total number of validated DF17 and DF18 frames since boot. This is a subset of the Mode S total, not an aircraft count. The decoder also accepts DF4, DF5, DF11, DF20 and DF21 with format-specific parity checks. It does not repair bits.
+**Status** shows the decoder state and the total number of validated DF17 and DF18 frames since boot. This is a subset of the Mode S total, not an aircraft count. The decoder also accepts DF4, DF5, DF11, DF20 and DF21 with format-specific parity checks. If the first slice fails, the decoder tries the adjacent payload phases within the same five-tick sample. Each retry must decode DF17 or DF18 with a valid CRC. It keeps the preamble timestamp and emits at most one message per candidate. It does not repair bits.
 
 **System** and `receiver.decoder` in all three diagnostics endpoints report:
 
