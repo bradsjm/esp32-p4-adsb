@@ -1,0 +1,180 @@
+#include "decoder.h"
+#include "modes.h"
+#include <string.h>
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/ringbuf.h"
+#include "freertos/task.h"
+
+// ESP-IDF ring storage guarantees four-byte, not eight-byte, alignment.
+typedef struct __attribute__((packed, aligned(4))) {
+    // Retain sample time independently of worker scheduling.
+    decoder_stamp_t stamp;
+    // Own these samples until the decoder returns the ring item.
+    uint8_t iq[BLOCK_BYTES];
+} transfer_t;
+
+// Keep one ring for the lifetime of the receiver, including hot-plug cycles.
+static RingbufHandle_t queue;
+// Never take the acquisition lock from decoder code.
+static portMUX_TYPE decoder_lock = portMUX_INITIALIZER_UNLOCKED;
+// Serialize admission and result publication with stream invalidation.
+static decoder_stamp_t cursor;
+// Cover the entire interval from admission through release of ring storage.
+static unsigned outstanding;
+// Protect boot totals with the same lock as the active epoch.
+static decoder_stats_t stats;
+
+// Retire queued data without waiting for a worker or freeing borrowed memory.
+void decoder_reset(void)
+{
+    portENTER_CRITICAL(&decoder_lock);
+    cursor.epoch++;
+    cursor.first = 0;
+    stats.active = false;
+    portEXIT_CRITICAL(&decoder_lock);
+}
+
+// Keep the sample clock independent of ring capacity.
+bool decoder_reserve(decoder_stamp_t *stamp)
+{
+    portENTER_CRITICAL(&decoder_lock);
+    // Publish the queue only after its consumer exists.
+    bool ready = stats.available;
+    if (ready) {
+        *stamp = cursor;
+        cursor.first += BLOCK_BYTES / 2;
+        outstanding++;
+    }
+    portEXIT_CRITICAL(&decoder_lock);
+    return ready;
+}
+
+// Copy directly into a no-split item without waiting for capacity.
+void decoder_submit(decoder_stamp_t stamp, const uint8_t *data)
+{
+    // Acquire before copying so overload never requires an extra buffer.
+    void *slot;
+    if (xRingbufferSendAcquire(queue, &slot, sizeof(transfer_t), 0) != pdTRUE) {
+        portENTER_CRITICAL(&decoder_lock);
+        stats.dropped++;
+        outstanding--;
+        portEXIT_CRITICAL(&decoder_lock);
+        return;
+    }
+    // Copy outside both locks while the USB callback owns the source.
+    transfer_t *item = slot;
+    item->stamp = stamp;
+    memcpy(item->iq, data, sizeof(item->iq));
+    portENTER_CRITICAL(&decoder_lock);
+    if (outstanding > stats.queue_peak) stats.queue_peak = outstanding;
+    portEXIT_CRITICAL(&decoder_lock);
+    xRingbufferSendComplete(queue, item);
+}
+
+// A paused producer cannot add more work after this check.
+bool decoder_busy(void)
+{
+    portENTER_CRITICAL(&decoder_lock);
+    // Include stale items being returned by the consumer.
+    bool busy = outstanding != 0;
+    portEXIT_CRITICAL(&decoder_lock);
+    return busy;
+}
+
+// Copy counters before formatting any diagnostics.
+decoder_stats_t decoder_snapshot(void)
+{
+    portENTER_CRITICAL(&decoder_lock);
+    // Do not expose pointers to mutable worker data.
+    decoder_stats_t copy = stats;
+    portEXIT_CRITICAL(&decoder_lock);
+    return copy;
+}
+
+// Only the synchronous modes_feed callback on the single worker uses these tallies.
+static unsigned frames, broadcasts;
+
+// Count validated frames without retaining the decoder's temporary message.
+static void count_frame(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal)
+{
+    (void)length;
+    (void)ticks;
+    (void)signal;
+    frames++;
+    if (msg[0] >> 3 == 17 || msg[0] >> 3 == 18) broadcasts++;
+}
+
+// Never join frames across a restart or a known queue loss.
+static void process(const transfer_t *item)
+{
+    // Keep the window and address cache off the worker stack.
+    static modes_t decoder;
+    // Match overlap to the last processed stream, not the latest arrival.
+    static uint32_t epoch;
+    // Accumulate elapsed time for 256 published blocks at a time.
+    static uint64_t sum_us;
+    portENTER_CRITICAL(&decoder_lock);
+    // Discard retired items before doing expensive work.
+    bool current = item->stamp.epoch == cursor.epoch;
+    portEXIT_CRITICAL(&decoder_lock);
+    if (!current) return;
+    if (epoch != item->stamp.epoch || decoder.received != item->stamp.first) {
+        modes_reset(&decoder);
+        decoder.received = decoder.next = item->stamp.first;
+        epoch = item->stamp.epoch;
+    }
+    frames = broadcasts = 0;
+    // Include preemption in the elapsed decode time.
+    int64_t start = esp_timer_get_time();
+    modes_feed(&decoder, item->iq, BLOCK_BYTES / 2, count_frame);
+    // Compare with the 3413 microsecond delivery interval.
+    unsigned elapsed = esp_timer_get_time() - start;
+    portENTER_CRITICAL(&decoder_lock);
+    if (epoch == cursor.epoch) {
+        stats.active = true;
+        stats.frames += frames;
+        stats.df17_18 += broadcasts;
+        if (elapsed > stats.peak_us) stats.peak_us = elapsed;
+        sum_us += elapsed;
+        if (++stats.blocks % 256 == 0) {
+            stats.mean_us = sum_us / 256;
+            sum_us = 0;
+        }
+    }
+    portEXIT_CRITICAL(&decoder_lock);
+}
+
+// Hold each item until both decoding and publication have finished.
+static void decode_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        // Every successful reservation has the same fixed transfer size.
+        size_t bytes;
+        // Wait only on the consumer side.
+        transfer_t *item = xRingbufferReceive(queue, &bytes, portMAX_DELAY);
+        if (!item) continue;
+        process(item);
+        vRingbufferReturnItem(queue, item);
+        portENTER_CRITICAL(&decoder_lock);
+        outstanding--;
+        portEXIT_CRITICAL(&decoder_lock);
+    }
+}
+
+// Keep USB and management available even if the decoder does not fit.
+void decoder_start(void)
+{
+    queue = xRingbufferCreateWithCaps(512 * 1024, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!queue) return;
+    if (xTaskCreatePinnedToCore(decode_task, "modes", 6144, NULL, 10, NULL, 1) != pdPASS) {
+        vRingbufferDeleteWithCaps(queue);
+        queue = NULL;
+        return;
+    }
+    portENTER_CRITICAL(&decoder_lock);
+    stats.available = true;
+    portEXIT_CRITICAL(&decoder_lock);
+}

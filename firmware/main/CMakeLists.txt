@@ -1,4 +1,4 @@
-idf_component_register(SRCS "app_main.c" "acquisition.c" "modes.c" "network.c" "settings.c" "pd_net_dns.c"
+idf_component_register(SRCS "app_main.c" "acquisition.c" "decoder.c" "modes.c" "network.c" "settings.c" "pd_net_dns.c"
                        "web.c" "diagnostics.c" "ota.c" "boot_policy.c"
                        EMBED_FILES "/ui/index.html.gz"
                        EMBED_TXTFILES "recovery.html"
