@@ -29,6 +29,11 @@ function App(){
   const rx=d.receiver;
   // Reuse the same units and status on both pages.
   const live=rx&&{'RTL-SDR':states[rx.state],'Sample rate':rx.measured_sps.toLocaleString()+' pairs/s'};
+  // Older receiver builds do not expose the decoder.
+  const dsp=rx?.decoder;
+  // Keep a quiet channel distinct from an idle worker.
+  const decoding=dsp&&{Decoder:!dsp.available?'Unavailable':dsp.active?'Decoding':'Waiting for samples',
+    'DF17/18 frames':dsp.df17_18.toLocaleString()};
   // Restore the pending setup after DHCP.
   const setup=!d.configured||!!d.stage;
   return <main>
@@ -49,10 +54,14 @@ function App(){
         Streams:rx.streams,Disconnects:rx.disconnects,Retries:rx.retries,'Sequence gaps':rx.gaps,
         'Short blocks':rx.short_blocks,'Invalid blocks':rx.invalid_blocks,'USB errors':rx.usb_errors,
         Overruns:rx.overruns,'Last error code':rx.last_error}}/>}
+      {dsp&&<Rows values={{...decoding,'Mode S frames':dsp.frames.toLocaleString(),
+        'Decoded blocks':dsp.blocks.toLocaleString(),'Dropped blocks':dsp.dropped.toLocaleString(),
+        'Peak queue depth':dsp.queue_peak,'Mean per block':dsp.mean_us===null?null:dsp.mean_us+' µs',
+        'Peak per block':dsp.blocks?dsp.peak_us+' µs':null}}/>}
       <Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz','C5 firmware':d.c5,'Station MAC':d.mac,'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'Build date':d.build,'ELF SHA-256':d.elf_sha256}}/>
       <Rows values={{'Free internal memory':memory(d.heap_free),'Minimum free':memory(d.heap_min),'Largest block':memory(d.heap_largest),'Free PSRAM':memory(d.psram_free),'Total PSRAM':memory(d.psram_total),Flash:memory(d.flash)}}/></>:
       <><section><h2 class={offline.value||!d.ip?'':'ok'}>{offline.value?'Offline':d.ip?'WiFi connected':'Reconnecting…'}</h2><p>{d.ssid} · {d.ip??'No address'}</p></section>
-      {live&&<Rows values={live}/>}
+      {live&&<Rows values={{...live,...decoding}}/>}
       <Rows values={{Signal:d.rssi===null?null:d.rssi+' dBm',Channel:d.channel,Uptime:d.uptime_s+' s','Free internal memory':memory(d.heap_free),Firmware:d.version+' · '+d.running,'Boot state':d.valid?'Confirmed':d.trial?'Trial':'Unknown'}}/></>}
   </main>;
 }

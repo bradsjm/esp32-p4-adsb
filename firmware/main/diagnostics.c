@@ -1,5 +1,6 @@
 #include "ota.h"
 #include "acquisition.h"
+#include "decoder.h"
 #include "network.h"
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
@@ -84,6 +85,24 @@ cJSON *diagnostics(const char *path)
     cJSON_AddNumberToObject(receiver, "overruns", rx.overruns);
     if (rx.last_error) cJSON_AddNumberToObject(receiver, "last_error", rx.last_error);
     else cJSON_AddNullToObject(receiver, "last_error");
+    // Report worker availability independently of receiver attachment.
+    decoder_stats_t dsp = decoder_snapshot();
+    // Keep decoding counters separate from USB transfer and loss counters.
+    cJSON *decoder = cJSON_AddObjectToObject(receiver, "decoder");
+    if (!decoder) {
+        cJSON_Delete(doc);
+        return NULL;
+    }
+    cJSON_AddBoolToObject(decoder, "available", dsp.available);
+    cJSON_AddBoolToObject(decoder, "active", dsp.active);
+    cJSON_AddNumberToObject(decoder, "blocks", dsp.blocks);
+    cJSON_AddNumberToObject(decoder, "dropped", dsp.dropped);
+    cJSON_AddNumberToObject(decoder, "queue_peak", dsp.queue_peak);
+    cJSON_AddNumberToObject(decoder, "frames", dsp.frames);
+    cJSON_AddNumberToObject(decoder, "df17_18", dsp.df17_18);
+    if (dsp.blocks >= 256) cJSON_AddNumberToObject(decoder, "mean_us", dsp.mean_us);
+    else cJSON_AddNullToObject(decoder, "mean_us");
+    cJSON_AddNumberToObject(decoder, "peak_us", dsp.peak_us);
     if (strcmp(path, "/api/info")) return doc;
     // Gather static details only for explicit information requests.
     esp_chip_info_t chip;

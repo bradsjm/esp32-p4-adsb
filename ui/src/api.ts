@@ -4,6 +4,15 @@ import {signal} from '@preact/signals';
 export interface Info {
   // Management-only firmware has no receiver snapshot.
   receiver?:{
+    // Earlier firmware reports acquisition only.
+    decoder?:{
+      // Activity requires processed samples, not a validated frame.
+      available:boolean; active:boolean;
+      // Count work and messages since boot.
+      blocks:number; dropped:number; queue_peak:number; frames:number; df17_18:number;
+      // Wait for the first 256 blocks before reporting a mean.
+      mean_us:number|null; peak_us:number;
+    };
     // Identify the attachment without relying on a USB address.
     state:'waiting'|'starting'|'streaming'|'stopping'|'retrying'|'unsupported'|'paused'|'disabled';
     // Use null for readings that require an active tuner.

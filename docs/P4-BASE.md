@@ -1,6 +1,6 @@
-# P4 management and acquisition firmware 0.2.0
+# P4 receiver firmware 0.3.0
 
-This bench build runs with or without an SDR. It measures live samples and then discards them. It does not decode messages or feed Ultrafeeder. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
+This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It does not track aircraft or send data to Ultrafeeder. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
 ## Build
 
@@ -13,6 +13,22 @@ The first build downloads [esp-rtl-sdr v0.99](https://github.com/hardcoreerik/es
 Connect one high-speed RTL-SDR Blog V3 to USB-A before or after boot. The owner starts capture at 1090 MHz with fixed gain of 40.2 dB. The first complete block at that gain settles the tuner. The receiver then measures unsigned 8-bit I/Q pairs. Unplugging stops delivery. Leave the P4 powered and reconnect the dongle to start a new stream. WiFi and OTA confirmation do not depend on a tuner. Recovery mode skips USB. An update waits up to five seconds for capture to stop before writing flash. Failed updates release the pause.
 
 Check **Status** for the measured rate and **System** for boot totals. The `receiver` object in `/api/info`, `/api/state` and `/api/metrics` reports target and measured rates in pairs/s, frequency in Hz, gain in tenths of a dB and the last driver error code. The rate starts at zero until a full measurement window completes. A sequence gap counts one discontinuity, not a known number of missing samples. A zero error count does not prove lossless capture.
+
+### Local decoder
+
+**Status** shows the decoder state and the total number of validated DF17 and DF18 frames since boot. This is a subset of the Mode S total, not an aircraft count. The decoder also accepts DF4, DF5, DF11, DF20 and DF21 with format-specific parity checks. It does not repair bits.
+
+**System** and `receiver.decoder` in all three diagnostics endpoints report:
+
+- `available`: the worker started. If unavailable, USB acquisition and management can still run.
+- `active`: the worker processed a complete block in the current stream, even if no aircraft transmitted.
+- `blocks`, `frames` and `df17_18`: processed blocks, validated Mode S frames and the DF17/18 subset since boot.
+- `queue_peak` and `dropped`: peak outstanding blocks including the worker's block, and whole blocks discarded when the 512 KiB PSRAM queue was full.
+- `mean_us` and `peak_us`: mean decode time for the last complete group of 256 blocks (null until then) and maximum time since boot. At 2.4 million pairs/s, one 8192-pair block arrives every 3413 µs. Check for increasing drops if the mean approaches that interval.
+
+A queue drop advances the sample clock. A USB gap, invalid or short block, restart or OTA pause starts a new clock. Neither case lets a partial message or cached address cross the break. OTA waits for pending work to retire before writing flash.
+
+The integrated 0.3.0 build has not been measured on the P4. Sustained throughput, receiver sensitivity and comparison with real recordings remain unverified.
 
 ### Bench results for 0.2.0 (`c233a07`)
 
