@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "acquisition.h"
 #include "network.h"
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
@@ -57,6 +58,32 @@ cJSON *diagnostics(const char *path)
     cJSON_AddNumberToObject(doc, "heap_largest", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(doc, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     cJSON_AddNumberToObject(doc, "psram_total", heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
+    // Copy acquisition state before formatting so USB never waits for JSON.
+    acquisition_t rx = acquisition_snapshot();
+    // Include live receiver data on all three diagnostics endpoints.
+    cJSON *receiver = cJSON_AddObjectToObject(doc, "receiver");
+    if (!receiver) {
+        cJSON_Delete(doc);
+        return NULL;
+    }
+    cJSON_AddStringToObject(receiver, "state", rx.state);
+    cJSON_AddBoolToObject(receiver, "present", rx.present);
+    optional(receiver, "profile", rx.profile ? rx.profile : "");
+    cJSON_AddNumberToObject(receiver, "frequency_hz", RX_HZ);
+    cJSON_AddNumberToObject(receiver, "target_sps", RX_SPS);
+    if (rx.gain_tenth_db) cJSON_AddNumberToObject(receiver, "gain_tenth_db", rx.gain_tenth_db);
+    else cJSON_AddNullToObject(receiver, "gain_tenth_db");
+    cJSON_AddNumberToObject(receiver, "measured_sps", rx.measured_sps);
+    cJSON_AddNumberToObject(receiver, "streams", rx.streams);
+    cJSON_AddNumberToObject(receiver, "disconnects", rx.disconnects);
+    cJSON_AddNumberToObject(receiver, "retries", rx.retries);
+    cJSON_AddNumberToObject(receiver, "gaps", rx.gaps);
+    cJSON_AddNumberToObject(receiver, "short_blocks", rx.short_blocks);
+    cJSON_AddNumberToObject(receiver, "invalid_blocks", rx.invalid_blocks);
+    cJSON_AddNumberToObject(receiver, "usb_errors", rx.usb_errors);
+    cJSON_AddNumberToObject(receiver, "overruns", rx.overruns);
+    if (rx.last_error) cJSON_AddNumberToObject(receiver, "last_error", rx.last_error);
+    else cJSON_AddNullToObject(receiver, "last_error");
     if (strcmp(path, "/api/info")) return doc;
     // Gather static details only for explicit information requests.
     esp_chip_info_t chip;

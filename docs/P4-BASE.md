@@ -1,10 +1,18 @@
-# P4 management firmware 0.1.0
+# P4 management and acquisition firmware 0.2.0
 
-This bench build runs without an SDR. It replaces the receiver probe while installed. It does not decode messages or feed Ultrafeeder. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
+This bench build runs with or without an SDR. It measures live samples and then discards them. It does not decode messages or feed Ultrafeeder. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
 ## Build
 
-Install Bun, Node.js 22.12 or later and Docker. Run `./tools/build.sh` from the project root. It builds the embedded UI and `firmware/build/adsb_p4.bin` for the Waveshare ESP32-P4-NANO-WIFI6-DB. The build uses ESP-IDF 5.5.4 with ESP-Hosted 2.12.9, C5 firmware 2.12.9, esp_wifi_remote 1.6.5 and SDIO at 25 MHz. It does not update the C5.
+Install Git, Bun, Node.js 22.12 or later and Docker. Run `./tools/build.sh` from the project root. It builds the embedded UI and `firmware/build/adsb_p4.bin` for the Waveshare ESP32-P4-NANO-WIFI6-DB. The build uses ESP-IDF 5.5.4 with ESP-Hosted 2.12.9, C5 firmware 2.12.9, esp_wifi_remote 1.6.5 and SDIO at 25 MHz. It does not update the C5.
+
+The first build downloads [esp-rtl-sdr v0.99](https://github.com/hardcoreerik/esp-rtl-sdr/tree/f24844cf579fab1b74137edc80901f1c502cc478) (AGPL-3.0-only). The build verifies the revision and `firmware/rtl2832.patch`. The patch numbers USB completions and requires a positive tuner probe for 0bda:2832.
+
+## USB acquisition
+
+Connect one high-speed RTL-SDR Blog V3 to USB-A before or after boot. The owner starts capture at 1090 MHz with fixed gain of 40.2 dB. The first complete block at that gain settles the tuner. The receiver then measures unsigned 8-bit I/Q pairs. Unplugging stops delivery. Leave the P4 powered and reconnect the dongle to start a new stream. WiFi and OTA confirmation do not depend on a tuner. Recovery mode skips USB. An update waits up to five seconds for capture to stop before writing flash. Failed updates release the pause.
+
+Check **Status** for the measured rate and **System** for boot totals. The `receiver` object in `/api/info`, `/api/state` and `/api/metrics` reports target and measured rates in pairs/s, frequency in Hz, gain in tenths of a dB and the last driver error code. The rate starts at zero until a full measurement window completes. A sequence gap counts one discontinuity, not a known number of missing samples. A zero error count does not prove lossless capture.
 
 ## Initial installation requires separate approval
 

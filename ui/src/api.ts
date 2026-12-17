@@ -2,6 +2,19 @@ import {signal} from '@preact/signals';
 
 // Shape of GET /api/info. Nullable measurements are unavailable.
 export interface Info {
+  // Management-only firmware has no receiver snapshot.
+  receiver?:{
+    // Identify the attachment without relying on a USB address.
+    state:'waiting'|'starting'|'streaming'|'stopping'|'retrying'|'unsupported'|'paused'|'disabled';
+    // Use null for readings that require an active tuner.
+    present:boolean; profile:string|null; gain_tenth_db:number|null; last_error:number|null;
+    // Distinguish the requested rate from measured delivery.
+    frequency_hz:number; target_sps:number; measured_sps:number;
+    // Count starts and losses since the last boot.
+    streams:number; disconnects:number; retries:number; gaps:number;
+    // Separate malformed input from driver faults.
+    short_blocks:number; invalid_blocks:number; usb_errors:number; overruns:number;
+  };
   name:string; hostname:string; ssid:string; hotspot:string; ap:boolean;
   configured:boolean; stage:number; ip:string|null; error:string|null;
   c5:string|null; channel:number|null; rssi:number|null; uptime_s:number;

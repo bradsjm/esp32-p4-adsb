@@ -17,11 +17,18 @@ function memory(n:number|null){return n===null?'—':Math.round(n/1024).toLocale
 function Rows({values}:{values:Record<string,string|number|null>}){
   return <section>{Object.entries(values).map(([key,value])=><div class="row" key={key}><span>{key}</span><strong>{value??'—'}</strong></div>)}</section>;
 }
+// Describe receiver availability separately from WiFi health.
+const states={waiting:'Waiting for RTL-SDR',starting:'Starting',streaming:'Streaming',stopping:'Stopping',
+  retrying:'Retrying',unsupported:'Unsupported device',paused:'Paused',disabled:'Disabled'};
 // Setup takes precedence when the browser reconnects through a new origin.
 function App(){
   // Use a single snapshot for all values in this render.
   const d=device.value;
   if(!d)return <main aria-live="polite">{offline.value?'No response. Retrying…':'Connecting…'}</main>;
+  // Omit receiver rows if the device returns to management-only firmware.
+  const rx=d.receiver;
+  // Reuse the same units and status on both pages.
+  const live=rx&&{'RTL-SDR':states[rx.state],'Sample rate':rx.measured_sps.toLocaleString()+' pairs/s'};
   // Restore the pending setup after DHCP.
   const setup=!d.configured||!!d.stage;
   return <main>
@@ -35,9 +42,17 @@ function App(){
     {setup||view.value==='Network'?<SetupWizard info={d} finish={()=>view.value='Status'}/>:
       view.value==='Firmware'?<FirmwareUpdate info={d}/>:
       view.value==='System'?<>
+      {rx&&<Rows values={{...live,'USB device':rx.present?'Attached':'Not detected',
+        Profile:rx.profile==='blog_v3_r820t2'?'Blog V3 (R820T2)':rx.profile,
+        Frequency:rx.frequency_hz/1e6+' MHz','Target rate':rx.target_sps.toLocaleString()+' pairs/s',
+        Gain:rx.gain_tenth_db===null?null:rx.gain_tenth_db/10+' dB',
+        Streams:rx.streams,Disconnects:rx.disconnects,Retries:rx.retries,'Sequence gaps':rx.gaps,
+        'Short blocks':rx.short_blocks,'Invalid blocks':rx.invalid_blocks,'USB errors':rx.usb_errors,
+        Overruns:rx.overruns,'Last error code':rx.last_error}}/>}
       <Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz','C5 firmware':d.c5,'Station MAC':d.mac,'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'Build date':d.build,'ELF SHA-256':d.elf_sha256}}/>
       <Rows values={{'Free internal memory':memory(d.heap_free),'Minimum free':memory(d.heap_min),'Largest block':memory(d.heap_largest),'Free PSRAM':memory(d.psram_free),'Total PSRAM':memory(d.psram_total),Flash:memory(d.flash)}}/></>:
       <><section><h2 class={offline.value||!d.ip?'':'ok'}>{offline.value?'Offline':d.ip?'WiFi connected':'Reconnecting…'}</h2><p>{d.ssid} · {d.ip??'No address'}</p></section>
+      {live&&<Rows values={live}/>}
       <Rows values={{Signal:d.rssi===null?null:d.rssi+' dBm',Channel:d.channel,Uptime:d.uptime_s+' s','Free internal memory':memory(d.heap_free),Firmware:d.version+' · '+d.running,'Boot state':d.valid?'Confirmed':d.trial?'Trial':'Unknown'}}/></>}
   </main>;
 }
