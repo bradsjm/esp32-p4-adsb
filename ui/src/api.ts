@@ -43,6 +43,8 @@ export interface Info {
         // Distinguish samples at converter limits from loud windows.
         noise_dbfs:number; clip_ppm:number; loud_windows:number; meter_us:number|null;
         // Partition frames over the same rolling period as both rates.
+        /** Last complete minute, when the receiver can measure it. */
+        aircraft_minute?:number; low_margin_minute?:number;
         seconds:number; weak:number; medium:number; strong:number; messages_s:number; positions_s:number;
       }|null;
     };

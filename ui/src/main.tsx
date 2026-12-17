@@ -116,7 +116,9 @@ function App(){
           'Estimated noise floor':shadow.noise_dbfs.toFixed(1)+' dBFS','Clipped pairs per million':shadow.clip_ppm.toFixed(1),
           'Loud windows':shadow.loud_windows,'Meter time per block':shadow.meter_us===null?null:shadow.meter_us+' µs'}}/>
           <h2>Message strength · last {shadow.seconds.toFixed(1)} s</h2>
-          <Rows values={{'Weak (≤ −25 dBFS)':shadow.weak,Moderate:shadow.medium,'Strong (≥ −3 dBFS)':shadow.strong}}/></>}
+          <Rows values={{'Low amplitude (≤ −25 dBFS)':shadow.weak,Moderate:shadow.medium,'Strong (≥ −3 dBFS)':shadow.strong}}/>
+          <h2>Last complete minute</h2>
+          <Rows values={{'Aircraft heard twice or more':shadow.aircraft_minute??null,'Low-margin DF17 messages':shadow.low_margin_minute??null}}/></>}
       </>}
       {dsp&&<Rows values={{...decoding,'Mode S frames':dsp.frames.toLocaleString(),
         'Decoded blocks':dsp.blocks.toLocaleString(),'Dropped blocks':dsp.dropped.toLocaleString(),

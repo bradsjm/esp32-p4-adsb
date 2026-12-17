@@ -67,6 +67,10 @@ static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, int actual
     cJSON_AddNumberToObject(obj, "strong", t->strong);
     cJSON_AddNumberToObject(obj, "messages_s", (t->weak + t->medium + t->strong) / seconds);
     cJSON_AddNumberToObject(obj, "positions_s", t->positions / seconds);
+    if (s->intervals >= RECEPTION_INTERVALS) {
+        cJSON_AddNumberToObject(obj, "low_margin_minute", s->minute.low_margin);
+        if (!s->minute.overflow) cJSON_AddNumberToObject(obj, "aircraft_minute", s->minute.aircraft);
+    }
     if (dsp->mean_us) cJSON_AddNumberToObject(obj, "meter_us", dsp->shadow_us);
     else cJSON_AddNullToObject(obj, "meter_us");
 }

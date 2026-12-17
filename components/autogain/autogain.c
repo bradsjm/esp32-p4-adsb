@@ -39,15 +39,18 @@ bool gain_measure(gain_meter_t *m, const uint8_t *iq, gain_counts_t *completed)
         unsigned sum = m->sum;
         // Count a pair once even when both converter channels hit a rail.
         unsigned clipped = 0;
-        #pragma GCC unroll 8
-        for (unsigned j = 0; j < n; j++) {
-            // A ring item and its payload are four-byte aligned. Avoid type punning.
-            uint16_t pair;
-            __builtin_memcpy(&pair, __builtin_assume_aligned(iq + 2*j, 2), sizeof(pair));
-            // Use the same load for amplitude and clipping.
-            const unsigned value = magnitude[pair];
-            sum += value;
-            clipped += value == 0;
+        // Both 8192 and 56 are multiples of eight, including the split at a block boundary.
+        for (unsigned j = 0; j < n; j += 8) {
+            // Load independent indices together to hide the table lookup latency.
+            uint16_t pairs[8];
+            __builtin_memcpy(pairs, __builtin_assume_aligned(iq + 2*j, 2), sizeof(pairs));
+            #pragma GCC unroll 8
+            for (unsigned k = 0; k < 8; k++) {
+                // The zero sentinel identifies a rail without reading the pair again.
+                const unsigned value = magnitude[pairs[k]];
+                sum += value;
+                clipped += value == 0;
+            }
         }
         // Restore the exact amplitude before saving a partial sum or applying thresholds.
         sum += clipped * 65535u;

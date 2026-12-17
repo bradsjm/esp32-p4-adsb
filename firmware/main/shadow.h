@@ -15,6 +15,10 @@ typedef struct {
 typedef struct {
     // Count accepted broadcasts and airborne position messages.
     unsigned frames, positions;
+    // Count repeat DF17 addresses and broadcasts near the local noise estimate.
+    unsigned aircraft, low_margin;
+    // Reject incomplete diversity comparisons instead of using a capped count.
+    bool overflow;
     // Count pressure, severe overload and quiet half-seconds.
     unsigned pressure, severe, quiet;
     // Count intervals with at least one clipped pair per thousand.

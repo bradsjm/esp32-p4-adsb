@@ -15,8 +15,11 @@ void adaptive_step(adaptive_t *a, reception_t sample, int lower, int higher)
     if (a->target != a->stable) {
         // Charge the measured interruption to the first candidate minute.
         const uint64_t elapsed = 60000ULL + (a->confirming ? 0 : a->last_pause_ms);
-        // Require 5% more broadcasts without losing over 10% of the position rate.
-        if ((a->target > a->stable && sample.clipping >= 60) ||
+        // Protect diversity and low-margin reception even when nearby aircraft raise volume.
+        if (sample.overflow ||
+            (a->baseline.aircraft >= 10 && sample.aircraft * 10 < a->baseline.aircraft * 9) ||
+            (a->baseline.low_margin >= 20 && sample.low_margin * 6000000ULL < 90 * elapsed * a->baseline.low_margin) ||
+            (a->target > a->stable && sample.clipping >= 60) ||
             sample.frames * 6000000ULL < 105 * elapsed * a->baseline.frames ||
             (a->baseline.positions >= 20 && sample.positions * 6000000ULL < 90 * elapsed * a->baseline.positions)) {
             adaptive_cancel(a);
@@ -33,7 +36,7 @@ void adaptive_step(adaptive_t *a, reception_t sample, int lower, int higher)
         a->cooldown--;
         return;
     }
-    if (sample.frames < 100) {
+    if (sample.overflow || sample.frames < 100) {
         a->quiet = 0;
         return;
     }
