@@ -176,6 +176,15 @@ cJSON *diagnostics(const char *path)
     if (dsp.mean_us) cJSON_AddNumberToObject(decoder, "mean_us", dsp.mean_us);
     else cJSON_AddNullToObject(decoder, "mean_us");
     cJSON_AddNumberToObject(decoder, "peak_us", dsp.peak_us);
+#ifdef ADSB_PROFILE
+    // Split elapsed time into scheduled and displaced means, including direct ISRs in scheduled time.
+    if (dsp.active && dsp.mean_us) {
+        cJSON_AddNumberToObject(decoder, "scheduled_us", (dsp.wall_total - dsp.away_total) / 256.0);
+        cJSON_AddNumberToObject(decoder, "off_core_us", dsp.away_total / 256.0);
+        cJSON_AddNumberToObject(decoder, "meter_scheduled_us", (dsp.meter_total - dsp.meter_away_total) / 256.0);
+        cJSON_AddNumberToObject(decoder, "meter_off_core_us", dsp.meter_away_total / 256.0);
+    }
+#endif
     report_shadow(decoder, &dsp, rx.gain_tenth_db);
     if (strcmp(path, "/api/info")) return doc;
     // Gather static details only for explicit information requests.

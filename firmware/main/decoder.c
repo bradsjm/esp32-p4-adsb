@@ -144,6 +144,41 @@ static void count_frame(const uint8_t *msg, size_t length, uint64_t ticks, uint8
     if (msg[0] >> 3 == 17 || msg[0] >> 3 == 18) broadcasts++;
 }
 
+#ifdef ADSB_PROFILE
+// Register once from the pinned task. Only the scheduler on core 1 reads this pointer.
+static const void *volatile worker;
+// Accumulate across all intervening tasks. Only differences within one block matter.
+static volatile uint32_t away;
+
+// Run from IRAM with the scheduler locked. No allocations or FreeRTOS calls.
+void IRAM_ATTR decoder_selected(const void *task)
+{
+    // Ignore repeated selection of the current task and switches before registration.
+    static bool displaced;
+    // Use the same monotonic clock as the worker, modulo 2^32 microseconds.
+    static uint32_t left;
+    if (!worker || displaced == (task != worker)) return;
+    displaced = !displaced;
+    if (displaced) left = esp_timer_get_time();
+    else away += (uint32_t)esp_timer_get_time() - left;
+}
+
+// Retry if a switch interrupted the wall-clock read. The worker never migrates.
+static int64_t stamp(uint32_t *off)
+{
+    // Match this instant to the off-core accumulator without masking interrupts.
+    int64_t now;
+    do {
+        *off = away;
+        now = esp_timer_get_time();
+    } while (*off != away);
+    return now;
+}
+#else
+// Leave normal builds with the original three clock reads and no hook.
+#define stamp(off) esp_timer_get_time()
+#endif
+
 // Never join frames across a restart or a known queue loss.
 static void process(const transfer_t *item)
 {
@@ -179,17 +214,24 @@ static void process(const transfer_t *item)
     if (session == item->stamp.session) boundary -= 5 * (BLOCK_BYTES / 2);
     session = item->stamp.session;
     frames = broadcasts = 0;
+#ifdef ADSB_PROFILE
+    // Track both stages with matching window and stream boundaries.
+    static uint64_t off_us, meter_off_us;
+    // Snapshot the accumulated off-core time at each stage boundary.
+    uint32_t before, split, after;
+    if (!timed) off_us = meter_off_us = 0;
+#endif
     // Include preemption in the elapsed decode time.
-    int64_t start = esp_timer_get_time();
+    const int64_t start = stamp(&before);
     modes_feed(&decoder, item->iq, BLOCK_BYTES / 2, count_frame);
     // Measure the same aligned block without scanning mirrored preambles again.
-    const int64_t measured = esp_timer_get_time();
+    const int64_t measured = stamp(&split);
     // Keep the candidate private until its stream has been rechecked.
     shadow_t result;
     // Publish at most one half-second observation per block.
     const bool ready = measuring && shadow_block(item->iq, &result);
     // Compare combined processing with the 3413 microsecond delivery interval.
-    const int64_t end = esp_timer_get_time();
+    const int64_t end = stamp(&after);
     // Include preemption during either stage.
     unsigned elapsed = end - start;
     portENTER_CRITICAL(&decoder_lock);
@@ -202,11 +244,21 @@ static void process(const transfer_t *item)
         if (ready && item->stamp.first >= resume_at) stats.shadow = result;
         meter_us += end - measured;
         sum_us += elapsed;
+#ifdef ADSB_PROFILE
+        off_us += after - before;
+        meter_off_us += after - split;
+#endif
         stats.blocks++;
         if (++timed == 256) {
             timed = 0;
             stats.mean_us = sum_us / 256;
             stats.shadow_us = meter_us / 256;
+#ifdef ADSB_PROFILE
+            stats.wall_total = sum_us;
+            stats.meter_total = meter_us;
+            stats.away_total = off_us;
+            stats.meter_away_total = meter_off_us;
+#endif
             meter_us = sum_us = 0;
         }
     }
@@ -217,6 +269,9 @@ static void process(const transfer_t *item)
 static void decode_task(void *arg)
 {
     (void)arg;
+#ifdef ADSB_PROFILE
+    worker = xTaskGetCurrentTaskHandle();
+#endif
     for (;;) {
         // Every successful reservation has the same fixed transfer size.
         size_t bytes;

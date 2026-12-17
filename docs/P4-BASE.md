@@ -1,4 +1,4 @@
-# P4 receiver firmware 0.12.0
+# P4 receiver firmware 0.13.0
 
 This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
@@ -7,6 +7,14 @@ This bench build runs with or without an SDR. It decodes Mode S messages locally
 Install Git, Bun, Node.js 22.12 or later and Docker. Run `./tools/build.sh` from the project root. It builds the embedded UI and `firmware/build/adsb_p4.bin` for the Waveshare ESP32-P4-NANO-WIFI6-DB. The build uses ESP-IDF 5.5.4 with ESP-Hosted 2.12.9, C5 firmware 2.12.9, esp_wifi_remote 1.6.5 and SDIO at 25 MHz. It does not update the C5.
 
 The first build downloads [esp-rtl-sdr v0.99](https://github.com/hardcoreerik/esp-rtl-sdr/tree/f24844cf579fab1b74137edc80901f1c502cc478) (AGPL-3.0-only). The build verifies the revision and applies `experiments/live-gain/v099.patch`, `components/autogain/continuous-v099.patch`, `firmware/live-stream.patch` and `firmware/recovery.patch` in order. It upgrades only an exact match of the previous generated driver. The driver numbers USB completions and requires a positive tuner probe for 0bda:2832.
+
+### Bench timing
+
+Use `ADSB_PROFILE=ON ./tools/build.sh` for the diagnostic image only. Run `./tools/build.sh` to build without the scheduler hook. Check the ELF digest, not the version number, to distinguish these builds.
+
+In the diagnostic build, `receiver.decoder` reports `scheduled_us` and `off_core_us` for combined decoding and measurement. The subset `meter_scheduled_us` and `meter_off_core_us` covers the measurement stage alone. Each pair sums to the elapsed mean over the same 256 blocks before rounding. These fields are absent until a timing window completes. Evaluate the meter only with shadow monitoring active.
+
+Off-core time runs from selection of another task on core 1 until the decoder is selected again. Scheduled time includes memory stalls, interrupts that return directly and dispatch overhead outside those boundaries. It is not exclusive CPU time. Compare the 200 µs meter target against elapsed time, not scheduled time.
 
 ## USB acquisition
 

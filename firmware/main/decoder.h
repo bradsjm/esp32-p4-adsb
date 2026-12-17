@@ -26,6 +26,10 @@ typedef struct {
     unsigned queue_peak, mean_us, peak_us;
     // Separate meter cost from total decoder time.
     unsigned shadow_us;
+#ifdef ADSB_PROFILE
+    // Keep summed wall and off-core microseconds for the same 256 transfers.
+    uint64_t wall_total, meter_total, away_total, meter_away_total;
+#endif
     // Report the measured ladder neighbors, or zero when unavailable.
     int lower, higher;
     // Zero intervals means no current recommendation.
