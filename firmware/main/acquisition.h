@@ -26,7 +26,9 @@ typedef struct {
     esp_err_t last_error;
 } acquisition_t;
 
-// Change only the two bench gains and observation mode through a drained restart.
+// List the pinned V3's positive steps up to the boot gain, in tenths of a dB.
+extern const int receiver_gains[22];
+// Change the fixed gain and observation mode through a drained restart.
 esp_err_t acquisition_configure(int gain, bool shadow);
 // Start the single USB owner without blocking management.
 void acquisition_start(void);

@@ -139,10 +139,18 @@ bool acquisition_pause(void)
     return true;
 }
 
+// Do not permit driver rounding or zero, which also labels unknown gain.
+const int receiver_gains[] = {
+    9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372, 386, 402
+};
+
 // The HTTP task serializes gain settings with OTA and never calls the driver.
 esp_err_t acquisition_configure(int gain, bool shadow)
 {
-    if (gain != 386 && gain != 402) return ESP_ERR_INVALID_ARG;
+    // Validate against the same choices the dashboard presents, even without a tuner.
+    size_t step = 0;
+    while (step < sizeof(receiver_gains) / sizeof(receiver_gains[0]) && receiver_gains[step] != gain) step++;
+    if (step == sizeof(receiver_gains) / sizeof(receiver_gains[0])) return ESP_ERR_INVALID_ARG;
     // Reapplying the current settings must not interrupt capture.
     const acquisition_t before = acquisition_snapshot();
     if (before.requested_tenth_db == gain && before.shadow_enabled == shadow) return ESP_OK;

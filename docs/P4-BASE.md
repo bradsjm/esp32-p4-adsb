@@ -1,4 +1,4 @@
-# P4 receiver firmware 0.6.0
+# P4 receiver firmware 0.7.0
 
 This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
@@ -32,13 +32,13 @@ A two-minute outdoor check of 0.3.0 produced 24,535 validated frames without dec
 
 ### Fixed and shadow gain
 
-In **System → Receiver gain**, select 38.6 or 40.2 dB. Select **Off** for fixed gain without measurements or **Shadow monitoring** for recommendations at the selected gain. A change drains and restarts capture, interrupting Beast output. Reapplying the same settings does not interrupt reception. Reboot restores 40.2 dB with monitoring on.
+In **System → Receiver gain**, select one of the 22 V3 steps from 0.9 through 40.2 dB listed in `receiver.gains_tenth_db`. Zero is not selectable because it can also mean unknown gain. Select **Off** for fixed gain without measurements or **Shadow monitoring** for recommendations at the selected gain. A change drains and restarts capture, interrupting Beast output. Reapplying the same settings does not interrupt reception. Reboot restores 40.2 dB with monitoring on.
 
 Send `POST /api/gain` with `{"gain_tenth_db":386,"shadow_enabled":true}`. Success means the settings were accepted. Check **System** or `/api/info` for `receiver.state` equal to `streaming` and `gain_tenth_db` equal to `requested_tenth_db` before measuring. Actual gain is null while waiting for settled samples. With monitoring off the shadow data and rolling rates are unavailable. Boot totals continue in either mode.
 
 With monitoring on, **System** shows the last [policy decision](AUTOGAIN-TDS.md#3-measurement-and-policy) and the adjacent tuner step it would select. No decision changes the tuner. Each observation uses 21,429 windows of 56 sample pairs (500.01 ms). The noise estimate uses the median window mean magnitude in 64-unit bins relative to 65,535. It includes traffic. Clipping counts pairs with at least one component at 0 or 255. Neither measurement is calibrated RF power.
 
-The dashboard reads `receiver.decoder.shadow`. It is null until a complete interval and after signal discontinuities. A missing ladder makes the suggested step unavailable. Decisions accumulate over continuous input. Traffic counts and rates cover the most recent 20 observations or fewer during startup. They use the duration of the whole blocks that completed those observations. Weak and strong counts use Beast amplitude bytes ≤14 and ≥181. The position rate counts DF17 airborne position broadcasts (type codes 9–18 and 20–22), not map fixes. Meter time averages the measurement stage over 256 published blocks. Total decoder time includes it.
+The dashboard reads `receiver.decoder.shadow`. It is null until a complete interval and after signal discontinuities. A missing ladder makes the suggested step unavailable. Decisions, `positions_total` (DF17 airborne position broadcasts) and `clipped_total` (clipped pairs) accumulate over completed intervals of continuous input. Compare differences within one stream only. Each interval contains 1,200,024 sample pairs. Traffic counts and rates cover the most recent 20 observations or fewer during startup. They use the duration of the whole blocks that completed those observations. Weak and strong counts use Beast amplitude bytes ≤14 and ≥181. The position rate counts DF17 airborne position broadcasts (type codes 9–18 and 20–22), not map fixes. Meter time averages the measurement stage over 256 published blocks. Total decoder time includes it.
 
 ### Beast TCP output
 

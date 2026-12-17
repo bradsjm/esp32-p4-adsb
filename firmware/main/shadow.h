@@ -15,6 +15,8 @@ typedef struct {
 typedef struct {
     // Count continuous observations and decisions relative to fixed gain.
     unsigned intervals, up, down;
+    // Count all clipped pairs and DF17 position broadcasts in completed intervals since reset.
+    uint64_t clipped_total, positions_total;
     // Explain the most recent decision.
     gain_reason_t reason;
     // Retain the latest half-second measurements.

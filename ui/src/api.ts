@@ -14,6 +14,8 @@ export interface Info {
   // Management-only firmware has no receiver snapshot.
   receiver?:{
     // Boot-only control fields are absent on earlier firmware.
+    // Earlier receivers only support the two initial trial settings.
+    gains_tenth_db?:number[];
     requested_tenth_db?:number; shadow_enabled?:boolean;
     // Earlier firmware reports acquisition only.
     decoder?:{

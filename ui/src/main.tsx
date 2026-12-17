@@ -87,7 +87,7 @@ function App(){
         <h2>Receiver gain</h2>
         <p>Changes briefly stop capture and Beast output. Restarting restores 40.2 dB with shadow monitoring.</p>
         <label>Fixed gain<select name="gain">
-          <option value="386" selected={rx.requested_tenth_db===386}>38.6 dB</option><option value="402" selected={rx.requested_tenth_db===402}>40.2 dB</option>
+          {(rx.gains_tenth_db??[386,402]).map(gain=><option key={gain} value={gain} selected={rx.requested_tenth_db===gain}>{(gain/10).toFixed(1)} dB</option>)}
         </select></label>
         <label>Measurement<select name="mode">
           <option value="shadow" selected={rx.shadow_enabled}>Shadow monitoring</option><option value="fixed" selected={!rx.shadow_enabled}>Off</option>

@@ -37,6 +37,8 @@ bool shadow_block(const uint8_t *iq, shadow_t *out)
 {
     pending.blocks++;
     if (!gain_measure(&meter, iq, &observation.counts)) return false;
+    observation.clipped_total += observation.counts.clipped;
+    observation.positions_total += pending.positions;
     observation.reason = gain_decide(&policy, observation.counts);
     observation.up += observation.reason == GAIN_QUIET;
     observation.down += observation.reason >= GAIN_NOISY;

@@ -111,7 +111,7 @@ static esp_err_t beast_settings(httpd_req_t *req, cJSON *doc)
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
-// Accept only the two fixed V3 settings and an explicit shadow mode.
+// Accept only fixed V3 gain steps and an explicit shadow mode.
 static esp_err_t gain_settings(httpd_req_t *req, cJSON *doc)
 {
     if (boot_recovery() || network_status().stage) return reject(req, 409, "Finish network setup first.");
@@ -123,7 +123,7 @@ static esp_err_t gain_settings(httpd_req_t *req, cJSON *doc)
         return reject(req, 400, "Select a fixed gain and measurement mode.");
     // A successful response confirms the request, not the subsequent stream start.
     const esp_err_t err = acquisition_configure(gain->valueint, cJSON_IsTrue(shadow));
-    if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Select 38.6 or 40.2 dB.");
+    if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Select a listed tuner gain.");
     if (err) return reject(req, 409, "Could not stop capture. The gain settings did not change.");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"ok\":true}");

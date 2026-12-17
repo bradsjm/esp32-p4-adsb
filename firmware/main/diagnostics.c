@@ -50,6 +50,8 @@ static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, int actual
     else cJSON_AddNullToObject(obj, "recommended_tenth_db");
     cJSON_AddStringToObject(obj, "reason", reasons[s->reason]);
     cJSON_AddNumberToObject(obj, "intervals", s->intervals);
+    cJSON_AddNumberToObject(obj, "clipped_total", s->clipped_total);
+    cJSON_AddNumberToObject(obj, "positions_total", s->positions_total);
     cJSON_AddNumberToObject(obj, "up", s->up);
     cJSON_AddNumberToObject(obj, "down", s->down);
     cJSON_AddNumberToObject(obj, "noise_dbfs", 20 * log10(s->counts.median / 65535.0));
@@ -115,6 +117,8 @@ cJSON *diagnostics(const char *path)
     optional(receiver, "profile", rx.profile ? rx.profile : "");
     cJSON_AddNumberToObject(receiver, "frequency_hz", RX_HZ);
     cJSON_AddNumberToObject(receiver, "target_sps", RX_SPS);
+    cJSON_AddItemToObject(receiver, "gains_tenth_db", cJSON_CreateIntArray(receiver_gains,
+        sizeof(receiver_gains) / sizeof(receiver_gains[0])));
     cJSON_AddNumberToObject(receiver, "requested_tenth_db", rx.requested_tenth_db);
     cJSON_AddBoolToObject(receiver, "shadow_enabled", rx.shadow_enabled);
     if (rx.gain_tenth_db) cJSON_AddNumberToObject(receiver, "gain_tenth_db", rx.gain_tenth_db);
