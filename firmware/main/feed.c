@@ -225,7 +225,9 @@ static void stream(int fd, unsigned lease, unsigned clock)
         if (remaining) ends[0] = offset + remaining;
         if (clock != epoch || lease != network_lease()) {
             departed(clock != epoch ? "session" : "lease", 0);
-            retired += records;
+            // A partial record has already started transmission, unlike a fresh batch.
+            if (remaining) unsent++;
+            else retired += records;
             return;
         }
         if (!deadline) deadline = now + 2000000;
