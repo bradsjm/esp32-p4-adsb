@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "crash.h"
 #include "feed.h"
 #include "acquisition.h"
 #include "decoder.h"
@@ -93,6 +94,9 @@ cJSON *diagnostics(const char *path)
     optional(doc, "ip", net.ip);
     optional(doc, "error", net.error);
     optional(doc, "c5", net.c5);
+    cJSON_AddNumberToObject(doc, "station_disconnects", net.disconnects);
+    cJSON_AddNumberToObject(doc, "station_last_reason", net.reason);
+    cJSON_AddNumberToObject(doc, "lease_generation", net.generation);
     if (net.channel) {
         cJSON_AddNumberToObject(doc, "channel", net.channel);
         cJSON_AddNumberToObject(doc, "rssi", net.rssi);
@@ -202,6 +206,7 @@ cJSON *diagnostics(const char *path)
     cJSON_AddNumberToObject(doc, "revision", chip.revision);
     cJSON_AddNumberToObject(doc, "cpu_mhz", CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
     cJSON_AddNumberToObject(doc, "reset_reason", esp_reset_reason());
+    crash_report(doc);
     // Physical flash size in bytes.
     uint32_t bytes;
     if (!esp_flash_get_size(NULL, &bytes)) cJSON_AddNumberToObject(doc, "flash", bytes);

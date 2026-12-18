@@ -1,4 +1,4 @@
-# P4 receiver firmware 0.14.0
+# P4 receiver firmware 0.15.0
 
 This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
 
@@ -79,6 +79,16 @@ One USB error appeared across the unplug interval. Invalid blocks increased from
 The original table has only a factory app at `0x110000`. Do not upload or write this app to that layout. Before replacing it, verify the board revision, 16 MiB flash and C5 version. Save and verify a full flash backup and a restore procedure. The original stock application is no longer on the board.
 
 Use a wired installation with the generated `firmware/build/flasher_args.json` as the source of offsets. Install the matching bootloader, table, blank OTA data and first app together. Start with clean management NVS and an empty second slot after backup. Do not reuse data from the original partition layout. The build allocates 6 MiB each at `0x230000` and `0x830000`. The reserved space before the slots has no recovery image. Recovery from two unusable slots requires wired access.
+
+## Watchdog and forwarding diagnosis
+
+Build with frame pointers enabled. If an existing local sdkconfig selects no backtrace, select **Use CPU Frame Pointer register** in ESP-IDF menuconfig and set the bootloader log level to Warning. Keep the ELF file for each deployed image. Its SHA-256 must match the crash record, not necessarily the current firmware.
+
+After an unexpected reset, check `GET /api/info`. The top-level `reset_reason` describes this boot. Code 5 is the interrupt watchdog. `last_crash` is null until a trace is available. It reports the last captured reset code, image digest, first core printed by ESP-IDF and up to 16 program counters per core. The panic printer writes retained RAM. The next boot saves the record in NVS. If `persisted` is false, copy the report before another restart. A hard reset, power failure, early startup failure or rollback to older firmware can prevent capture. A previous report can remain in NVS. Do not assume it describes the latest restart.
+
+In the ESP-IDF environment, run `riscv32-esp-elf-addr2line -pfiaC -e firmware/build/adsb_p4.elf ADDRESS...` with the matching ELF and each core's addresses. Check the first core and its peer for a blocked interrupt or lock owner.
+
+Compare successive snapshots of `station_disconnects`, `station_last_reason` and `lease_generation` with `beast.last_exit`, `exit_errno` and `exit_uptime_s`. The exit records the last stream boundary, not a failed connection attempt. A lease change can occur without a radio disconnect. A session change includes deliberate configuration and capture stops. The five `lost_*` fields count records rejected without a usable session, expired after one second, evicted for capacity, discarded on session retirement or abandoned during transmission. Their sum is `lost`. Counters reset at boot.
 
 ## Network and diagnostics
 

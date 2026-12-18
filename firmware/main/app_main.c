@@ -1,4 +1,5 @@
 #include "network.h"
+#include "crash.h"
 #include "web.h"
 #include "feed.h"
 #include "ota.h"
@@ -7,8 +8,10 @@
 // Initialize the hosted radio before exposing device management.
 void app_main(void)
 {
+    crash_prepare();
     boot_start();
     ESP_ERROR_CHECK(network_start());
+    crash_load();
     if (!boot_recovery()) {
         acquisition_restore();
         feed_start();

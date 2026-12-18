@@ -15,6 +15,9 @@ typedef struct {
     bool configured; // A saved SSID exists.
     bool ap; // Setup radio is available.
     uint32_t stage; // Nonzero until the handover finishes.
+    unsigned disconnects; // Station disconnect events since boot.
+    unsigned reason; // Last station disconnect code from the C5.
+    unsigned generation; // Correlate route changes with sender exits.
     int channel; // Zero if unavailable.
     int rssi; // Signal level in dBm.
 } network_t;

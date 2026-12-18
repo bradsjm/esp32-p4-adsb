@@ -23,6 +23,8 @@ static esp_err_t storage;
 static atomic_bool leased;
 // Separate event generation from the last verified generation to reject racing link loss.
 static atomic_uint generation = 1, verified;
+// Preserve link evidence even after the manager reconnects to the same address.
+static atomic_uint disconnects, disconnect_reason;
 
 // A stale DHCP event must not revive an old TCP session.
 unsigned network_lease(void)
@@ -41,6 +43,10 @@ static wifi_config_t hotspot = {.ap = {.password = "987654321", .max_connection 
 // Drop cached leases at the first indication of link loss.
 static void event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        disconnect_reason = data ? ((wifi_event_sta_disconnected_t *)data)->reason : 0;
+        disconnects++;
+    }
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         leased = true;
         generation++;
@@ -198,6 +204,9 @@ network_t network_status(void)
     xSemaphoreTake(lock, portMAX_DELAY);
     // Keep the radio lock only for the copy.
     network_t copy = state;
+    copy.disconnects = disconnects;
+    copy.reason = disconnect_reason;
+    copy.generation = generation;
     xSemaphoreGive(lock);
     return copy;
 }

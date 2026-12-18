@@ -31,7 +31,28 @@ static record_t fifo[512];
 // Protect both cursors with the same lock because either task can evict.
 static unsigned head, count, peak;
 // Identify the stream allowed to enqueue new frames.
-static atomic_uint epoch = 1, connected, sent, lost, connections, attempts;
+static atomic_uint epoch = 1, connected, sent, connections, attempts;
+// Partition losses by the boundary that discarded the record.
+static atomic_uint unavailable, expired, overflow, retired, unsent;
+// Keep the last stream exit after reconnection so slow polls can diagnose it.
+static struct departure {
+    // Identify the observed boundary rather than guessing why the peer disappeared.
+    const char *cause;
+    // Preserve socket errno before close or another network call.
+    int error;
+    // Correlate the event with this boot's station observations.
+    unsigned uptime;
+} departure;
+
+// Publish all fields together without holding the FIFO lock across a system call.
+static void departed(const char *cause, int error)
+{
+    // Use the same uptime units as the management API.
+    const unsigned now = esp_timer_get_time() / 1000000;
+    portENTER_CRITICAL(&lock);
+    departure = (struct departure){cause, error, now};
+    portEXIT_CRITICAL(&lock);
+}
 // Capture and configuration transitions retire the socket independently.
 static atomic_bool active, enabled;
 // Initialize once before the HTTP server starts.
@@ -48,7 +69,7 @@ static void offline(void)
 {
     connected = 0;
     if (!++epoch) epoch++;
-    lost += count;
+    retired += count;
     head = count = 0;
 }
 
@@ -78,14 +99,14 @@ void feed_submit(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t sign
     if (!enabled) return;
     // Reject frames observed before connection or during a lease transition.
     const unsigned lease = network_lease();
-    if (!generation || generation != epoch || !lease || connected != lease) { lost++; return; }
+    if (!generation || generation != epoch || !lease || connected != lease) { unavailable++; return; }
     // Keep the temporary bytes on the producer's stack.
     record_t r = {.queued = esp_timer_get_time()};
     r.size = beast_encode(r.data, msg, length, ticks, signal);
     portENTER_CRITICAL(&lock);
-    if (lease != network_lease() || connected != lease || generation != epoch || !r.size) lost++;
+    if (lease != network_lease() || connected != lease || generation != epoch || !r.size) unavailable++;
     else {
-        if (count == 512) { head++; count--; lost++; }
+        if (count == 512) { head++; count--; overflow++; }
         fifo[(head + count) % 512] = r;
         if (++count > peak) peak = count;
     }
@@ -110,7 +131,7 @@ static unsigned stage(uint8_t *data, uint16_t *ends, unsigned clock)
         portEXIT_CRITICAL(&lock);
         if (!records && esp_timer_get_time() - r.queued >= 1000000) {
             portENTER_CRITICAL(&lock);
-            if (head == first && count && clock == epoch) { head++; count--; lost++; }
+            if (head == first && count && clock == epoch) { head++; count--; expired++; }
             portEXIT_CRITICAL(&lock);
             continue;
         }
@@ -131,7 +152,11 @@ static void restore(unsigned records, unsigned clock)
     portENTER_CRITICAL(&lock);
     // Only the oldest slots could have been reused during the system call.
     const unsigned free_slots = clock == epoch ? 512 - count : 0;
-    if (records > free_slots) { lost += records - free_slots; records = free_slots; }
+    if (records > free_slots) {
+        if (clock == epoch) overflow += records - free_slots;
+        else retired += records;
+        records = free_slots;
+    }
     head -= records;
     count += records;
     if (count > peak) peak = count;
@@ -164,12 +189,17 @@ static bool dial(int fd, const struct sockaddr_in *destination)
 // Stop on a remote close, route change or capture reset, even during RF silence.
 static bool current(int fd, unsigned lease, unsigned clock)
 {
-    if (epoch != clock || network_lease() != lease) return false;
+    if (epoch != clock || network_lease() != lease) {
+        departed(epoch != clock ? "session" : "lease", 0);
+        return false;
+    }
     // Consume any peer control bytes without feeding them back into the receiver.
     uint8_t input[64];
     // A nonblocking read distinguishes EOF from an idle listener.
     const int n = recv(fd, input, sizeof(input), 0);
-    return n > 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+    if (n > 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) return true;
+    departed(n ? "receive" : "peer_closed", n ? errno : 0);
+    return false;
 }
 
 // Batch fresh records and retain the exact offset of any partial write.
@@ -188,12 +218,16 @@ static void stream(int fd, unsigned lease, unsigned clock)
         if (!remaining && !deadline) vTaskDelay(pdMS_TO_TICKS(10));
         // Check for a stall before claiming more records.
         const int64_t now = esp_timer_get_time();
-        if (deadline && now >= deadline) break;
+        if (deadline && now >= deadline) { departed("deadline", 0); break; }
         // The suffix remains in the staging buffer until fully transmitted.
         const unsigned records = remaining ? 1 : stage(data, ends, clock);
         if (!records) { if (deadline) vTaskDelay(pdMS_TO_TICKS(5)); continue; }
         if (remaining) ends[0] = offset + remaining;
-        if (clock != epoch || lease != network_lease()) { lost += records; return; }
+        if (clock != epoch || lease != network_lease()) {
+            departed(clock != epoch ? "session" : "lease", 0);
+            retired += records;
+            return;
+        }
         if (!deadline) deadline = now + 2000000;
         // Count a record only after the socket accepts its final byte.
         const int n = send(fd, data + offset, ends[records-1] - offset, 0);
@@ -202,7 +236,11 @@ static void stream(int fd, unsigned lease, unsigned clock)
             vTaskDelay(pdMS_TO_TICKS(5));
             continue;
         }
-        if (n <= 0) { lost += records; return; }
+        if (n <= 0) {
+            departed("send", n < 0 ? errno : 0);
+            unsent += records;
+            return;
+        }
         offset += n;
         // Return every untouched record to the same FIFO eviction order.
         unsigned complete = 0;
@@ -214,7 +252,7 @@ static void stream(int fd, unsigned lease, unsigned clock)
         } else remaining = ends[complete] - offset;
         restore(records - complete - (remaining != 0), clock);
     }
-    if (remaining) lost++;
+    if (remaining) unsent++;
 }
 
 // Retry independently of the station and USB capture tasks.
@@ -312,6 +350,8 @@ void feed_report(cJSON *doc)
     portENTER_CRITICAL(&lock);
     // Snapshot queue occupancy and configuration together.
     const unsigned queued = count, high = peak;
+    // Copy the last socket boundary before formatting any fields.
+    const struct departure end = departure;
     // The web service is the only configuration writer.
     const feed_config_t cfg = config;
     portEXIT_CRITICAL(&lock);
@@ -332,7 +372,19 @@ void feed_report(cJSON *doc)
     cJSON_AddNumberToObject(out, "attempts", attempts);
     cJSON_AddNumberToObject(out, "connections", connections);
     cJSON_AddNumberToObject(out, "sent", sent);
-    cJSON_AddNumberToObject(out, "lost", lost);
+    // Derive the existing total from the exact values in this response.
+    const unsigned offline_count = unavailable, stale = expired, full = overflow, flushed = retired, failed = unsent;
+    cJSON_AddNumberToObject(out, "lost", offline_count + stale + full + flushed + failed);
+    cJSON_AddNumberToObject(out, "lost_unavailable", offline_count);
+    cJSON_AddNumberToObject(out, "lost_expired", stale);
+    cJSON_AddNumberToObject(out, "lost_overflow", full);
+    cJSON_AddNumberToObject(out, "lost_retired", flushed);
+    cJSON_AddNumberToObject(out, "lost_unsent", failed);
+    if (end.cause) {
+        cJSON_AddStringToObject(out, "last_exit", end.cause);
+        cJSON_AddNumberToObject(out, "exit_errno", end.error);
+        cJSON_AddNumberToObject(out, "exit_uptime_s", end.uptime);
+    }
     cJSON_AddNumberToObject(out, "queued", queued);
     cJSON_AddNumberToObject(out, "peak", high);
 }
