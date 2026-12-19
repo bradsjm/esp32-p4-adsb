@@ -12,8 +12,8 @@ reboot.onclick=async()=>{
     // Use the boot identity rather than a temporary connection failure.
     const before=await statusInfo();
     // Request one restart without retrying a lost response.
-    const response=await fetch('/api/restart',{method:'POST',signal:AbortSignal.timeout(5000)});
-    if(!response.ok)throw Error(await response.text());
+    const response=await fetch('/api/restart',{method:'POST',signal:AbortSignal.timeout(5000)}).catch(()=>null);
+    if(response&&!response.ok)throw Error(await response.text());
     result.textContent='Waiting for restart.';
     // Bound the wait even if the device never comes back.
     const end=Date.now()+60000;
@@ -36,6 +36,8 @@ install.onclick=async()=>{
   try{
     // The ELF hash begins 144 bytes into the descriptor at byte 32.
     const sha=Array.from(new Uint8Array(await file.slice(176,208).arrayBuffer()),b=>b.toString(16).padStart(2,'0')).join('');
+    // Require a slot change even when reinstalling the same application.
+    const before=await statusInfo();
     result.textContent='Uploading…';
     // The device responds only after boot selection succeeds.
     const response=await fetch('/ota',{method:'POST',headers:{'OTA-Type':'ota_fw'},body:file});
@@ -48,11 +50,10 @@ install.onclick=async()=>{
       try{
         // A matching version string alone cannot identify the trial.
         const s=await statusInfo();
-        if(s.elf_sha256!==sha||!s.trial||!s.ready)continue;
-        if(!(await fetch('/api/ota/confirm',{method:'POST',body:sha})).ok)continue;
-        // Recheck persistent state after confirmation.
-        const done=await statusInfo();
-        if(done.valid&&done.elf_sha256===sha){location.href='/';return}
+        if(s.running===before.running||s.elf_sha256!==sha)continue;
+        if(s.valid&&!s.trial){location.href='/';return}
+        // Verify the next snapshot even if the confirmation response is lost.
+        if(s.trial&&s.ready)await fetch('/api/ota/confirm',{method:'POST',body:sha,signal:AbortSignal.timeout(5000)});
       }catch{}
     }
     throw Error('Update not confirmed. Check the running build.');

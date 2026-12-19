@@ -35,10 +35,11 @@ async function change(info:Info,file?:File){
       device.value=next;
       if(file){
         if(next.elf_sha256!==sha)throw Error('The running build differs from the upload. Check the file before retrying.');
-        if(!next.trial||!next.ready)continue;
-        await api('/api/ota/confirm',sha!);
-        next=await api<Info>('/api/info');
-        if(next.elf_sha256!==sha||next.running===info.running)throw Error('The receiver switched builds. Check the running slot before retrying.');
+        if(next.trial){
+          // Recheck the slot and digest before retrying a rejected or lost confirmation.
+          if(next.ready)try{await api('/api/ota/confirm',sha!)}catch{continue}
+          continue;
+        }
       }
       if(!next.valid||next.trial)throw Error('The receiver has not confirmed the firmware. Check the running slot.');
       device.value=next;notice.value='Running '+next.version+' on '+next.running+'.';return;
@@ -53,7 +54,9 @@ async function restart(info:Info){
   try{
     // Reserve enough time for each bounded request before polling again.
     const end=Date.now()+60000;
-    await api('/api/restart','');
+    // A reset can close the socket before its reply. Never repeat the POST.
+    const response=await fetch('/api/restart',{method:'POST',signal:AbortSignal.timeout(5000)}).catch(()=>null);
+    if(response&&!response.ok)throw Error(await response.text());
     while(Date.now()+6000<=end){
       await new Promise(resolve=>setTimeout(resolve,1000));
       // The original server can still answer before the scheduled reset.
