@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "shadow.h"
+#include "decoder_options.h"
 
 // One complete high-speed USB transfer contains 8192 CU8 pairs.
 enum { BLOCK_BYTES = 16384 };

@@ -207,9 +207,14 @@ static void process(const transfer_t *item)
         timed = 0;
         sum_us = meter_us = 0;
     }
-    if (fresh || epoch != item->stamp.epoch || decoder.received != item->stamp.first) {
-        shadow_reset(fresh);
+    // Bind a single mask to the entire block, including retained preambles.
+    modes_options_t mask = decoder_options_requested();
+    // Keep the gain meter running across option changes on a continuous stream.
+    bool gap = fresh || epoch != item->stamp.epoch || decoder.received != item->stamp.first;
+    if (gap) shadow_reset(fresh);
+    if (gap || mask != decoder.mask) {
         modes_reset(&decoder);
+        decoder.mask = mask;
         decoder.received = decoder.next = item->stamp.first;
         epoch = item->stamp.epoch;
     }
@@ -218,6 +223,7 @@ static void process(const transfer_t *item)
     if (session == item->stamp.session) boundary -= 5 * (BLOCK_BYTES / 2);
     session = item->stamp.session;
     frames = broadcasts = 0;
+    decoder.credits = (modes_counts_t){0};
 #ifdef ADSB_PROFILE
     // Track both stages with matching window and stream boundaries.
     static uint64_t off_us, meter_off_us;
@@ -246,6 +252,7 @@ static void process(const transfer_t *item)
         progress_bus.current_decode = true;
         stats.frames += frames;
         stats.df17_18 += broadcasts;
+        decoder_options_commit_block(&decoder, broadcasts, end);
         if (elapsed > stats.peak_us) stats.peak_us = elapsed;
         if (ready && item->stamp.first >= resume_at) stats.shadow = result;
         meter_us += end - measured;
@@ -299,6 +306,7 @@ void decoder_start(void)
 {
     queue = xRingbufferCreateWithCaps(512 * 1024, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!queue) return;
+    modes_prepare();
     gain_init();
     if (xTaskCreatePinnedToCore(decode_task, "modes", 6144, NULL, 10, NULL, 1) != pdPASS) {
         vRingbufferDeleteWithCaps(queue);
