@@ -249,4 +249,20 @@ On subsequent failures, `timing.py` saves the sequence of observed boot identiti
 
 The last trial snapshot showed 110,311 bytes of free internal memory, a largest internal block of 31,744 bytes and 27,777,228 bytes of free PSRAM. The driver requests four 16,384-byte USB buffers separately. Neither the availability of suitable DMA memory at allocation time nor the failing allocation site is known. Both acquisition setup and stream startup can propagate allocation failures. The trial ELF contains 14 internal copies each of `lookup` (1,024 bytes) and `single` (448 bytes). Sharing one immutable pair would reclaim 19,136 bytes in the benchmark. This is a candidate mitigation, not a verified fix.
 
-Automatic rollback restored confirmed 0.15.0 in ota_1 (boot 3559129494), normal streaming and automatic gain. Active and saved forwarding remained disabled. The client rejected the incomplete run, saved the diagnostic trace locally (`.qualification/timing/failed.jsonl`, SHA-256 `b0f424992165ef5b33dca63192819557bc325a5aff2360e74cf46d7881cd8eab`) and stopped without a second upload.
+Automatic rollback restored confirmed 0.15.0 in ota_1 (boot 3559129494), normal streaming and automatic gain. Active and saved forwarding remained disabled. The client rejected the incomplete run, saved the diagnostic trace locally (`.qualification/timing-730479758/failed.jsonl`, SHA-256 `b0f424992165ef5b33dca63192819557bc325a5aff2360e74cf46d7881cd8eab`) and stopped without a second upload.
+
+**Third attempt: shared repair tables.** The benchmark generator now gives all 13 controls read access to the final decoder's repair tables. One startup call initializes both tables before timed work. The new ELF has one 1,024-byte lookup table and one 448-byte syndrome table instead of 14 pairs. This saves 19,136 bytes of static internal RAM. The production firmware and its acquisition settings did not change. All 37 arms matched the earlier host output checksums, counts and publication checks in two optimized rounds per corpus. The sanitizer checks and separate fixed-zero diagnostic also passed on all four corpora. These are correctness checks, not new host timing estimates.
+
+The reviewed image has binary SHA-256 `cd50158e2636c30831df5c3ef7d1599ce6bbe54c6f4fb6e3bb2ed6e2a91b20f8` and ELF SHA-256 `7fc09907999e5d5642edf42138baabd0d8ebd2fa425e749e9ec6da215c65878b`.
+
+**First complete P4 capture.** Boot 647608486, CRC32 3906814883, offset 16. The radio started. All 74 passes completed on the same 320 blocks. The client verified output and event consistency and saved 23,680 timed calls in aggregate form in `timing-p4.csv`. No USB errors, gaps, drops, feed attempts or sends were observed. Queue peak was three blocks. Minimum reported worker stack headroom was 5,248 bytes. Automatic rollback restored confirmed 0.15.0 in ota_1 on boot 2830266379. Streaming and automatic gain resumed. Live and saved forwarding were disabled.
+
+| Decoder | Mean decoder µs | Mean worker µs | Forward / reverse worker p99 µs | Late calls / 640 | Normal frames / pass | Private candidates / pass |
+|---|---:|---:|---:|---:|---:|---:|
+| Original | 1,343.27 | 1,556.22 | 2,612 / 4,011 | 9 | 346 | 0 |
+| Final, all off | 1,405.20 | 1,621.46 | 3,062 / 3,146 | 5 | 346 | 0 |
+| Final, all on | 1,690.46 | 1,905.36 | 3,821 / 4,754 | 14 | 446 | 229 |
+
+**The absolute worker deadline failed.** Of 74 passes, 30 had p99 above 3,413.33 µs. In total 259 calls exceeded the interval. The longest took 7,885 µs. Full worker times for shadow blocks 147 and 293 ranged from 1,643–2,313 and 1,504–2,314 µs respectively. Minute rollover at 160 ranged from 1,578–4,735 µs on final arms. Publication at 256 ranged from 1,471–4,916 µs. Preemption is included; the data cannot attribute a spike to the event itself.
+
+The mean of the two paired worker changes versus original was +4.20% with all options off and +22.44% with all on. The latter includes algorithm work. Compared with the corresponding fixed controls, selection plus accounting measured +1.64% and +1.27% respectively. These are estimates from one capture, not independent replications. The report correctly marks the statistical limits unverified. The two earlier attempts produced no timing data. Do not combine different binaries or infer a release verdict from one capture.
