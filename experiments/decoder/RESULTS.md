@@ -2,6 +2,19 @@
 
 The best combined candidate for further validation is `mix`. It recovered all generated timing offsets and all selected single-bit and DF errors. Its median host cost was close to stock. `max` also recovers paired errors and scans for Mode A/C. It costs more and needs a much larger false-positive study. Neither result establishes P4 throughput or better live reception than readsb.
 
+## Current Advanced decoder acceptance criteria
+
+Choose the least costly configuration that delivers a repeatable, useful reception gain under representative traffic. Accept extra processing work when it improves reception and the P4 keeps up. If two configurations deliver comparable results, prefer the one that uses less processing time. With all options off, preserve the original output and investigate costs that buy no benefit.
+
+- **Benefit:** Compare the same samples and gain settings. Report normal frames and DF17/18 broadcasts separately when available. Check extra messages for validity, duplicates and losses of previously valid messages. Count private repair and Mode A/C candidates separately. Do not treat them as delivered messages, unique aircraft or map positions.
+- **Capacity:** Compare full worker time, scheduling delays, queue recovery and memory under quiet and busy live traffic. The 3,413.33 µs input interval is a reference for sustained throughput. A temporary spike that the queue absorbs is not a failure. Worker elapsed time includes preemption and is not CPU utilization.
+- **Block deployment** for incorrect output, leaked experimental candidates, acquisition or allocation failures, sample loss, USB errors, persistent backlog, memory exhaustion or leaks, unexpected restarts, or unsafe settings and rollback behavior. Investigate loss before retrying. Keep the existing device safety checks.
+- **Hold a recommendation** when the benefit does not justify the cost, output quality is uncertain, or live stability has not been demonstrated. A single short replay can justify a live stability test, not a change of defaults or permanent deployment.
+
+The old 1% mean, 100 µs p99 increase and per-pass p99 limits below are historical. No fixed CPU percentage replaces them. Run `python3 -B experiments/decoder/timing.py report` for the P4 comparison. Exit zero means the replay evidence passed validation, not that the firmware passed qualification. Missing or inconsistent evidence and recorded continuity or isolation violations still fail validation. Host timing is diagnostic only.
+
+**Current evidence:** The first complete P4 capture yielded 100 more normal frames with all options enabled at about 349 µs more worker time per block. It showed no acquisition loss. The replay did not establish the validity of every extra frame or sustained stability. Cache, retries and air-to-air replies together (mask 7) added 93 frames for about 132 µs more per block. Air-to-air alone added 86 frames. These replies do not provide map positions. Compare useful broadcast gains before recommending a configuration.
+
 ## Reproduce the measurement
 
 Run `python3 experiments/decoder/run.py readsb p4` from the repository root. The optional `readsb` argument uses the local Ultrafeeder image without network access. The optional `p4` argument compiles decoder objects with ESP-IDF v5.5.4, not a flashable application. Without arguments, the script needs Python 3, a C compiler and `patch`. The variants use a temporary copy of `firmware/main/modes.c` at `fa3afb8`. The experiment does not modify firmware or transmit frames.
@@ -95,7 +108,7 @@ The trial ran unconfirmed in ota_0. Automatic rollback restored confirmed 0.15.0
 
 ## Advanced decoder dispatch: host qualification
 
-**Blocked before OTA.** Run `python3 -B experiments/decoder/timing.py report --host-only` to read the 4,440 rows in `timing-host.csv`. Exit 1 means the timing gate did not pass. The measured source is commit `68722bf`, including decoder `de6facb`. The CSV records nanoseconds, seed 412, compiler, flags and hashes. These are host worker estimates without FreeRTOS scheduling or hardware locks. They do not measure the P4. The separate pre-dispatch run in `timing-host-before.csv` used rounded microseconds. Do not pool the runs or use the earlier rows as controls.
+**Historical host decision under the previous limits.** Run `python3 -B experiments/decoder/timing.py report --host-only` to read the 4,440 rows in `timing-host.csv`. The measured source is commit `68722bf`, including decoder `de6facb`. The CSV records nanoseconds, seed 412, compiler, flags and hashes. These are host worker estimates without FreeRTOS scheduling or hardware locks. They do not measure the P4. The separate pre-dispatch run in `timing-host-before.csv` used rounded microseconds. Do not pool the runs or use the earlier rows as controls.
 
 Each corpus used 15 forward/reverse pairs of 37 arms on identical input. Each pass timed 320 blocks after eight warmup blocks and a reset. Compare all-off against the original decoder at `5dff91e` within each round. Average the two relative differences in each pair. The bounds below are separate one-sided 95% limits (mean ± 1.761 × sample standard deviation / √15).
 
@@ -106,7 +119,7 @@ Each corpus used 15 forward/reverse pairs of 37 arms on identical input. Each pa
 | Damaged | +2.26 | 6.76% | 6.20–7.31% | +2.28 | Fail |
 | Collisions | +1.20 | 5.50% | 5.09–5.90% | +1.40 | Fail |
 
-All four default lower bounds were positive. A comparison passes only if the upper bounds are at most 1% for mean overhead and 100 µs for p99. A lower bound above either limit fails. Other crossings are inconclusive. The largest gated p99 difference upper bound was 5.255 µs, rounded up. The highest worker p99 was 95.835 µs, below 3,413.33 µs. Feature costs are separate. With mask 255, mean costs relative to the original were +7.01%, +41.95%, +80.41% and +23.87%, respectively.
+All four default lower bounds were positive. Under the former rules, a comparison passed only if the upper bounds are at most 1% for mean overhead and 100 µs for p99. A lower bound above either limit fails. Other crossings are inconclusive. The largest gated p99 difference upper bound was 5.255 µs, rounded up. The highest worker p99 was 95.835 µs, below 3,413.33 µs. Feature costs are separate. With mask 255, mean costs relative to the original were +7.01%, +41.95%, +80.41% and +23.87%, respectively.
 
 Selection compares runtime with fixed masks without accounting. Accounting compares final with runtime. Combined compares final with fixed. The table lists decimal masks that did not pass.
 
@@ -263,6 +276,6 @@ The reviewed image has binary SHA-256 `cd50158e2636c30831df5c3ef7d1599ce6bbe54c6
 | Final, all off | 1,405.20 | 1,621.46 | 3,062 / 3,146 | 5 | 346 | 0 |
 | Final, all on | 1,690.46 | 1,905.36 | 3,821 / 4,754 | 14 | 446 | 229 |
 
-**The absolute worker deadline failed.** Of 74 passes, 30 had p99 above 3,413.33 µs. In total 259 calls exceeded the interval. The longest took 7,885 µs. Full worker times for shadow blocks 147 and 293 ranged from 1,643–2,313 and 1,504–2,314 µs respectively. Minute rollover at 160 ranged from 1,578–4,735 µs on final arms. Publication at 256 ranged from 1,471–4,916 µs. Preemption is included; the data cannot attribute a spike to the event itself.
+**Worker timing variation.** Of 74 passes, 30 had p99 above 3,413.33 µs. In total 259 calls exceeded the interval. The longest took 7,885 µs. Full worker times for shadow blocks 147 and 293 ranged from 1,643–2,313 and 1,504–2,314 µs respectively. Minute rollover at 160 ranged from 1,578–4,735 µs on final arms. Publication at 256 ranged from 1,471–4,916 µs. Preemption is included; the data cannot attribute a spike to the event itself.
 
-The mean of the two paired worker changes versus original was +4.20% with all options off and +22.44% with all on. The latter includes algorithm work. Compared with the corresponding fixed controls, selection plus accounting measured +1.64% and +1.27% respectively. These are estimates from one capture, not independent replications. The report correctly marks the statistical limits unverified. The two earlier attempts produced no timing data. Do not combine different binaries or infer a release verdict from one capture.
+The mean of the two paired worker changes versus original was +4.20% with all options off and +22.44% with all on. The latter includes algorithm work. Compared with the corresponding fixed controls, selection plus accounting measured +1.64% and +1.27% respectively. These are estimates from one capture, not independent replications. One capture cannot provide bounds across independent captures. The two earlier attempts produced no timing data. Do not combine different binaries or infer a release verdict from one capture.

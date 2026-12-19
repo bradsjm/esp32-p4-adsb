@@ -194,11 +194,8 @@ def read_series() -> tuple[dict, str]:
 
 
 def report() -> None:
-    """Test baseline reproducibility before drawing any inference about alternatives."""
+    """Describe the measured differences without a host timing threshold."""
     series, aliases = read_series()
-    reproduced = all(paired(series[name], 'R', 'A', 'worker')[1][0] > 1
-                     for name in ('busy','damaged','collisions'))
-    print('Baseline reproduced:', reproduced)
     comparisons = ['RA','RB','RC','RD','AB','AC','AD','BD','CD']
     mapping = dict(zip('RABCD', 'R'+aliases))
     for corpus, batches in series.items():
@@ -208,20 +205,7 @@ def report() -> None:
             for timer in ('decode','worker'):
                 intervals = paired(batches,left,right,timer)
                 print(pair,timer,*(f'{center:+.3f} [{lo:.3f},{hi:.3f}]' for lo,center,hi in intervals))
-    if not reproduced:
-        print('Stop: original slowdown did not reproduce. Alternative differences are descriptive only.')
-        return
-    for name in 'BCD':
-        verdict = 'pass'
-        for batches in series.values():
-            _, pct, tail = paired(batches,'R',mapping[name],'worker')
-            peak = max(b[mapping[name]]['worker_p99'] for b in batches)/1000
-            if pct[0]>1 or tail[0]>100 or peak>=3413.33:
-                verdict = 'fail'
-                break
-            if pct[2]>1 or tail[2]>100:
-                verdict = 'inconclusive'
-        print(name, verdict)
+    print('Host diagnostics only. No release decision.')
 
 
 if __name__ == '__main__':

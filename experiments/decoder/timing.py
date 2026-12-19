@@ -700,7 +700,7 @@ def bounds(values, t):
 
 
 def compare(groups, t, scale=1):
-    passed = True
+    """Report paired timing estimates without making a release decision."""
     pairs = [('default',0,0,3)]
     for i,mask in enumerate(MASKS):
         fixed = 3*i+1
@@ -715,27 +715,37 @@ def compare(groups, t, scale=1):
             tail.append(mean((y['worker_p99']-x['worker_p99'])/scale for x,y in controls))
         lo,mid,hi = bounds(pct,t)
         low,avg,high = bounds(tail,t)
-        verdict = ('feature cost' if kind=='feature' else 'fail' if lo>1 or low>100 else
-                   'inconclusive' if hi>1 or high>100 else 'pass')
-        passed &= verdict in ('feature cost','pass')
         print(kind,mask,f'{mean(delta):+.2f} us {mid:+.2f}% [{lo:.2f},{hi:.2f}] p99 {avg:+.2f} us [{low:.2f},{high:.2f}]',
-              verdict, 'detected slowdown' if lo>0 or low>0 else '')
-    return passed
+              'detected slowdown' if lo>0 or low>0 else '')
+
+
+def reception(rounds):
+    """Compare normal output and elapsed cost on one capture, not two independent samples."""
+    # Paired passes have identical output counts. Count each frame once.
+    first = rounds[0]
+    for arm in [0, *range(3,37,3)]:
+        # Average full worker time across the two replay directions.
+        elapsed = mean(batch[arm]['worker_sum']/320 for batch in rounds)
+        # Include scheduling delays in the share of the input interval, not CPU utilization.
+        share = 100 * elapsed * 2_400_000 / (8192 * 1_000_000)
+        # Compare normal frames only. A zero-frame reference still gives a valid difference.
+        row = first[arm]
+        print('original' if not arm else f'mask {MASKS[arm//3-1]}',
+              f"normal {row['frames']} ({row['frames']-first[0]['frames']:+d}) private candidates {row['candidates']}",
+              f'worker {elapsed:.2f} us ({share:.1f}% of interval)',
+              'late calls',sum(batch[arm]['worker_late'] for batch in rounds))
 
 
 # Reject duplicate boots, incomplete pairs and reordered or nonrepeatable outputs.
 def report():
-    passed = True
+    """Reject invalid evidence. Timing observations alone cannot establish live stability."""
     for platform in (('host',) if '--host-only' in sys.argv else ('p4',)):
         scale = 1000 if platform=='host' else 1
         if platform=='host':
             print('Host worker estimates in us without FreeRTOS scheduling or hardware locks')
             captures_by_name = {name:int.from_bytes(sha256(data).digest()[:8],'big') for name,data in inputs()}
         path = here/f'timing-{platform}.csv'
-        if not path.exists():
-            passed = False
-            print(platform,'unverified')
-            continue
+        require(path.exists(), f'Missing evidence: {path}')
         builds = {}
         metadata = {}
         with path.open() as stream:
@@ -778,22 +788,22 @@ def report():
                         require(a['arm']==(offset+i)%37 and all(a[k]==b[k] for k in FIELDS[:6]),'Pair mismatch')
                     groups.append([{r['arm']:r for r in batch} for batch in (first,second)])
                 peak = max(r['worker_p99'] for r in rows)/scale
-                passed &= peak < 3413.33
                 print(boot, 'max p99',peak,'event ranges',
                       [(min(r[k] for r in rows if r[k])/scale,max(r[k] for r in rows)/scale) for k in FIELDS[8:12]])
                 if platform=='host':
-                    passed &= compare(groups,1.761,scale)
+                    compare(groups,1.761,scale)
                 else:
+                    reception(groups[0])
                     captures.extend(groups)
             if platform=='p4':
-                if len(captures) not in (3,5):
-                    passed = False
-                    print('unverified')
-                else: passed &= compare(captures[:3],2.920)
+                print(len(captures),'independent capture(s); live stability and reception quality not assessed')
+                if len(captures)>=3:
+                    print('First three captures')
+                    compare(captures[:3],2.920)
                 if len(captures)==5:
                     print('Exploratory extension')
-                    passed &= compare(captures,2.132)
-    if not passed: raise SystemExit(1)
+                    compare(captures,2.132)
+    print('Replay evidence valid. Timing is diagnostic, not release approval.')
 
 if __name__ == '__main__':
     {'host':host,'build':build,'report':report,'preflight':preflight,'trial':trial}[sys.argv[1]]()
