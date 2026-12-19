@@ -458,7 +458,8 @@ def bounds(values, t):
     return center-margin, center, center+margin
 
 
-def compare(groups, t):
+def compare(groups, t, scale=1):
+    passed = True
     pairs = [('default',0,0,3)]
     for i,mask in enumerate(MASKS):
         fixed = 3*i+1
@@ -468,31 +469,46 @@ def compare(groups, t):
         delta, pct, tail = [], [], []
         for g in groups:
             controls = [(r[a],r[b]) for r in g]
-            delta.append(mean((y['worker_sum']-x['worker_sum'])/320 for x,y in controls))
+            delta.append(mean((y['worker_sum']-x['worker_sum'])/(320*scale) for x,y in controls))
             pct.append(mean(100*(y['worker_sum']/x['worker_sum']-1) for x,y in controls))
-            tail.append(mean(y['worker_p99']-x['worker_p99'] for x,y in controls))
+            tail.append(mean((y['worker_p99']-x['worker_p99'])/scale for x,y in controls))
         lo,mid,hi = bounds(pct,t)
         low,avg,high = bounds(tail,t)
         verdict = ('feature cost' if kind=='feature' else 'fail' if lo>1 or low>100 else
                    'inconclusive' if hi>1 or high>100 else 'pass')
+        passed &= verdict in ('feature cost','pass')
         print(kind,mask,f'{mean(delta):+.2f} us {mid:+.2f}% [{lo:.2f},{hi:.2f}] p99 {avg:+.2f} us [{low:.2f},{high:.2f}]',
               verdict, 'detected slowdown' if lo>0 or low>0 else '')
+    return passed
 
 
 # Reject duplicate boots, incomplete pairs and reordered or nonrepeatable outputs.
 def report():
-    for platform in ('host','p4'):
+    passed = True
+    for platform in (('host',) if '--host-only' in sys.argv else ('host','p4')):
+        scale = 1000 if platform=='host' else 1
+        if platform=='host':
+            print('Host worker estimates in us without FreeRTOS scheduling or hardware locks')
+            captures_by_name = {name:int.from_bytes(sha256(data).digest()[:8],'big') for name,data in inputs()}
         path = here/f'timing-{platform}.csv'
         if not path.exists():
+            passed = False
             print(platform,'unverified')
             continue
         builds = {}
+        metadata = {}
         with path.open() as stream:
             for line in csv.DictReader(stream):
+                if platform=='host':
+                    identity = tuple(line[k] for k in ('source','compiler','flags','seed'))
+                    require(identity==metadata.setdefault(line['build'],identity) and identity[2:]==('-O2','412'), 'Build mismatch')
                 rows = builds.setdefault(line['build'],{}).setdefault(line['boot'],[])
                 require(int(line['round'])*37+int(line['order'])==len(rows),'Order mismatch')
                 rows.append({k:int(line[k]) for k in FIELDS+['capture']})
+        require(builds,'Empty report')
         for digest,boots in builds.items():
+            if platform=='host':
+                require(list(boots)==list(CREDITS),'Missing or reordered corpus')
             print(platform,digest)
             captures = []
             for boot,rows in boots.items():
@@ -502,23 +518,33 @@ def report():
                 groups = []
                 for j in range(0,len(rows),74):
                     first,second = rows[j:j+37],rows[j+37:j+74]
-                    check(first); check(second)
+                    if platform=='host':
+                        require(crc==captures_by_name[boot],'Wrong input')
+                        verify_round(boot,first,j//37)
+                        verify_round(boot,second,j//37+1)
+                    else:
+                        check(first); check(second)
                     offset = (j//74*12 if platform=='host' else crc)%37
                     for i,(a,b) in enumerate(zip(first,reversed(second))):
                         require(a['arm']==(offset+i)%37 and all(a[k]==b[k] for k in FIELDS[:6]),'Pair mismatch')
                     groups.append([{r['arm']:r for r in batch} for batch in (first,second)])
-                print(boot, 'max p99',max(r['worker_p99'] for r in rows), 'event ranges',
-                      [(min(r[k] for r in rows if r[k]),max(r[k] for r in rows)) for k in FIELDS[8:12]])
+                peak = max(r['worker_p99'] for r in rows)/scale
+                passed &= peak < 3413.33
+                print(boot, 'max p99',peak,'event ranges',
+                      [(min(r[k] for r in rows if r[k])/scale,max(r[k] for r in rows)/scale) for k in FIELDS[8:12]])
                 if platform=='host':
-                    compare(groups,1.761)
+                    passed &= compare(groups,1.761,scale)
                 else:
                     captures.extend(groups)
             if platform=='p4':
-                if len(captures)<3: print('unverified')
-                else: compare(captures[:3],2.920)
+                if len(captures) not in (3,5):
+                    passed = False
+                    print('unverified')
+                else: passed &= compare(captures[:3],2.920)
                 if len(captures)==5:
                     print('Exploratory extension')
-                    compare(captures,2.132)
+                    passed &= compare(captures,2.132)
+    if not passed: raise SystemExit(1)
 
 if __name__ == '__main__':
     {'host':host,'build':build,'report':report}[sys.argv[1]]()

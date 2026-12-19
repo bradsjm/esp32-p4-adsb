@@ -92,3 +92,41 @@ The queue peaked at three blocks. The receiver reported no USB errors, gaps or d
 - The combined `mix` variant added 70 DF17/18 candidates (+12.8%) at 49.8 µs more per block (+3.7%). The 403 DF0/16 replies are not ADS-B broadcasts. Confirm the additional frames with longer labeled captures before considering production use.
 
 The trial ran unconfirmed in ota_0. Automatic rollback restored confirmed 0.15.0 in ota_1 with the original ELF SHA-256 `a2506d010c7d1c8b03895c513f0defb0df7a385f5b198dcfce2e1ce260a20f87`. The receiver resumed streaming. Live and saved Beast forwarding remained disabled. Trial connection attempts and sent records were both zero. The inactive slot now contains the rejected trial. The device reports no previous valid image for manual rollback.
+
+## Advanced decoder dispatch: host qualification
+
+**Blocked before OTA.** Run `python3 -B experiments/decoder/timing.py report --host-only` to read the 4,440 rows in `timing-host.csv`. Exit 1 means the timing gate did not pass. The measured source is commit `68722bf`, including decoder `de6facb`. The CSV records nanoseconds, seed 412, compiler, flags and hashes. These are host worker estimates without FreeRTOS scheduling or hardware locks. They do not measure the P4. The separate pre-dispatch run in `timing-host-before.csv` used rounded microseconds. Do not pool the runs or use the earlier rows as controls.
+
+Each corpus used 15 forward/reverse pairs of 37 arms on identical input. Each pass timed 320 blocks after eight warmup blocks and a reset. Compare all-off against the original decoder at `5dff91e` within each round. Average the two relative differences in each pair. The bounds below are separate one-sided 95% limits (mean ± 1.761 × sample standard deviation / √15).
+
+| Input | Mean difference (µs) | Mean overhead | Bounds | p99 difference (µs) | Verdict |
+|---|---:|---:|---:|---:|---|
+| Quiet | +0.18 | 1.20% | 0.78–1.63% | −0.12 | Inconclusive |
+| Busy | +1.19 | 4.33% | 3.76–4.90% | +1.67 | Fail |
+| Damaged | +2.26 | 6.76% | 6.20–7.31% | +2.28 | Fail |
+| Collisions | +1.20 | 5.50% | 5.09–5.90% | +1.40 | Fail |
+
+All four default lower bounds were positive. A comparison passes only if the upper bounds are at most 1% for mean overhead and 100 µs for p99. A lower bound above either limit fails. Other crossings are inconclusive. The largest gated p99 difference upper bound was 5.255 µs, rounded up. The highest worker p99 was 95.835 µs, below 3,413.33 µs. Feature costs are separate. With mask 255, mean costs relative to the original were +7.01%, +41.95%, +80.41% and +23.87%, respectively.
+
+Selection compares runtime with fixed masks without accounting. Accounting compares final with runtime. Combined compares final with fixed. The table lists decimal masks that did not pass.
+
+| Input | Comparison | Failed | Inconclusive |
+|---|---|---|---|
+| quiet | default | — | 0 |
+| quiet | selection | 128 | 1, 2, 4, 8, 7 |
+| quiet | combined | 128, 255 | 2, 4, 8, 7 |
+| quiet | accounting | 255 | 4 |
+| busy | default | 0 | — |
+| busy | combined | 1, 4, 8, 128, 7, 55 | 0, 2, 16, 80, 255 |
+| busy | selection | 1, 4, 128, 7, 55 | 2, 8, 16 |
+| busy | accounting | — | 8, 80, 128 |
+| damaged | default | 0 | — |
+| damaged | selection | 0, 1, 2, 4, 8, 16, 128, 7, 55 | 80, 255 |
+| damaged | accounting | 128 | 0 |
+| damaged | combined | 0, 1, 2, 4, 8, 16, 128, 7, 55 | 255 |
+| collisions | default | 0 | — |
+| collisions | selection | 1, 4, 128, 7, 55 | 0, 2, 8, 255 |
+| collisions | combined | 0, 1, 4, 128, 7, 55 | 8, 255 |
+| collisions | accounting | — | 128 |
+
+All 192 legal masks matched `792346d` on three differential seeds. Both host and P4 builds had two stock and eight enabled candidate call sites. Against `792346d`, P4 decoder object text increased from 7,752 to 15,220 bytes. Static RAM remained 1,472 bytes. Compiler stack estimates for `modes_feed` fell from 112 to 96 bytes. The former 112-byte candidate frame became 64 bytes for stock and 128 bytes for enabled options. These are per-function estimates, not task stack measurements. The production prototype occupied 0x11f0d0 bytes of a 0x600000-byte slot. No isolated timing image was qualified or uploaded.
