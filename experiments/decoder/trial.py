@@ -1,19 +1,25 @@
 """Generate the isolated trial tree. Never upload, confirm or change a connected device."""
 from shutil import copy2, copytree
 from subprocess import run
-from run import fw, here, variants
+from run import BASELINE, checkout_reference, fw, here, variants
 
 # Refuse to overlay an existing bench or modify a production build.
 project = here.parents[1] / '.qualification/bench'
 project.mkdir(parents=True)
-for folder in ('components', 'managed_components', 'main'):
+# Keep the historical worker and trial patch together with their original decoder.
+main = project/'main'
+main.mkdir()
+# The baseline main component contains flat source files only.
+names = run(['git', 'ls-tree', '--full-tree', '--name-only', BASELINE + ':firmware/main'], cwd=here,
+            capture_output=True, text=True, check=True).stdout.splitlines()
+checkout_reference(main, names)
+for folder in ('components', 'managed_components'):
     copytree(fw.parent/folder, project/folder)
 for name in ('CMakeLists.txt', 'dependencies.lock', 'partitions.csv', 'sdkconfig', 'sdkconfig.defaults'):
     copy2(fw.parent/name, project/name)
 run(['patch', '--batch', '-p1', '-i', here/'trial.patch'], cwd=project, check=True)
 # Generate one translation unit per variant so the hot loops have no runtime switches.
-main = project/'main'
-run(['patch', '-s', '-o', main/'variant.inc', fw/'modes.c', here/'variant.patch'], check=True)
+run(['patch', '-s', '-o', main/'variant.inc', main/'modes.c', here/'variant.patch'], check=True)
 for name in ('features.h', 'trial.inc'):
     copy2(here/name, main/name)
 # Keep the original decoder as the first entry in the same order as host runs.

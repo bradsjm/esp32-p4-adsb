@@ -121,6 +121,18 @@ def reference(iq, expected):
         print(p.stderr.decode()[-320:])
 
 
+# Pin the input for both historical patches independently of the production tree.
+BASELINE = '5dff91e80131b712d68794bb8c201a79a0f01217'
+
+
+# Materialize matching historical sources and headers inside the isolated build.
+def checkout_reference(directory, names=('modes.c', 'modes.h')):
+    for name in names:
+        # Resolve paths from the repository root even when invoked from another directory.
+        data = run(['git', 'show', f'{BASELINE}:firmware/main/{name}'], cwd=here, stdout=PIPE, check=True)
+        (directory/name).write_bytes(data.stdout)
+
+
 # Apply the experiment to a temporary copy, leaving the deployed decoder untouched.
 def bench(tmp):
     iq, expected = corpus(512)
@@ -131,12 +143,13 @@ def bench(tmp):
     print('variant', *dict.fromkeys(k for k, _ in expected), 'extra busy_ns idle_ns counters')
     if 'readsb' in sys.argv:
         reference(iq, expected)
+    checkout_reference(tmp)
     source = tmp / 'variant.c'
-    run(['patch', '-s', '-o', source, fw/'modes.c', here/'variant.patch'], check=True)
+    run(['patch', '-s', '-o', source, tmp/'modes.c', here/'variant.patch'], check=True)
     jobs = []
     for name, flags in variants.items():
-        path = fw/'modes.c' if name == 'stock' else source
-        options = ['-O2', '-iquote', str(here), '-iquote', str(fw), *['-D'+f for f in flags.split()]]
+        path = tmp/'modes.c' if name == 'stock' else source
+        options = ['-O2', '-iquote', str(here), '-iquote', str(tmp), *['-D'+f for f in flags.split()]]
         run(['cc', *options, path, here/'replay.c', '-lm', '-o', tmp/name], check=True)
         p = run([tmp/name], input=iq, stdout=PIPE, stderr=PIPE, check=True)
         times = p.stderr.decode().split()
