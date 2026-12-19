@@ -5,6 +5,29 @@
 // Pass validated wire bytes and the end-of-bit-56 timestamp synchronously.
 typedef void (*modes_emit_t)(const uint8_t *bytes, size_t length, uint64_t ticks, uint8_t signal);
 
+// Persist these bits in the same order as the per-option counts.
+typedef uint8_t modes_options_t;
+// The high nibble is measurement-only.
+enum {
+    MODES_CACHE = 1, MODES_RETRY = 2, MODES_AIR = 4, MODES_WEAK = 8,
+    MODES_ONE = 16, MODES_HEADER = 32, MODES_TWO = 64, MODES_AC = 128
+};
+
+// Reject unsupported masks before narrowing the JSON number.
+static inline int modes_allowed(unsigned mask)
+{
+    return mask <= 255 && (!(mask & MODES_TWO) || (mask & MODES_ONE));
+}
+
+// Accumulate credits between worker publications.
+typedef struct {
+    // Count one successful path per preamble and identify its broadcast subset.
+    uint32_t counts[8], es_counts[8];
+} modes_counts_t;
+
+// Initialize the immutable repair lookup before starting the worker.
+void modes_prepare(void);
+
 // Keep the sample window and recent confirmed addresses local to one receiver.
 typedef struct {
     // Mirror the circular buffer so a candidate never needs a split read.
@@ -15,6 +38,18 @@ typedef struct {
     uint32_t address[256];
     // Expire each direct-mapped slot by sample time.
     uint64_t expires[256];
+    // Keep direct evidence intact when the supplementary table evicts a key.
+    uint32_t keys[256];
+    // Expire supplementary evidence on the same sample clock.
+    uint64_t until[256];
+    // Select one configuration for the entire input block.
+    modes_options_t mask;
+    // Publish credits only after validating the acquisition epoch.
+    modes_counts_t credits;
+    // Delay repair credit until the adjacent clean alignment has been checked.
+    uint64_t pending_sample;
+    // Only the experimental sink can consume this private candidate.
+    uint8_t pending[14], pending_bit;
 } modes_t;
 
 // Start a new capture epoch without carrying partial frames across gaps.
