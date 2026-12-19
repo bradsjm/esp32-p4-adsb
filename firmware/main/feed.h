@@ -16,5 +16,16 @@ unsigned feed_session(void);
 void feed_active(void);
 // Enqueue only validated frames from the active sample clock.
 void feed_submit(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal, unsigned generation);
+// Hold cumulative forwarding totals for periodic history deltas.
+typedef struct {
+    // Count completed TCP connections since boot.
+    uint32_t connections;
+    // Count complete records accepted by the socket since boot.
+    uint32_t sent;
+    // Sum the same loss boundaries reported by feed_report.
+    uint32_t lost;
+} feed_stats_t;
+// Copy forwarding totals without taking the queue lock.
+feed_stats_t feed_snapshot(void);
 // Report forwarding independently of receiver health.
 void feed_report(cJSON *doc);

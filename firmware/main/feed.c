@@ -351,6 +351,17 @@ void feed_start(void)
     progress_bus.sender = available;
 }
 
+// Copy forwarding totals without taking the queue lock or formatting JSON.
+feed_stats_t feed_snapshot(void)
+{
+    // Load each atomic total and sum the same loss boundaries as feed_report.
+    return (feed_stats_t){
+        .connections = connections,
+        .sent = sent,
+        .lost = unavailable + expired + overflow + retired + unsent,
+    };
+}
+
 // Report local socket acceptance separately from remote decoding.
 void feed_report(cJSON *doc)
 {
