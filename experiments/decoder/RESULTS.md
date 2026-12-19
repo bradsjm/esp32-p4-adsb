@@ -130,3 +130,101 @@ Selection compares runtime with fixed masks without accounting. Accounting compa
 | collisions | accounting | — | 128 |
 
 All 192 legal masks matched `792346d` on three differential seeds. Both host and P4 builds had two stock and eight enabled candidate call sites. Against `792346d`, P4 decoder object text increased from 7,752 to 15,220 bytes. Static RAM remained 1,472 bytes. Compiler stack estimates for `modes_feed` fell from 112 to 96 bytes. The former 112-byte candidate frame became 64 bytes for stock and 128 bytes for enabled options. These are per-function estimates, not task stack measurements. The production prototype occupied 0x11f0d0 bytes of a 0x600000-byte slot. No isolated timing image was qualified or uploaded.
+
+## Fixed-zero diagnostic (host only)
+
+**No variant met the 1% mean limit.** The fixed-zero slowdown reproduced without runtime selection or accounting. The historical decoder is R. A uses the current fixed-zero control. B combines ordinary slicing and validation in one function. C removes the weak threshold parameter. D combines B and C.
+
+On this AArch64 build, GCC 14.2.0 at `-O2` produced identical preamble instructions for all four variants. It had already folded the 75% threshold and removed the ordinary header-repair check. A and C call separate slicing and parity functions; their candidate branches differ. B and D call a combined `attempt` function. Their normalized code and relocations matched, so D uses B's measurements. The D versus B difference is zero by construction, not an independent estimate. D versus A equals B versus A. D versus C shows the boundary change with the strict source form.
+
+B reduced busy worker time against A by 0.327 µs (1.113%), but remained 2.143% above R. C reduced collision worker time against A by 0.177 µs (0.781%). Identical preamble instructions rule out attributing that difference to threshold arithmetic alone. Neither change explains the remaining gap. Code layout, other decoder differences and the historical callback path are not isolated. All comparisons are exploratory. The largest worker p99 was 50.084 µs. All worker p99 increases against R had upper bounds below 3 µs. Keep production unchanged. Any later candidate needs fresh 37-arm qualification before P4 testing.
+
+Run `python3 -B experiments/decoder/isolate.py report` to read `isolate-host.csv` without timing. Build `2e1981585d5e` has 480 rows: four retained arms × four corpora × 15 rotated forward/reverse pairs. Each pass used eight warmup blocks, a reset and 320 measured blocks. The p99 is the 317th smallest duration. Each comparison uses the right arm minus the left, or 100 × (right / left − 1). Average the two changes within each pair. Brackets give separate one-sided 95% bounds using 1.761 × sample standard deviation / √15. These estimates exclude FreeRTOS scheduling and hardware locks.
+
+<details><summary>Diagnostic differences by corpus and timer</summary>
+
+| Input | Arms | Timer | Mean (µs) | Mean (%) | p99 (µs) |
+|---|---|---|---:|---:|---:|
+| quiet | RA | decode | +0.230 [0.156,0.304] | +1.756 [1.201,2.312] | +0.651 [-0.106,1.408] |
+| quiet | RA | worker | +0.275 [0.186,0.364] | +1.863 [1.270,2.457] | +0.761 [0.047,1.475] |
+| quiet | RB | decode | +0.216 [0.143,0.288] | +1.652 [1.104,2.201] | +0.043 [-0.371,0.457] |
+| quiet | RB | worker | +0.240 [0.158,0.323] | +1.634 [1.078,2.189] | +0.007 [-0.495,0.509] |
+| quiet | RC | decode | +0.300 [0.258,0.343] | +2.287 [1.951,2.622] | +0.924 [0.345,1.502] |
+| quiet | RC | worker | +0.346 [0.296,0.395] | +2.336 [1.994,2.678] | +1.007 [0.448,1.566] |
+| quiet | AB | decode | -0.014 [-0.068,0.039] | -0.094 [-0.496,0.308] | -0.608 [-1.378,0.162] |
+| quiet | AB | worker | -0.035 [-0.097,0.028] | -0.216 [-0.632,0.200] | -0.754 [-1.529,0.021] |
+| quiet | AC | decode | +0.070 [0.003,0.138] | +0.535 [0.029,1.041] | +0.272 [-0.260,0.804] |
+| quiet | AC | worker | +0.071 [-0.009,0.150] | +0.479 [-0.050,1.007] | +0.246 [-0.289,0.780] |
+| quiet | CD | decode | -0.085 [-0.155,-0.014] | -0.611 [-1.127,-0.095] | -0.881 [-1.505,-0.256] |
+| quiet | CD | worker | -0.105 [-0.186,-0.025] | -0.678 [-1.202,-0.154] | -1.000 [-1.593,-0.407] |
+| busy | RA | decode | +0.881 [0.630,1.132] | +3.456 [2.460,4.451] | +1.219 [0.102,2.337] |
+| busy | RA | worker | +0.906 [0.639,1.173] | +3.329 [2.338,4.320] | +1.258 [0.113,2.403] |
+| busy | RB | decode | +0.566 [0.320,0.812] | +2.237 [1.266,3.208] | +0.871 [-0.348,2.089] |
+| busy | RB | worker | +0.579 [0.320,0.838] | +2.143 [1.186,3.099] | +0.821 [-0.431,2.072] |
+| busy | RC | decode | +0.841 [0.612,1.069] | +3.284 [2.385,4.183] | +1.213 [0.579,1.846] |
+| busy | RC | worker | +0.870 [0.645,1.096] | +3.184 [2.352,4.015] | +1.200 [0.556,1.844] |
+| busy | AB | decode | -0.315 [-0.527,-0.104] | -1.143 [-1.946,-0.340] | -0.349 [-1.238,0.540] |
+| busy | AB | worker | -0.327 [-0.547,-0.108] | -1.113 [-1.894,-0.331] | -0.438 [-1.333,0.458] |
+| busy | AC | decode | -0.041 [-0.300,0.219] | -0.101 [-1.083,0.880] | -0.007 [-1.041,1.028] |
+| busy | AC | worker | -0.036 [-0.301,0.229] | -0.075 [-1.015,0.865] | -0.058 [-1.048,0.932] |
+| busy | CD | decode | -0.275 [-0.448,-0.101] | -1.010 [-1.658,-0.361] | -0.342 [-1.375,0.692] |
+| busy | CD | worker | -0.291 [-0.468,-0.115] | -1.008 [-1.625,-0.391] | -0.379 [-1.413,0.654] |
+| damaged | RA | decode | +1.514 [1.290,1.738] | +4.938 [4.183,5.693] | +1.681 [1.104,2.257] |
+| damaged | RA | worker | +1.521 [1.294,1.748] | +4.694 [3.974,5.415] | +1.729 [1.092,2.367] |
+| damaged | RB | decode | +1.302 [1.022,1.583] | +4.257 [3.325,5.190] | +1.814 [1.023,2.605] |
+| damaged | RB | worker | +1.315 [1.030,1.600] | +4.067 [3.172,4.962] | +1.740 [0.952,2.529] |
+| damaged | RC | decode | +1.574 [1.348,1.801] | +5.126 [4.370,5.881] | +2.183 [1.520,2.846] |
+| damaged | RC | worker | +1.585 [1.360,1.810] | +4.883 [4.174,5.592] | +2.171 [1.467,2.875] |
+| damaged | AB | decode | -0.211 [-0.437,0.014] | -0.628 [-1.327,0.071] | +0.133 [-0.534,0.801] |
+| damaged | AB | worker | -0.206 [-0.436,0.025] | -0.580 [-1.257,0.098] | +0.011 [-0.732,0.754] |
+| damaged | AC | decode | +0.061 [-0.207,0.328] | +0.229 [-0.605,1.064] | +0.503 [-0.225,1.230] |
+| damaged | AC | worker | +0.064 [-0.207,0.335] | +0.227 [-0.572,1.026] | +0.442 [-0.375,1.258] |
+| damaged | CD | decode | -0.272 [-0.521,-0.023] | -0.807 [-1.576,-0.039] | -0.369 [-1.192,0.453] |
+| damaged | CD | worker | -0.270 [-0.521,-0.019] | -0.762 [-1.496,-0.028] | -0.431 [-1.257,0.395] |
+| collisions | RA | decode | +0.809 [0.723,0.894] | +4.110 [3.668,4.553] | +1.207 [0.160,2.254] |
+| collisions | RA | worker | +0.838 [0.737,0.939] | +3.919 [3.439,4.399] | +1.374 [0.295,2.452] |
+| collisions | RB | decode | +0.734 [0.599,0.869] | +3.732 [3.043,4.421] | +0.969 [-0.096,2.035] |
+| collisions | RB | worker | +0.751 [0.604,0.898] | +3.514 [2.824,4.205] | +1.056 [-0.045,2.157] |
+| collisions | RC | decode | +0.649 [0.511,0.786] | +3.299 [2.601,3.998] | +0.521 [-0.263,1.305] |
+| collisions | RC | worker | +0.662 [0.516,0.808] | +3.094 [2.411,3.778] | +0.618 [-0.115,1.352] |
+| collisions | AB | decode | -0.075 [-0.183,0.034] | -0.348 [-0.877,0.181] | -0.237 [-1.005,0.530] |
+| collisions | AB | worker | -0.087 [-0.201,0.026] | -0.375 [-0.884,0.134] | -0.318 [-1.061,0.425] |
+| collisions | AC | decode | -0.160 [-0.285,-0.036] | -0.767 [-1.370,-0.164] | -0.686 [-1.666,0.294] |
+| collisions | AC | worker | -0.177 [-0.312,-0.042] | -0.781 [-1.383,-0.178] | -0.755 [-1.775,0.264] |
+| collisions | CD | decode | +0.085 [-0.037,0.207] | +0.437 [-0.154,1.029] | +0.449 [-0.442,1.339] |
+| collisions | CD | worker | +0.090 [-0.043,0.222] | +0.424 [-0.170,1.019] | +0.437 [-0.501,1.376] |
+
+</details>
+
+<details><summary>Prior 37-arm run: component mean changes (%) and bounds</summary>
+
+These are separate estimates from `timing-host.csv`, build `ecbec68c29b8`, not pooled controls. Arm 0 is historical. Arms 1/2/3 are fixed, runtime and final for mask 0. Arms 25/26/27 are the corresponding controls for mask 128. Decoder time excludes selection and publication, so differences in that column do not directly measure the cost of those operations.
+
+| Input | Arms | Decoder | Worker |
+|---|---|---:|---:|
+| quiet | 0→1 | 1.38 [0.81, 1.94] | 1.51 [0.93, 2.09] |
+| quiet | 1→2 | 0.54 [0.12, 0.96] | 0.18 [-0.23, 0.58] |
+| quiet | 2→3 | -0.69 [-1.08, -0.31] | -0.45 [-0.82, -0.08] |
+| quiet | 0→3 | 1.19 [0.76, 1.63] | 1.2 [0.78, 1.63] |
+| quiet | 25→26 | 10.17 [9.85, 10.48] | 8.67 [8.39, 8.95] |
+| quiet | 26→27 | -0.43 [-0.8, -0.06] | -0.15 [-0.52, 0.23] |
+| busy | 0→1 | 3.35 [2.97, 3.72] | 3.27 [2.91, 3.63] |
+| busy | 1→2 | 0.51 [0.13, 0.88] | 0.44 [0.07, 0.81] |
+| busy | 2→3 | 0.62 [0.34, 0.9] | 0.59 [0.32, 0.87] |
+| busy | 0→3 | 4.5 [3.92, 5.08] | 4.33 [3.76, 4.9] |
+| busy | 25→26 | 4.23 [3.9, 4.56] | 3.96 [3.63, 4.28] |
+| busy | 26→27 | 0.73 [0.43, 1.04] | 0.76 [0.44, 1.07] |
+| damaged | 0→1 | 3.89 [3.38, 4.41] | 3.69 [3.18, 4.2] |
+| damaged | 1→2 | 1.91 [1.28, 2.53] | 1.79 [1.17, 2.42] |
+| damaged | 2→3 | 1.2 [0.64, 1.77] | 1.17 [0.63, 1.72] |
+| damaged | 0→3 | 7.12 [6.54, 7.69] | 6.76 [6.2, 7.31] |
+| damaged | 25→26 | 5.23 [4.53, 5.94] | 5.0 [4.31, 5.69] |
+| damaged | 26→27 | 2.57 [1.59, 3.55] | 2.48 [1.51, 3.44] |
+| collisions | 0→1 | 3.7 [3.44, 3.95] | 3.59 [3.35, 3.83] |
+| collisions | 1→2 | 1.53 [1.13, 1.92] | 1.32 [0.93, 1.72] |
+| collisions | 2→3 | 0.49 [0.09, 0.89] | 0.51 [0.12, 0.91] |
+| collisions | 0→3 | 5.79 [5.37, 6.2] | 5.5 [5.09, 5.9] |
+| collisions | 25→26 | 7.07 [6.41, 7.73] | 6.55 [5.93, 7.16] |
+| collisions | 26→27 | 1.11 [0.55, 1.67] | 1.14 [0.6, 1.68] |
+
+</details>
