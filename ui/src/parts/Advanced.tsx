@@ -1,16 +1,16 @@
 import {useState} from 'preact/hooks';
 import {busy,offline,setDecoder,type DecoderOptions,type Info} from '../api';
 
-// Keep descriptions and credit labels in firmware bit order.
+// Compare per-option decode times in timing-p4.csv with all options off, or single-bit repair for two-bit repair.
 const choices=[
-  ["Remember more aircraft","Keeps track of aircraft that would otherwise replace each other in memory. This helps the receiver recognize later replies.",'retained replies'],
-  ["Retry missed messages","Tries reading the signal slightly earlier or later when the first attempt fails.",'recovered messages'],
-  ["Air-to-air replies","Reads replies aircraft send to nearby aircraft for collision avoidance. These replies do not add map positions.",'air-to-air replies'],
-  ["Weak signals","Looks for fainter message starts. This takes more processing time, especially when there is interference.",'recovered messages'],
-  ["Single-bit repair","Tries to fix one wrong bit in a broadcast from an aircraft the receiver already knows.",'repair candidates'],
-  ["Damaged message headers","Tries to recognize an ADS-B broadcast when damage at the start makes it look like another message type.",'header candidates'],
-  ["Two-bit repair","Tries to fix two errors after single-bit repair fails. This increases the chance of accepting an incorrect message.",'repair candidates'],
-  ["Older transponders (Mode A/C)","Reads identity codes or altitude from older transponders. These replies have no aircraft address or position.",'legacy candidates'],
+  ["Remember more aircraft","Keeps track of aircraft that would otherwise replace each other in memory. This helps the receiver recognize later replies.",'retained replies','moderate'],
+  ["Retry missed messages","Tries reading the signal slightly earlier or later when the first attempt fails.",'recovered messages','moderate'],
+  ["Air-to-air replies","Reads replies aircraft send to nearby aircraft for collision avoidance. These replies do not add map positions.",'air-to-air replies','low'],
+  ["Weak signals","Looks for fainter message starts. Interference increases the workload.",'recovered messages','high'],
+  ["Single-bit repair","Tries to fix one wrong bit in a broadcast from an aircraft the receiver already knows.",'repair candidates','low'],
+  ["Damaged message headers","Tries to recognize an ADS-B broadcast when damage at the start makes it look like another message type.",'header candidates','low'],
+  ["Two-bit repair","Tries to fix two errors after single-bit repair fails. This increases the chance of accepting an incorrect message.",'repair candidates','low'],
+  ["Older transponders (Mode A/C)","Reads identity codes or altitude from older transponders. These replies have no aircraft address or position.",'legacy candidates','moderate'],
 ] as const;
 
 // Accept only a decoder with an available settings report.
@@ -67,7 +67,8 @@ export function Advanced({decoder,options:o,locked}:Props){
     {[0,4].map(start=><section key={start}>
       <h2>{start?'Experimental':'Decoder options'}</h2>
       <p>{start?'Experimental messages stay out of the feed.':'Applying a different selection restarts all message counts.'}</p>
-      {choices.slice(start,start+4).map(([name,description,unit],index)=>{
+      {!start&&<p>CPU cost estimates compare options on the same signal. Actual cost depends on traffic and which options you combine.</p>}
+      {choices.slice(start,start+4).map(([name,description,unit,cost],index)=>{
         // Match the switch and measured count to the same protocol bit.
         const i=start+index,bit=1<<i;
         // Clear two-bit repair when its prerequisite is turned off.
@@ -76,7 +77,7 @@ export function Advanced({decoder,options:o,locked}:Props){
           <strong id={'name'+i}>{name}</strong>
           <input type="checkbox" role="switch" aria-labelledby={'name'+i} aria-describedby={'help'+i}
             checked={!!(mask&bit)} disabled={disabled||blocked} onChange={e=>edit(e.currentTarget.checked?mask|bit:mask&~(i===4?80:bit))}/>
-          <small id={'help'+i}>{description}{blocked?' Requires single-bit repair.':''}</small>
+          <small id={'help'+i}><b>CPU cost: {cost}.</b> {description}{blocked?' Requires single-bit repair.':''}</small>
           {ready&&!!(o.active&bit)&&<span class="ok">{w.counts[i].toLocaleString()} {unit}
             {w.es_counts[i]>0&&w.es_counts[i]!==w.counts[i]?' · '+w.es_counts[i].toLocaleString()+' broadcasts':''}
             {gain(w.es_counts[i],w.stock_es)}</span>}
