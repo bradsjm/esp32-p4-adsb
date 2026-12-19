@@ -1,4 +1,5 @@
 #include "network.h"
+#include "history.h"
 #include "crash.h"
 #include "web.h"
 #include "feed.h"
@@ -18,5 +19,8 @@ void app_main(void)
     }
     web_start();
     boot_online();
-    if (!boot_recovery()) acquisition_start();
+    if (!boot_recovery()) {
+        acquisition_start();
+        history_start();
+    }
 }

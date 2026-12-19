@@ -1,5 +1,6 @@
 #include "ota.h"
 #include "health.h"
+#include "history.h"
 #include "esp_timer.h"
 #include "acquisition.h"
 #include "feed.h"
@@ -262,7 +263,7 @@ void web_start(void)
     // One HTTP task serializes settings and firmware mutations.
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 12288;
-    cfg.max_uri_handlers = 13;
+    cfg.max_uri_handlers = 14;
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     // Keep the server active for this boot.
@@ -277,6 +278,7 @@ void web_start(void)
         {"/ota", HTTP_POST, ota_request, NULL}, {"/api/ota/confirm", HTTP_POST, ota_request, NULL},
         {"/api/ota/rollback", HTTP_POST, ota_request, NULL},
         {"/api/restart", HTTP_POST, restart_request, NULL},
+        {"/api/history.csv", HTTP_GET, history_csv, NULL},
         {"/*", HTTP_GET, page, NULL}
     };
     // Treat missing routes as a startup failure.

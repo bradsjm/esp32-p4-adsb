@@ -93,6 +93,8 @@ export function History({log}:{log:NonNullable<Info['history']>}){
         if(!active.current)return;
         parts.push(start===first?data:data.slice(data.indexOf('\n')+1));
         setDone(end-first+1);
+        // Give forwarding and other HTTP clients time between full pages.
+        if(end<last)await new Promise(resolve=>setTimeout(resolve,50));
       }
       // Save a single chronological file only after every page succeeds.
       const link=document.createElement('a');

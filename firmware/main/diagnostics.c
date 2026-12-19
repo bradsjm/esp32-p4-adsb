@@ -1,5 +1,6 @@
 #include "ota.h"
 #include "health.h"
+#include "history.h"
 #include "crash.h"
 #include "feed.h"
 #include "acquisition.h"
@@ -204,6 +205,7 @@ cJSON *diagnostics(const char *path)
     // Keep the boot identity available even before the first supervisor tick.
     const health_state_t health = health_snapshot();
     cJSON_AddNumberToObject(doc, "boot_id", health.boot_id);
+    history_report(doc);
     // Publish only measured event ages, never estimates based on aircraft activity.
     cJSON *report = cJSON_AddObjectToObject(doc, "health");
     if (report) {

@@ -8,43 +8,8 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 
-// Retain the cumulative counters used to report per-minute deltas.
-typedef struct {
-    // Count decoder transfers since boot.
-    uint32_t blocks;
-    // Count validated frames since boot.
-    uint32_t frames;
-    // Count validated DF17 and DF18 frames since boot.
-    uint32_t df17_18;
-    // Count queued decoder transfers dropped since boot.
-    uint32_t dropped;
-    // Count receiver continuity gaps since boot.
-    uint32_t gaps;
-    // Count receiver USB transfer errors since boot.
-    uint32_t usb_errors;
-    // Count receiver buffer overruns since boot.
-    uint32_t overruns;
-    // Count receiver USB disconnects since boot.
-    uint32_t usb_disconnects;
-    // Count station disconnects since boot.
-    uint32_t wifi_disconnects;
-    // Count completed Beast socket connections since boot.
-    uint32_t connections;
-    // Count complete Beast records accepted by the socket since boot.
-    uint32_t sent;
-    // Count records lost across every forwarding boundary since boot.
-    uint32_t lost;
-    // Count completed gain changes since boot.
-    uint32_t gain_changes;
-    // Count failed gain changes since boot.
-    uint32_t gain_faults;
-} history_previous_t;
-
-// Start at zero so the first sample reports totals since boot.
-static history_previous_t previous;
-
-// Retain the previous sample time in microseconds.
-static int64_t sampled_at;
+// Keep cumulative values under the same names as their interval columns.
+static history_row_t previous;
 
 // Return a wrapping unsigned delta and update the stored baseline.
 static uint32_t advance(uint32_t current, uint32_t *prior)
@@ -58,6 +23,8 @@ static uint32_t advance(uint32_t current, uint32_t *prior)
 // Populate the measured columns of one zeroed history row.
 void history_sample(history_row_t *row)
 {
+    // Wait for a concurrent Wi-Fi scan before sampling the fast counters.
+    const network_t net = network_status();
     // Read receiver state, live readings and cumulative counters as one snapshot.
     const acquisition_t rx = acquisition_snapshot();
     // Read decoder counters and timing as one snapshot.
@@ -66,15 +33,8 @@ void history_sample(history_row_t *row)
     const feed_stats_t tx = feed_snapshot();
     // Read boot identity and retained service state.
     const health_state_t health = health_snapshot();
-    // Read the station channel, RSSI and disconnect total together.
-    const network_t net = network_status();
-    // Measure the current uptime and the interval since the last sample.
-    const int64_t now = esp_timer_get_time();
-    // Report whole seconds since boot.
-    const uint32_t uptime_s = (uint32_t)(now / 1000000);
-    // Measure from boot on the first call and from the prior call thereafter.
-    const uint32_t interval_s = (uint32_t)((now - sampled_at) / 1000000);
-    sampled_at = now;
+    // Measure from boot on the first call. Subtract whole uptimes so intervals add up.
+    const uint32_t uptime_s = esp_timer_get_time() / 1000000;
     // Check the verified station lease before publishing the Wi-Fi state.
     const bool wifi = network_lease() != 0;
     // Keep a signed station level only while the station snapshot is online.
@@ -82,7 +42,7 @@ void history_sample(history_row_t *row)
     // Preserve boot and service state identifiers as their recorded enum values.
     row->boot_id = health.boot_id;
     row->uptime_s = uptime_s;
-    row->interval_s = interval_s;
+    row->interval_s = advance(uptime_s, &previous.uptime_s);
     row->reset = (uint32_t)esp_reset_reason();
     row->restart = (uint32_t)health.last_restart_reason;
     row->radio = (uint32_t)health.radio;
