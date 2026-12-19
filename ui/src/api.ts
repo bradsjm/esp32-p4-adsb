@@ -2,6 +2,8 @@ import {signal} from '@preact/signals';
 
 // Shape of GET /api/info. Nullable measurements are unavailable.
 export interface Info {
+  // Older builds and recovery omit SD history.
+  history?:{state:string; first:number; last:number; invalid:number};
   // Identify restarts independently of the firmware version.
   boot_id?:number;
   // Count station disconnects separately from TCP retries.

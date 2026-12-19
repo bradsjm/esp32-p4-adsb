@@ -2,6 +2,7 @@ import {render} from 'preact';
 import {signal} from '@preact/signals';
 import {device,offline,notice,poll,busy,saveBeast,setGain} from './api';
 import {SetupWizard} from './parts/SetupWizard';
+import {History} from './parts/History';
 import {FirmwareUpdate} from './parts/FirmwareUpdate';
 import {Icon} from './parts/Icon';
 import {activity,cpu,wifi,upload} from './icons';
@@ -86,6 +87,7 @@ function App(){
       view.value==='System'?<>
       {h&&<Rows values={{'Consecutive failures':h.failure_streak,'Automatic restarts':h.automatic_restarts,
         'WiFi disconnects':d.station_disconnects??null,'Previous firmware':d.previous}}/>}
+      {d.history&&<History key={d.boot_id} log={d.history}/>}
       {rx&&<Rows values={{...live,'USB device':rx.present?'Attached':'Not detected',
         Profile:rx.profile==='blog_v3_r820t2'?'Blog V3 (R820T2)':rx.profile,
         Frequency:rx.frequency_hz/1e6+' MHz','Target rate':rx.target_sps.toLocaleString()+' pairs/s',
