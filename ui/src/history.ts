@@ -4,10 +4,10 @@ const header='seq,utc_s,boot_id,uptime_s,interval_s,reset,restart,radio,health,w
 const columns=header.split(',');
 // Identify the only signed field in the history schema.
 const rssi=columns.indexOf('rssi_dbm');
-// Accept unsigned count fields exactly as the firmware formats them.
-const unsigned=/^\d+$/;
-// Preserve negative signal strength and reject malformed signed values.
-const signed=/^-?\d+$/;
+// Accept up to ten unsigned digits for the firmware's 32-bit fields.
+const unsigned=/^\d{1,10}$/;
+// Preserve signed signal strength within the same 32-bit digit limit.
+const signed=/^-?\d{1,10}$/;
 
 // Download one bounded CSV page with a finite timeout and optional cancellation.
 export async function page(first:number,last:number,signal?:AbortSignal):Promise<string>{
@@ -56,12 +56,16 @@ export async function loadHistory(first:number,last:number,count:number,signal:A
       if(fields.length!==columns.length)continue;
       // Require unsigned counts and a signed RSSI value.
       if(!fields.every((value,i)=>(i===rssi?signed:unsigned).test(value)))continue;
+      // Convert validated decimal fields without overflowing the 32-bit schema.
+      const values=fields.map(Number);
+      // Reject values outside the firmware's 32-bit word ranges.
+      if(!values.every((value,i)=>i===rssi?value>=-2147483648&&value<=2147483647:value>=0&&value<=4294967295))continue;
       // Place the record by sequence so missing slots remain gaps.
-      const seq=Number(fields[0]);
+      const seq=values[0];
       // Ignore rows outside this page or with an invalid sequence.
       if(seq<begin||seq>end)continue;
       // Keep every raw column name and its numeric value unchanged.
-      const record=Object.fromEntries(columns.map((key,i)=>[key,Number(fields[i])]));
+      const record=Object.fromEntries(columns.map((key,i)=>[key,values[i]]));
       rows[seq-start]=record;
     }
   }
