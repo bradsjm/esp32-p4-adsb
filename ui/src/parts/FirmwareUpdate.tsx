@@ -54,9 +54,15 @@ async function restart(info:Info){
   try{
     // Reserve enough time for each bounded request before polling again.
     const end=Date.now()+60000;
-    // A reset can close the socket before its reply. Never repeat the POST.
-    const response=await fetch('/api/restart',{method:'POST',signal:AbortSignal.timeout(5000)}).catch(()=>null);
-    if(response&&!response.ok)throw Error(await response.text());
+    // Support captive browsers without AbortSignal.timeout.
+    const controller=new AbortController();
+    // Bound both response headers and any rejection body.
+    const timer=setTimeout(()=>controller.abort(),5000);
+    try{
+      // A reset can close the socket before its reply. Never repeat the POST.
+      const response=await fetch('/api/restart',{method:'POST',signal:controller.signal}).catch(()=>null);
+      if(response&&!response.ok)throw Error(await response.text());
+    }finally{clearTimeout(timer)}
     while(Date.now()+6000<=end){
       await new Promise(resolve=>setTimeout(resolve,1000));
       // The original server can still answer before the scheduled reset.
