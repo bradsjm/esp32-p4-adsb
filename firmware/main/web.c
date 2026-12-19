@@ -262,7 +262,7 @@ void web_start(void)
     // One HTTP task serializes settings and firmware mutations.
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 12288;
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 13;
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     // Keep the server active for this boot.
@@ -276,6 +276,7 @@ void web_start(void)
         {"/api/beast", HTTP_POST, settings, NULL}, {"/api/gain", HTTP_POST, settings, NULL},
         {"/ota", HTTP_POST, ota_request, NULL}, {"/api/ota/confirm", HTTP_POST, ota_request, NULL},
         {"/api/ota/rollback", HTTP_POST, ota_request, NULL},
+        {"/api/restart", HTTP_POST, restart_request, NULL},
         {"/*", HTTP_GET, page, NULL}
     };
     // Treat missing routes as a startup failure.

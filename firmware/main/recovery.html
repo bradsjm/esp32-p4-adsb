@@ -1,14 +1,38 @@
 <!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>P4 recovery</title>
-<h1>P4 recovery</h1><pre id="info"></pre><input id="image" type="file" accept=".bin"><button id="install">Install</button><p id="result" role="status"></p>
+<h1>P4 recovery</h1><pre id="info"></pre><input id="image" type="file" accept=".bin"><button id="install">Install</button><button id="reboot">Restart receiver</button><p id="result" role="status"></p>
 <script>
 // Fetch the bootloader state without using a cached response.
 async function statusInfo(){return (await fetch('/api/info',{cache:'no-store',signal:AbortSignal.timeout(5000)})).json()}
-statusInfo().then(s=>info.textContent=JSON.stringify(s,null,2));
+statusInfo().then(s=>info.textContent=JSON.stringify(s,null,2)).catch(e=>result.textContent=e.message);
+// Keep recovery available if a restart request fails.
+reboot.onclick=async()=>{
+  if(!confirm('Restart receiver? Settings for this boot will expire.'))return;
+  install.disabled=reboot.disabled=true;
+  try{
+    // Use the boot identity rather than a temporary connection failure.
+    const before=await statusInfo();
+    // Request one restart without retrying a lost response.
+    const response=await fetch('/api/restart',{method:'POST',signal:AbortSignal.timeout(5000)});
+    if(!response.ok)throw Error(await response.text());
+    result.textContent='Waiting for restart.';
+    // Bound the wait even if the device never comes back.
+    const end=Date.now()+60000;
+    while(Date.now()+6000<=end){
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      try{
+        // Ignore the original image while it completes the response.
+        const next=await statusInfo();
+        if(next.boot_id!=null&&next.boot_id!==before.boot_id){location.href='/';return}
+      }catch{}
+    }
+    throw Error('Restart not confirmed. Reload the page to check the receiver.');
+  }catch(e){result.textContent=e.message;install.disabled=reboot.disabled=false}
+};
 // Keep this page open until the new build confirms its identity.
 install.onclick=async()=>{
   // Use the descriptor hash from the selected P4 app.
   const file=image.files[0]; if(!file)return;
-  install.disabled=true;
+  install.disabled=reboot.disabled=true;
   try{
     // The ELF hash begins 144 bytes into the descriptor at byte 32.
     const sha=Array.from(new Uint8Array(await file.slice(176,208).arrayBuffer()),b=>b.toString(16).padStart(2,'0')).join('');
@@ -32,6 +56,6 @@ install.onclick=async()=>{
       }catch{}
     }
     throw Error('Update not confirmed. Check the running build.');
-  }catch(e){result.textContent=e.message;install.disabled=false}
+  }catch(e){result.textContent=e.message;install.disabled=reboot.disabled=false}
 }
 </script>

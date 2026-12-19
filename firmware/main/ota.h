@@ -15,6 +15,10 @@ bool boot_ready(void);
 esp_err_t boot_confirm(void);
 // Reserve a restart after sending the HTTP response.
 void boot_restart(void);
+// Request a manual reboot only from a confirmed idle image.
+bool boot_manual(void);
+// Handle the dedicated empty HTTP restart request.
+esp_err_t restart_request(httpd_req_t *req);
 // Exclude automatic restarts during slot selection or flash writes.
 bool boot_update_begin(void);
 // Release the update reservation after an unsuccessful operation.

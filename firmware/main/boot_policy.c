@@ -162,8 +162,20 @@ void boot_online(void) { online = true; }
 bool boot_recovery(void) { return recovery; }
 // Serialize mutations with trial, maintenance and restart.
 bool boot_locked(void) { return phase != NORMAL; }
-// Check the trial network interval before confirmation.
-bool boot_ready(void) { return phase == TRIAL && eligible(seconds(), healthy); }
+// Require fresh service evidence even when the station has stayed connected.
+bool boot_ready(void)
+{
+    if (phase != TRIAL || !eligible(seconds(), healthy) || !network_healthy()) return false;
+    // Reject a newly detached or restarted stream between supervisor samples.
+    const health_state_t state = health_snapshot();
+    // A trial cannot scan, upload or stage a network while it awaits confirmation.
+    const uint32_t now = esp_timer_get_time()/1000;
+    return state.ready && state.radio == (radio_state_t)progress_bus.radio && !progress_bus.paused &&
+        now - state.since[NETWORK_TICK] < 2500 && now - state.since[HTTP_TICK] < 3000 &&
+        now - state.since[OWNER_TICK] < 2000 && now - state.since[SENDER_TICK] < 5000 &&
+        (state.radio == ABSENT || (state.radio == ATTACHED && progress_bus.current_decode &&
+         now - state.since[SAMPLE] < 1000 && now - state.since[DECODED] < 1000));
+}
 
 // Reserve confirmation against the trial watchdog.
 esp_err_t boot_confirm(void)
@@ -191,6 +203,14 @@ void boot_update_cancel(void)
     // Release only a live maintenance reservation.
     int expected = UPDATING;
     atomic_compare_exchange_strong(&phase, &expected, NORMAL);
+}
+
+// Reserve a manual restart before publishing its cause.
+bool boot_manual(void)
+{
+    if (!boot_update_begin()) return false;
+    history.pending = MANUAL;
+    return true;
 }
 
 // Schedule a delayed reboot after successful slot selection.

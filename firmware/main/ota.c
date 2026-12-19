@@ -50,6 +50,15 @@ static esp_err_t restart(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":true,\"restart_ms\":1000}");
 }
 
+// Reject changes that would abandon a staged network or a trial image.
+esp_err_t restart_request(httpd_req_t *req)
+{
+    if (req->content_len) return reject(req, 400, "Send an empty request.");
+    if (boot_locked() || network_status().stage || !boot_manual())
+        return reject(req, 409, "Finish the network or firmware change before restarting.");
+    return restart(req);
+}
+
 // Cancel maintenance on every error after the receiver has drained.
 static esp_err_t cancel_update(httpd_req_t *req, int code, const char *reason)
 {
