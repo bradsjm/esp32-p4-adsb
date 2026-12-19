@@ -35,11 +35,11 @@ static inline unsigned slot_for(modes_t *s, uint32_t key)
 }
 
 // Require a live, independently confirmed address before attempting repair.
-static inline bool known(modes_t *s, uint32_t key)
+static inline bool known(modes_t *s, uint32_t key, unsigned mask)
 {
     // Check the full key even after a probe miss.
     if (key && s->address[key & 255] == key && s->expires[key & 255] > s->next) return true;
-    if (!(s->mask & MODES_CACHE)) return false;
+    if (!(mask & MODES_CACHE)) return false;
     // Search the supplementary table only after a direct miss.
     unsigned i = slot_for(s, key);
     return key && s->keys[i] == key && s->until[i] > s->next;
@@ -154,14 +154,14 @@ static unsigned parity(const uint8_t *msg, unsigned length)
 }
 
 // Validate ordinary replies before considering any repair.
-static bool valid(modes_t *s, const uint8_t *msg, unsigned length, unsigned mask, unsigned *option)
+static inline __attribute__((always_inline)) bool valid(modes_t *s, const uint8_t *msg, unsigned length, unsigned mask, unsigned *option)
 {
     // Use the full syndrome even for address parity.
     unsigned syndrome = parity(msg, length);
     const unsigned df = msg[0] >> 3;
     // Only independently validated ICAO broadcasts can seed address parity.
     const uint32_t address = (msg[1] << 16) | (msg[2] << 8) | msg[3];
-    if ((mask & MODES_AIR) && (df == 0 || df == 16) && known(s, syndrome)) {
+    if ((mask & MODES_AIR) && (df == 0 || df == 16) && known(s, syndrome, mask)) {
         *option = MODES_AIR;
         return true;
     }
@@ -169,7 +169,7 @@ static bool valid(modes_t *s, const uint8_t *msg, unsigned length, unsigned mask
         // A collision evicts an old key rather than accepting a partial match.
         const unsigned slot = syndrome & 255;
         if (syndrome && s->address[slot] == syndrome && s->expires[slot] > s->next) return true;
-        if (!(mask & MODES_CACHE) || !known(s, syndrome)) return false;
+        if (!(mask & MODES_CACHE) || !known(s, syndrome, mask)) return false;
         *option = MODES_CACHE;
         return true;
     }
@@ -282,7 +282,7 @@ static unsigned slice(modes_t *s, const uint8_t *m, int phase, bool retry, uint8
 }
 
 // Do not reuse partially sliced bytes after a failed phase.
-static inline unsigned attempt(modes_t *s, const uint8_t *m, int phase, bool retry, uint8_t *msg,
+static inline __attribute__((always_inline)) unsigned attempt(modes_t *s, const uint8_t *m, int phase, bool retry, uint8_t *msg,
                                unsigned mask, unsigned *option)
 {
     // A retry may only recover an ordinary broadcast.
@@ -298,7 +298,7 @@ static void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
     if (slice(s, m, phase, false, msg, mask & MODES_HEADER) != 14) return;
     // Require independent evidence for the unmodified address.
     unsigned df = msg[0] >> 3;
-    if (!known(s, msg[1] << 16 | msg[2] << 8 | msg[3])) return;
+    if (!known(s, msg[1] << 16 | msg[2] << 8 | msg[3], mask)) return;
     // Do not count adjacent alignments as separate repairs.
     if (s->pending_bit) return;
     if ((mask & MODES_HEADER) && ((1u << df) & 0x02290002u)) {
@@ -315,7 +315,7 @@ static void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
 }
 
 // Keep the detected preamble as the time reference even when payload timing differs.
-static inline void candidate(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit, unsigned mask)
+static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit, unsigned mask)
 {
     // Use the strongest preamble phase for both slicing and timestamps.
     unsigned score = 0;
@@ -369,6 +369,18 @@ static inline void candidate(modes_t *s, const uint8_t *m, int floor, modes_emit
     s->next++;
 }
 
+// Compile the default candidate without runtime feature decisions.
+static __attribute__((noinline)) void candidate_stock(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit)
+{
+    candidate_impl(s, m, floor, emit, 0);
+}
+
+// Share the option-aware candidate across all enabled scan loops.
+static __attribute__((noinline)) void candidate_enabled(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit, unsigned mask)
+{
+    candidate_impl(s, m, floor, emit, mask);
+}
+
 // Allow a clean adjacent alignment to veto the experimental result.
 static inline void flush_repair(modes_t *s)
 {
@@ -378,7 +390,8 @@ static inline void flush_repair(modes_t *s)
 }
 
 // Scan contiguous candidates using local offsets rather than a 64-bit clock per sample.
-static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned minimum, modes_emit_t emit, unsigned mask)
+static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned minimum, modes_emit_t emit,
+                                                       unsigned mask, bool stock, bool legacy_on, bool repair_on)
 {
     // The retained tail plus one new batch fits in the mirrored ring.
     const unsigned available = s->received - s->next;
@@ -391,31 +404,31 @@ static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned mini
     unsigned i = 0;
     while (i <= available - minimum) {
         // Zero denotes rejection; a valid floor is encoded one higher.
-        if (mask & MODES_AC) legacy(s, m + i);
+        if (legacy_on) legacy(s, m + i);
         // Evaluate Mode S independently of any legacy candidate.
         const unsigned level = pulse_floor(m + i);
         if (level) {
             s->next = start + i;
-            if (mask & (MODES_ONE | MODES_HEADER)) flush_repair(s);
-            candidate(s, m + i, level - 1, emit, mask);
+            if (repair_on) flush_repair(s);
+            if (stock) candidate_stock(s, m + i, level - 1, emit);
+            else candidate_enabled(s, m + i, level - 1, emit, mask);
             i = s->next - start;
         }
         i++;
     }
     s->next = start + i;
-    if (mask & (MODES_ONE | MODES_HEADER)) flush_repair(s);
+    if (repair_on) flush_repair(s);
 }
 
 // Convert batches of CU8 pairs and retain up to 288 bins for a partial frame.
 static inline __attribute__((always_inline)) void feed(modes_t *s, const uint8_t *iq, size_t pairs,
-                                                       modes_emit_t emit, unsigned mask)
+                                                       modes_emit_t emit, unsigned mask, unsigned limit,
+                                                       bool stock, bool legacy_on, bool repair_on)
 {
-    if (!pairs) scan(s, 154, emit, mask);
+    if (!pairs) scan(s, 154, emit, mask, stock, legacy_on, repair_on);
     while (pairs) {
         // Never overwrite an untested preamble or wrap the output pointer.
         unsigned room = 512 - (s->received & 511);
-        // Positive three-tick offsets can require one additional bin.
-        unsigned limit = mask & MODES_RETRY ? 223 : 224;
         if (room > limit) room = limit;
         if (room > pairs) room = pairs;
         // Mirror magnitudes for a contiguous scan across ring wrap.
@@ -431,13 +444,28 @@ static inline __attribute__((always_inline)) void feed(modes_t *s, const uint8_t
         }
         s->received += room;
         pairs -= room;
-        scan(s, 513 - limit, emit, mask);
+        scan(s, 513 - limit, emit, mask, stock, legacy_on, repair_on);
     }
 }
 
 // Specialize the default loop once per input block.
 void modes_feed(modes_t *s, const uint8_t *iq, size_t pairs, modes_emit_t emit)
 {
-    if (s->mask) feed(s, iq, pairs, emit, s->mask);
-    else feed(s, iq, pairs, emit, 0);
+    // Read the block selection once, including on drain.
+    const unsigned mask = s->mask;
+    if (!mask) {
+        feed(s, iq, pairs, emit, 0, 224, true, false, false);
+        return;
+    }
+    // Positive three-tick offsets can require one additional bin.
+    const unsigned limit = mask & MODES_RETRY ? 223 : 224;
+    // Only these two predicates change work inside the scan loop.
+    const bool repair_on = mask & (MODES_ONE | MODES_HEADER);
+    if (mask & MODES_AC) {
+        if (repair_on) feed(s, iq, pairs, emit, mask, limit, false, true, true);
+        else feed(s, iq, pairs, emit, mask, limit, false, true, false);
+    } else {
+        if (repair_on) feed(s, iq, pairs, emit, mask, limit, false, false, true);
+        else feed(s, iq, pairs, emit, mask, limit, false, false, false);
+    }
 }
