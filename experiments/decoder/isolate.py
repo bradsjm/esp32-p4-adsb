@@ -22,7 +22,7 @@ COLUMNS = t.KEYS + t.FIELDS + ['source', 'compiler', 'flags', 'seed', 'variant',
 
 def variant(source: str, name: str) -> str:
     """Change only the selected boundaries in a generated fixed-zero translation unit."""
-    require(source.count('fixed0_') == 3, 'Fixed prefix')
+    require(source.count('fixed0_') == 2, 'Fixed prefix')
     source = source.replace('fixed0_', name + '_')
     if name in 'BD':
         # Copy ordinary bit slicing, leaving experimental slicing untouched.

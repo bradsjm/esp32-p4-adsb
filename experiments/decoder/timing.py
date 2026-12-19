@@ -54,18 +54,26 @@ void stock_feed(const uint8_t *data, size_t n, modes_emit_t emit) { original_fee
 ''')
     sources = ['stock.c']
     declarations = ['void stock_reset(void);', 'void stock_feed(const uint8_t *, size_t, modes_emit_t);']
-    runners, init, masks = ['NULL'], [], [0]
+    runners, masks = ['NULL'], [0]
     source = (fw/'modes.c').read_text()
     start = source.index('    // Each successful path')
     end = source.index('\n}', start)
     hook = '    extern void timing_experimental(const uint8_t *, unsigned);\n    if (option >= MODES_ONE) timing_experimental(msg, length);\n'
     # Both groups retain experimental bytes. Only final arms attribute credits.
-    (main/'modes.c').write_text(source[:start]+hook+source[start:])
+    # Only the final decoder owns the mask-independent repair tables and initializer.
+    owner = source[:start] + hook + source[start:]
+    # All controls read the same tables after the one startup call to modes_prepare.
     control = source[:start] + hook + source[end:]
+    for table in ('uint32_t lookup[256];', 'uint32_t single[112];'):
+        owner = replace(owner, 'static '+table, table)
+        control = replace(control, 'static '+table, 'extern '+table)
+    (main/'modes.c').write_text(owner)
+    # Do not compile private writers or copies into the thirteen control objects.
+    control = control[:control.index('// Build the table once')] + control[control.index('// Return an eligible error'):]
     for mask in [None, *MASKS]:
         prefix = 'runtime' if mask is None else f'fixed{mask}'
         name = prefix+'.c'
-        symbols = ['modes_prepare', 'modes_feed', 'modes_reset']
+        symbols = ['modes_feed', 'modes_reset']
         defines = ''.join(f'#define {s} {prefix}_{s}\n' for s in symbols)
         code = control
         if mask is not None:
@@ -75,15 +83,14 @@ void stock_feed(const uint8_t *data, size_t n, modes_emit_t emit) { original_fee
                            f'candidate_impl(s, m, floor, emit, {mask}u);')
         (main/name).write_text(defines + code)
         sources.append(name)
-        declarations += [f'extern __typeof__(modes_feed) {prefix}_modes_feed;', f'void {prefix}_modes_prepare(void);']
-        init.append(f'{prefix}_modes_prepare();')
+        declarations.append(f'extern __typeof__(modes_feed) {prefix}_modes_feed;')
         if mask is not None:
             runners.extend([prefix+'_modes_feed', 'runtime_modes_feed', 'modes_feed'])
             masks.extend([mask]*3)
     (main/'arms.inc').write_text('\n'.join(declarations + [
         'static __typeof__(modes_feed) *const runners[] = {'+', '.join(runners)+'};',
         'static const unsigned masks[] = {'+', '.join(map(str,masks))+'};',
-        'static void prepare_arms(void) { modes_prepare(); '+' '.join(init)+' }']))
+        'static void prepare_arms(void) { modes_prepare(); }']))
     copy2(here/'timing.inc', main/'timing.inc')
     # Reset in the same translation unit as the private publication state.
     code = (fw/'decoder_options.c').read_text()
@@ -454,8 +461,8 @@ def build():
     print('Trial digest',sha256((PROJECT/'build/adsb_p4.bin').read_bytes()).hexdigest())
 
 # Only this reviewed application may replace the inactive slot.
-TRIAL_SHA = 'edbe6514aa35a511f1a68d2fcd01decc5273dab8ae6afe9b5c64234ad793d47c'
-TRIAL_ELF = '6bb0156f489c172f7eaf076a0fb0ab6b196f3191565e771fc2ebb9716d791855'
+TRIAL_SHA = 'cd50158e2636c30831df5c3ef7d1599ce6bbe54c6f4fb6e3bb2ed6e2a91b20f8'
+TRIAL_ELF = '7fc09907999e5d5642edf42138baabd0d8ebd2fa425e749e9ec6da215c65878b'
 P4_FILE = here/'timing-p4.csv'
 P4_EXTRA = ['offset','queue_peak','gaps','dropped','usb_errors','attempts','sent','blocks']
 
