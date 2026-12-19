@@ -39,7 +39,7 @@ export function Advanced({decoder,options:o,locked}:Props){
   // Keep the submitted configuration separate from a pending worker change.
   const pending=o.active!==o.requested;
   // Never display cached counts as current after loss of connectivity.
-  const waiting=offline.value||!decoder.available||!decoder.active;
+  const waiting=offline.value||!decoder.available||(!decoder.active&&o.generation!==0);
   // Use the first block, not the first message, to establish a measured zero.
   const ready=!waiting&&!pending&&o.generation!==0;
   // Use the selected window for all comparisons.
