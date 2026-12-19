@@ -113,14 +113,18 @@ export async function api<T>(path:string,body?:string):Promise<T>{
     return await response.json();
   }finally{clearTimeout(timer)}
 }
+// Invalidate replies started before a write, even if they finish after its readback.
+let revision=0;
 // Only one refresh can be in flight, including after the tab becomes visible.
 export async function poll(){
   if(!document.hidden&&!busy.value){
+    // A settings request can complete between this request and its response.
+    const start=revision;
     try{
       // Check the busy flag again after awaiting a radio response.
       const next=await api<Info>('/api/info');
-      if(!busy.value){device.value=next;offline.value=false}
-    }catch{offline.value=true}
+      if(!busy.value&&start===revision){device.value=next;offline.value=false}
+    }catch{if(start===revision&&!busy.value)offline.value=true}
   }
   setTimeout(poll,1000);
 }
@@ -140,55 +144,17 @@ export type DecoderOptions={
   // Include the current partial minute in each rolling window.
   m15:DecoderWindow;h1:DecoderWindow;session:DecoderWindow;
 };
-// Verify the request now and show pending activation until the worker acknowledges it.
-export async function setDecoder(mask:number,persist:boolean){
-  if(busy.value)return false;
+// Save one complete configuration and verify both the request and its durable copy.
+export async function saveSettings(path:string,settings:object,verified:(info:Info)=>boolean){
+  if(busy.value||offline.value)throw Error('Wait for the receiver and try again.');
   busy.value=true;
+  revision++;
   notice.value='';
   try{
-    await api('/api/decoder',JSON.stringify({mask,persist}));
-    // Polling resumes after the explicit readback.
+    await api(path,JSON.stringify({...settings,persist:true}));
+    // Worker activation may lag behind acceptance until samples arrive.
     const next=await api<Info>('/api/info');
     device.value=next;
-    // Keep failed proposals editable even when the live mask changed.
-    const options=next.receiver?.decoder?.options;
-    if(options?.requested!==mask||persist&&options.saved!==mask)
-      throw Error('Could not verify decoder settings. Check the selection and try again.');
-    return true;
-  }catch(e){notice.value=String(e);return false}finally{busy.value=false}
-}
-// Check the requested gain separately from the first settled samples.
-export async function setGain(gain:number,shadow:boolean,automatic=false,persist=false){
-  if(busy.value)return;
-  busy.value=true;
-  notice.value='';
-  try{
-    await api('/api/gain',JSON.stringify({gain_tenth_db:gain,shadow_enabled:shadow,automatic_enabled:automatic||undefined,persist:persist||undefined}));
-    // The radio may still be starting or unplugged.
-    const next=await api<Info>('/api/info');
-    device.value=next;
-    if(next.receiver?.requested_tenth_db!==gain||next.receiver.shadow_enabled!==shadow||
-       !!next.receiver.automatic_enabled!==automatic)
-      throw Error('Could not verify the gain settings.');
-    if(persist&&(next.saved_gain?.gain_tenth_db!==gain||next.saved_gain.shadow_enabled!==shadow||
-       next.saved_gain.automatic_enabled!==automatic))throw Error('Could not verify the startup gain.');
-    notice.value=persist?'Gain settings saved.':'Gain settings applied until restart.';
-  }catch(e){notice.value=String(e)}finally{busy.value=false}
-}
-// Save forwarding independently of WiFi and verify the reported endpoint.
-export async function saveBeast(host:string,port:number,enabled:boolean,persist?:boolean){
-  if(busy.value)return;
-  busy.value=true;
-  notice.value='';
-  try{
-    await api('/api/beast',JSON.stringify({host,port,enabled,persist}));
-    // Read the committed configuration before reporting success.
-    const next=await api<Info>('/api/info');
-    device.value=next;
-    if(next.beast?.host!==host||next.beast.port!==port||next.beast.enabled!==enabled)
-      throw Error('Could not verify the Beast settings.');
-    if(persist&&(next.beast.saved?.host!==host||next.beast.saved.port!==port||next.beast.saved.enabled!==enabled))
-      throw Error('Could not verify forwarding after restart.');
-    notice.value=enabled?'Beast forwarding enabled.':'Beast forwarding off.';
-  }catch(e){notice.value=String(e)}finally{busy.value=false}
+    if(!verified(next))throw Error('The receiver did not confirm these settings. Check the values and save again.');
+  }finally{busy.value=false}
 }

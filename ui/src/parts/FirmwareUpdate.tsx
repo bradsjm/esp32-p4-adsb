@@ -49,7 +49,7 @@ async function change(info:Info,file?:File){
 }
 // Request one restart and verify the new boot rather than a network interruption.
 async function restart(info:Info){
-  if(busy.value||!confirm('Restart receiver? Settings for this boot will expire.'))return;
+  if(busy.value||!confirm('Restart receiver? Reception and forwarding will stop during the restart.'))return;
   busy.value=true;notice.value='Waiting for restart.';
   try{
     // Reserve enough time for each bounded request before polling again.
@@ -76,18 +76,27 @@ async function restart(info:Info){
 }
 // Group the application upload and verified fallback controls.
 export function FirmwareUpdate({info}:{info:Info}){
-  return <section><p>Running {info.version} · {info.running}</p>
+  // Preserve trial, WiFi and operation locks for both firmware actions.
+  const locked=busy.value||offline.value||!info.valid||!info.ip;
+  return <><section><h2>Installed firmware</h2><p>{info.version} · {info.running} · {info.build}</p>
+    {!info.valid&&!info.trial&&<p>Firmware not confirmed.</p>}</section>
     <form onSubmit={e=>{e.preventDefault();
-        // Require a nonempty file before starting the upload.
-        const file=new FormData(e.currentTarget).get('image');if(file instanceof File&&file.size)void change(info,file)}}>
-      <fieldset disabled={busy.value||!info.valid||!info.ip}>
-        <label>Application image<input name="image" required type="file" accept=".bin"/></label>
-        <button class="primary">Install firmware</button>
+      // Require a nonempty file before starting the upload.
+      const file=new FormData(e.currentTarget).get('image');if(file instanceof File&&file.size)void change(info,file)}}>
+      <fieldset disabled={locked}>
+        <label>Application image (.bin)<input name="image" required type="file" accept=".bin"/></label>
+        <p>Keep this page open until the receiver confirms the update.</p>
+        <footer><button class="primary">Install firmware</button></footer>
         {progress.value!==null&&<progress aria-label="Upload" max={100} value={progress.value}/>}
-        {info.previous&&<button type="button" onClick={()=>change(info)}>Restore {info.previous}</button>}
       </fieldset>
     </form>
-    {info.boot_id!=null&&<button type="button" disabled={busy.value||offline.value||!!info.stage||info.trial}
-      onClick={()=>restart(info)}>Restart receiver</button>}
-  </section>;
+    {info.previous&&<section><h2>Previous firmware</h2><p>To return to {info.version}, upload it again.</p>
+      <footer><button class="danger" disabled={locked} onClick={()=>change(info)}>Restore {info.previous}</button></footer></section>}
+  </>;
+}
+
+// Keep the verified restart separate from installation and rollback.
+export function Restart({info}:{info:Info}){
+  return info.boot_id==null?null:<details class="panel"><summary>Restart receiver</summary>
+    <button disabled={busy.value||offline.value||!!info.stage||info.trial} onClick={()=>restart(info)}>Restart</button></details>;
 }

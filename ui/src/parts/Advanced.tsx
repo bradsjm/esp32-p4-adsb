@@ -1,15 +1,16 @@
 import {useState} from 'preact/hooks';
-import {busy,offline,setDecoder,type DecoderOptions,type Info} from '../api';
+import {offline,saveSettings,type DecoderOptions,type Info} from '../api';
+import {useSettings} from './Settings';
 
 // Compare per-option decode times in timing-p4.csv with all options off, or single-bit repair for two-bit repair.
 const choices=[
-  ["Remember more aircraft","Keeps track of aircraft that would otherwise replace each other in memory. This helps the receiver recognize later replies.",'retained replies','moderate'],
+  ["Remember more aircraft","A larger address list helps identify later replies.",'retained replies','moderate'],
   ["Retry missed messages","Tries reading the signal slightly earlier or later when the first attempt fails.",'recovered messages','moderate'],
-  ["Air-to-air replies","Reads replies aircraft send to nearby aircraft for collision avoidance. These replies do not add map positions.",'air-to-air replies','low'],
-  ["Weak signals","Looks for fainter message starts. Interference increases the workload.",'recovered messages','high'],
-  ["Single-bit repair","Tries to fix one wrong bit in a broadcast from an aircraft the receiver already knows.",'repair candidates','low'],
-  ["Damaged message headers","Tries to recognize an ADS-B broadcast when damage at the start makes it look like another message type.",'header candidates','low'],
-  ["Two-bit repair","Tries to fix two errors after single-bit repair fails. This increases the chance of accepting an incorrect message.",'repair candidates','low'],
+  ["Air-to-air replies","Collision avoidance replies do not add map positions.",'air-to-air replies','low'],
+  ["Weak signals","Interference increases the workload.",'recovered messages','high'],
+  ["Single-bit repair","Only for broadcasts from known aircraft.",'repair candidates','low'],
+  ["Damaged message headers","Recovers ADS-B broadcasts misidentified as another message type.",'header candidates','low'],
+  ["Two-bit repair","Increases the chance of accepting an incorrect message.",'repair candidates','low'],
   ["Older transponders (Mode A/C)","Reads identity codes or altitude from older transponders. These replies have no aircraft address or position.",'legacy candidates','moderate'],
 ] as const;
 
@@ -28,66 +29,59 @@ function gain(count:number,stock:number){
   return stock&&count?' (+'+(100*count/stock).toFixed(1)+'%)':'';
 }
 
-// Apply changes explicitly and show only the active configuration's credits.
+// Keep the selected options separate from the active generation's counts.
 export function Advanced({decoder,options:o,locked}:Props){
-  // A null draft follows other clients until the first local edit.
-  const [draft,edit]=useState<number|null>(null);
-  // One time range controls the summary and all option rows.
+  // A single range controls both totals and per-option credits.
   const [period,select]=useState<'m15'|'h1'|'session'>('m15');
-  // Preserve edits while the receiver publishes fresh statistics.
-  const mask=draft??o.requested;
-  // Keep the submitted configuration separate from a pending worker change.
-  const pending=o.active!==o.requested;
-  // Never display cached counts as current after loss of connectivity.
-  const waiting=offline.value||!decoder.available||(!decoder.active&&o.generation!==0);
-  // Use the first block, not the first message, to establish a measured zero.
+  // The worker switches generations on the first accepted block.
+  const pending=o.active!==o.requested,waiting=offline.value||!decoder.available||(!decoder.active&&o.generation!==0);
+  // A measured zero requires at least one processed block.
   const ready=!waiting&&!pending&&o.generation!==0;
-  // Use the selected window for all comparisons.
+  // Separate experimental candidates from accepted broadcasts.
   const w=o[period];
-  // A partial window cannot cover more than the elapsed session.
-  const partial=period==='session'||o.elapsed_s<(period==='m15'?900:3600);
-  // Disable writes independently of whether there are messages.
-  const disabled=locked||busy.value||offline.value||!decoder.available;
-  // Read back settings before relinquishing the local draft.
-  async function apply(save:boolean){if(await setDecoder(mask,save))edit(null)}
-  return <div class="advanced">
-    <section><h2>Reception</h2>
-      <label>Measurement period<select value={period} onChange={e=>select(e.currentTarget.value as typeof period)}>
-        <option value="m15">Last 15 minutes</option><option value="h1">Last hour</option><option value="session">Since applied</option>
-      </select></label>
-      {ready?<>
-        {partial&&<p>Since applied: {Math.floor(o.elapsed_s/60)} min {o.elapsed_s%60} s</p>}
-        <div class="row"><span>Normal broadcasts</span><strong>{w.stock_es.toLocaleString()}</strong></div>
-        <div class="row"><span>Extra broadcasts</span><strong class="ok">{w.extra_es.toLocaleString()}{gain(w.extra_es,w.stock_es)}</strong></div>
-        <div class="row"><span>Experimental broadcasts</span><strong>{w.experimental_es.toLocaleString()} candidates</strong></div>
-        <div class="row"><span>Current block time</span><strong>{decoder.mean_us===null?'Collecting data…':(decoder.mean_us*100/3413.33).toFixed(1)+'% of budget'}</strong></div>
-        <div class="row"><span>Dropped blocks since boot</span><strong>{decoder.dropped.toLocaleString()}</strong></div>
-      </>:<p role="status">{waiting?'Waiting for receiver':pending?'Waiting for settings to take effect.':'Collecting data…'}</p>}
-    </section>
-    {[0,4].map(start=><section key={start}>
-      <h2>{start?'Experimental':'Decoder options'}</h2>
-      <p>{start?'Experimental messages stay out of the feed.':'Applying a different selection restarts all message counts.'}</p>
-      {!start&&<p>CPU cost estimates compare options on the same signal. Actual cost depends on traffic and which options you combine.</p>}
-      {choices.slice(start,start+4).map(([name,description,unit,cost],index)=>{
-        // Match the switch and measured count to the same protocol bit.
-        const i=start+index,bit=1<<i;
-        // Clear two-bit repair when its prerequisite is turned off.
-        const blocked=i===6&&!(mask&16);
-        return <label class="option" key={i}>
-          <strong id={'name'+i}>{name}</strong>
-          <input type="checkbox" role="switch" aria-labelledby={'name'+i} aria-describedby={'help'+i}
-            checked={!!(mask&bit)} disabled={disabled||blocked} onChange={e=>edit(e.currentTarget.checked?mask|bit:mask&~(i===4?80:bit))}/>
-          <small id={'help'+i}><b>CPU cost: {cost}.</b> {description}{blocked?' Requires single-bit repair.':''}</small>
-          {ready&&!!(o.active&bit)&&<span class="ok">{w.counts[i].toLocaleString()} {unit}
-            {w.es_counts[i]>0&&w.es_counts[i]!==w.counts[i]?' · '+w.es_counts[i].toLocaleString()+' broadcasts':''}
-            {gain(w.es_counts[i],w.stock_es)}</span>}
-        </label>;
-      })}
-    </section>)}
-    <p>After restart: {o.saved===null?'unknown':choices.filter((_,i)=>o.saved!&(1<<i)).map(c=>c[0]).join(', ')||'all options off'}</p>
-    {mask!==o.requested&&<p role="status">Unapplied changes. Counts reflect the active settings.</p>}
-    <footer><button disabled={disabled} onClick={()=>edit(0)}>Restore defaults</button>
-      <button disabled={disabled} onClick={()=>apply(false)}>Apply for this boot</button>
-      <button class="primary" disabled={disabled} onClick={()=>apply(true)}>Apply and save</button></footer>
-  </div>;
+  // A block contains 8192 pairs at 2.4 million pairs per second.
+  const budget=decoder.mean_us===null?null:decoder.mean_us*100/3413.33;
+  // Compare the selected mask with both copies of the configuration.
+  const {value:mask,edit,disabled,actions,save}=useSettings(o.requested,o.requested===o.saved,locked||!decoder.available);
+  // Preserve the protocol bit order when folding experimental options.
+  function group(start:number){
+    return choices.slice(start,start+4).map(([name,description,unit,cost],index)=>{
+      // Two-bit repair requires single-bit repair.
+      const i=start+index,bit=1<<i,blocked=i===6&&!(mask&16);
+      return <label class="option" key={i}>
+        <strong id={'name'+i}>{name}</strong>
+        <input type="checkbox" role="switch" aria-labelledby={'name'+i} aria-describedby={'help'+i}
+          checked={!!(mask&bit)} disabled={blocked} onChange={e=>edit(e.currentTarget.checked?mask|bit:mask&~(i===4?80:bit))}/>
+        <small id={'help'+i}>CPU cost: {cost}. {description}{blocked?' Requires single-bit repair.':''}</small>
+        {ready&&!!(o.active&bit)&&<span class="ok">{w.counts[i].toLocaleString()} {unit}
+          {w.es_counts[i]>0&&w.es_counts[i]!==w.counts[i]?' · '+w.es_counts[i].toLocaleString()+' broadcasts':''}
+          {gain(w.es_counts[i],w.stock_es)}</span>}
+      </label>;
+    });
+  }
+  return <><section>
+    <div class="pair"><h2>ADS-B broadcasts</h2><div class="seg" role="group" aria-label="Measurement period">
+      {(['m15','h1','session'] as const).map((p,i)=><button key={p} aria-pressed={period===p} onClick={()=>select(p)}>{['15 min','1 hour','Session'][i]}</button>)}
+    </div></div>
+    {ready?<>
+      {(period==='session'||o.elapsed_s<(period==='m15'?900:3600))&&<p>Session: {Math.floor(o.elapsed_s/60)} min {o.elapsed_s%60} s</p>}
+      <div class="pair metric"><strong>{w.stock_es.toLocaleString()} normal</strong><strong class="ok">{w.extra_es.toLocaleString()} extra{gain(w.extra_es,w.stock_es)}</strong></div>
+      <div class="bar">{w.stock_es>0&&<i style={{flex:w.stock_es}}/>}{w.extra_es>0&&<i class="extra" style={{flex:w.extra_es}}/>}</div>
+      <p>{w.experimental_es.toLocaleString()} experimental candidates excluded</p>
+      {budget!==null&&<><div class="pair metric"><span>Mean processing time per block</span><strong>{budget.toFixed(1)}% of budget</strong></div>
+        <div class="bar"><i class="budget" style={{width:Math.min(100,budget)+'%'}}/></div><p>{decoder.mean_us} of 3,413 µs</p></>}
+    </>:<p role="status">{pending?'Waiting for samples to activate the selection.':waiting?'Waiting for receiver.':'Collecting data…'}</p>}
+  </section>
+  <form onSubmit={e=>{e.preventDefault();void save(()=>saveSettings('/api/decoder',{mask},d=>{
+    // Counts remain hidden until the worker acknowledges the verified request.
+    const next=d.receiver?.decoder?.options;
+    return next?.requested===mask&&next.saved===mask;
+  }))}}><fieldset disabled={disabled}>
+    <div class="pair"><h2>Decoder options</h2><button type="button" onClick={()=>edit(0)} disabled={!mask}>Turn all off</button></div>
+    {group(0)}
+    <details><summary>Experimental options <small>{choices.slice(4).filter((_,i)=>mask&(16<<i)).length} selected</small></summary>
+      <p>Beast output excludes experimental messages.</p>{group(4)}</details>
+    <p>Changing the selection resets the session counts.</p>
+    {actions}
+  </fieldset></form></>;
 }
