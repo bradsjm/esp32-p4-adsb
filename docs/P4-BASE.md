@@ -2,7 +2,7 @@
 
 This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. This hobby receiver replaces the outdoor Raspberry Pi on a trusted home LAN. Plain HTTP without authentication is intentional for settings, diagnostics and firmware updates.
 
-**Unattended operation target:** After initial installation, use HTTP for upgrades and recovery without a USB cable. If a fatal local fault prevents normal operation, the receiver should restart automatically rather than hang or silently stop forwarding. A normal restart should restore the saved feed. Repeated crashes should leave the HTTP recovery page available. These are [deployment requirements](TDS.md#6-unattended-operation), not verified guarantees of this build.
+**Unattended operation target:** After initial installation, use HTTP for upgrades and recovery without a USB cable. If a fatal local fault prevents normal operation, the receiver should restart automatically rather than hang or silently stop forwarding. A normal restart should restore the saved feed. Repeated crashes should leave the HTTP recovery page available. The [deployment requirements](TDS.md#6-unattended-operation) still need hardware verification.
 
 ## Build
 
@@ -92,6 +92,25 @@ In the ESP-IDF environment, run `riscv32-esp-elf-addr2line -pfiaC -e firmware/bu
 
 Compare successive snapshots of `station_disconnects`, `station_last_reason` and `lease_generation` with `beast.last_exit`, `exit_errno` and `exit_uptime_s`. The exit records the last stream boundary, not a failed connection attempt. A lease change can occur without a radio disconnect. A session change includes deliberate configuration and capture stops. The five `lost_*` fields count records rejected without a usable session, expired after one second, evicted for capacity, discarded on session retirement or abandoned during transmission. Their sum is `lost`. Counters reset at boot.
 
+### Progress supervision
+
+The supervisor samples local progress every 250 ms after HTTP startup. These limits apply to the confirmed application. A fatal local fault during a trial requests rollback instead.
+
+| Observation | Action |
+|---|---|
+| No first USB block for 5 seconds, or a 1-second gap during capture | The USB owner retries capture. |
+| Supported SDR attached without usable blocks for 30 seconds | The P4 restarts. Stream retries do not extend the deadline. |
+| Pending decoder work without a returned block for 5 seconds | The P4 restarts. |
+| No sender task progress for 10 seconds | The P4 restarts. Idle loops and connection retries count as progress. |
+| Missing worker, incomplete installation or no USB owner progress for 30 seconds | The P4 restarts. USB safe mode preserves HTTP access. |
+| No network manager progress or HTTP probe completion for 30 seconds | The P4 restarts. The HTTP probe deadline excludes firmware transfers. |
+
+An absent SDR, quiet airspace and an unreachable server do not cause restarts. A deliberate capture pause suspends the capture and decoder checks. The watchdog covers a blocked supervisor. The update reservation prevents a policy restart during flash writes. A stuck update that exceeds 240 seconds falls back to the watchdog.
+
+In `/api/info`, `health.state` reports `starting`, `waiting`, `running`, `degraded`, `recovering` or `recovery`. The last state means management only. Check `reason` for the affected service. Compare `sample_age_s`, `decode_age_s` and `send_age_s` to locate a stall. A null age means no event since boot. The send age measures local TCP acceptance, not delivery to readsb.
+
+Check `last_restart_reason` for a manual or supervisor restart. For other resets, use `reset_reason` and `last_crash`. The retained counters `automatic_restarts` and `failure_streak` do not survive power loss. The streak clears after 61 seconds of healthy local operation outside recovery.
+
 ## Network and diagnostics
 
 1. Join `ADSB-P4-XXXX` with Panda's default hotspot password `987654321`. Open `http://192.168.254.1/` if the portal does not appear.
@@ -105,12 +124,33 @@ Before deployment, select **Start now and on boot** for automatic forwarding aft
 
 If the main interface fails, open `http://<hostname>.local/recovery` or use the receiver’s DHCP address. Upload a known working application `.bin` and keep the page open through confirmation.
 
+Select **Restart receiver** on the Firmware or recovery page. A restart discards settings for this boot only. The HTTP equivalent is an empty `POST /api/restart`. A successful response schedules a restart after one second. Check for a different `boot_id` in `/api/info`. If the page cannot confirm the restart, check the current DHCP address before trying again. Complete any pending network or firmware change first.
+
 ### Bench checks
 
-Use two builds with distinct ELF hashes. On the Firmware page, select only the application `.bin`. Keep the page open during restart. Alternatively, install curl and jq and run `./tools/ota.sh "$HOST" firmware/build/adsb_p4.bin`. Both clients check the new slot and ELF digest. The device requires a healthy station for at least 30 seconds. Confirmation must arrive within 180 seconds of boot. Verify `valid: true` and the expected digest in `/api/info`.
+Use two builds with distinct ELF hashes. On the Firmware page, select only the application `.bin`. Keep the page open during restart. Alternatively, install curl and jq and run `./tools/ota.sh "$HOST" firmware/build/adsb_p4.bin`. Both clients check the new slot and ELF digest. The device requires a healthy station for at least 30 seconds. Confirmation also requires responsive management, initialized workers and a verified receiver state. A supported SDR must deliver samples that the decoder processes. A verified wait for an absent SDR is valid. Unsupported hardware and USB safe mode prevent confirmation. Confirmation must arrive within 180 seconds of boot. Verify `valid: true` and the expected digest in `/api/info`.
 
 To test a missed confirmation on an approved bench, send `curl -f -H 'OTA-Type: ota_fw' --data-binary @firmware/build/adsb_p4.bin "http://$HOST/ota"` without an uploader running. Check that the original slot and digest return after the deadline and reboot. Manual restore invalidates the current build. Starting another upload can overwrite the previous image, even if that upload fails.
 
-`/recovery` serves the standalone upload page. Three consecutive panic or watchdog resets select it at `/` on a confirmed build. The page uses the same radio, storage and HTTP service. It cannot repair a broken C5 or a failure before the web server starts.
+`/recovery` serves the standalone upload page. Three consecutive panic, watchdog or automatic fault restarts select it at `/` on a confirmed build. The page uses the same radio, storage and HTTP service. It cannot repair a broken C5 or a failure before the web server starts.
 
 Hardware evidence is still required for captive DNS, scanning, handover between bands, failed credential changes, DHCP loss, boot loops, watchdog reset, manual rollback, interrupted transfer and power interruption. Confirm remote access after each test before unattended use.
+
+### Q5 bench procedure (hardware checks pending)
+
+Local checks cover the firmware build, simulated task deadlines, boot and HTTP handler decisions, and browser responses. They do not prove that physical resets, the C5 or the dongle recover.
+
+Use an approved bench unit and an isolated Beast listener. Keep a known working application image and its ELF digest available. Save the listener destination with startup forwarding enabled. Do not connect duplicate feeds to the live server.
+
+Before and after each check, record the slot, digest, boot ID, reset cause, health, decoder counters and Beast counters. Verify HTTP access and fresh Beast records at the listener with a known active signal. Record the time to recovery. Do not count buffered records as recovery.
+
+1. Interrupt the test access point, DHCP and listener separately. Restore each service. Verify that capture continues and forwarding resumes without a reboot.
+2. Remove the SDR during capture. Verify that HTTP remains available. Reconnect the SDR and check for a new stream.
+3. Boot without the SDR. Check for `waiting`. Attach the SDR and verify capture and forwarding.
+4. Use a temporary bench build for fault injection only. Never add a fault endpoint to deployed firmware. After confirmation, suspend the decoder with pending work. Repeat separately with the sender. Check each restart cause and the saved feed.
+5. Block the supervisor in a separate bench run. Verify a watchdog reset. Check whether a restart also resets the dongle.
+6. Interrupt power during normal operation. Restore power and verify startup forwarding and HTTP access.
+7. Interrupt an HTTP upload before completion. Verify that the current image resumes capture. Repeat the missed-confirmation check above. Verify a return to the previous slot and digest.
+8. Force three consecutive early faults on a confirmed bench build. Check that the recovery page opens without capture. Install the known working image through `/recovery` without a USB cable. Verify confirmation and the saved feed.
+9. Remove all fault injection. Run the deployment build for 72 hours. Investigate resets, unexplained drops, sustained memory loss and gaps in delivery.
+10. Compare positions, range and local message rates against the Pi before Beast reduction. Use comparable reception periods. Complete [Q6 and Q7](TDS.md#7-qualification-and-release-decisions) before retiring the Pi.
