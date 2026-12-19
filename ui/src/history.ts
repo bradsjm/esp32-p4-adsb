@@ -1,0 +1,69 @@
+// Match the CSV header in firmware/main/history.c so field names stay unchanged.
+const header='seq,utc_s,boot_id,uptime_s,interval_s,reset,restart,radio,health,wifi,feed,rssi_dbm,gain_tenth_db,sps,mean_us,peak_us,blocks,frames,df17_18,dropped,gaps,usb_errors,overruns,usb_disconnects,wifi_disconnects,connections,sent,lost,gain_changes,gain_faults,heap_min';
+// Keep the firmware column order for positional parsing.
+const columns=header.split(',');
+// Identify the only signed field in the history schema.
+const rssi=columns.indexOf('rssi_dbm');
+// Accept unsigned count fields exactly as the firmware formats them.
+const unsigned=/^\d+$/;
+// Preserve negative signal strength and reject malformed signed values.
+const signed=/^-?\d+$/;
+
+// Download one bounded CSV page with a finite timeout and optional cancellation.
+export async function page(first:number,last:number,signal?:AbortSignal):Promise<string>{
+  // Stop a cancelled page before it can reach the network.
+  if(signal?.aborted)throw new DOMException('Aborted','AbortError');
+  // Captive browsers may lack AbortSignal.timeout.
+  const controller=new AbortController();
+  // Never leave a download waiting on a disconnected receiver.
+  const timer=setTimeout(()=>controller.abort(),5000);
+  // Forward caller cancellation through the request signal.
+  const cancel=()=>controller.abort();
+  signal?.addEventListener('abort',cancel);
+  try{
+    // Reject captive redirects and expired ranges instead of saving an incomplete export.
+    const response=await fetch('/api/history.csv?first='+first+'&last='+last,{cache:'no-store',signal:controller.signal});
+    if(!response.ok||!response.headers.get('content-type')?.startsWith('text/csv'))throw Error();
+    return await response.text();
+  }finally{
+    clearTimeout(timer);
+    signal?.removeEventListener('abort',cancel);
+  }
+}
+
+// Load the newest count history slots inside first through last, oldest first.
+export async function loadHistory(first:number,last:number,count:number,signal:AbortSignal):Promise<(Record<string,number>|null)[]>{
+  // Keep the requested tail within the retained sequence range.
+  const start=Math.max(first,last-Math.floor(count)+1);
+  // Return an empty list for an empty file or an invalid window.
+  if(first<1||last<1||count<1||start>last)return [];
+  // Keep one position per requested sequence so gaps remain visible.
+  const rows:(Record<string,number>|null)[]=Array.from({length:last-start+1},()=>null);
+  // Read sequential firmware-sized pages from oldest to newest.
+  for(let begin=start;begin<=last;begin+=60){
+    // Bound each page by the firmware limit and the requested end.
+    const end=Math.min(last,begin+59);
+    // Use the shared download helper for cancellation and finite timeouts.
+    const csv=await page(begin,end,signal);
+    // Separate the header from the ascending numeric records.
+    const [head,...lines]=csv.trimEnd().split('\n');
+    // Reject a response that does not match the firmware history schema.
+    if(head!==header)throw Error();
+    for(const line of lines){
+      // Parse each row by schema position without renaming fields.
+      const fields=line.split(',');
+      // Ignore malformed rows so that slot stays null.
+      if(fields.length!==columns.length)continue;
+      // Require unsigned counts and a signed RSSI value.
+      if(!fields.every((value,i)=>(i===rssi?signed:unsigned).test(value)))continue;
+      // Place the record by sequence so missing slots remain gaps.
+      const seq=Number(fields[0]);
+      // Ignore rows outside this page or with an invalid sequence.
+      if(seq<begin||seq>end)continue;
+      // Keep every raw column name and its numeric value unchanged.
+      const record=Object.fromEntries(columns.map((key,i)=>[key,Number(fields[i])]));
+      rows[seq-start]=record;
+    }
+  }
+  return rows;
+}
