@@ -1,6 +1,6 @@
 # Decoder spikes, 2026-12-19
 
-The first candidate for a P4 run is `mix`. It recovered all generated timing offsets and all selected single-bit and DF errors. Its median host cost was close to stock. `max` also recovers paired errors and scans for Mode A/C. It costs more and needs a much larger false-positive study. Neither result establishes P4 throughput or better live reception than readsb.
+The best combined candidate for further validation is `mix`. It recovered all generated timing offsets and all selected single-bit and DF errors. Its median host cost was close to stock. `max` also recovers paired errors and scans for Mode A/C. It costs more and needs a much larger false-positive study. Neither result establishes P4 throughput or better live reception than readsb.
 
 ## Reproduce the measurement
 
@@ -58,6 +58,37 @@ A separate repeat with seeds 412–416 gave 121/500 weak frames for stock, 176 f
 
 A temporary AddressSanitizer and UndefinedBehaviorSanitizer run checked `max`. It recovered the DF17 seed, all 83 eligible single-bit positions and all 3,403 eligible pairs in order, with no extras. It also exercised input lengths 153, 154, 288, 289, 290, 512, 8191, 8192 and 8193 pairs. This checks the chosen synthetic sequence, not every address, corruption or cache state.
 
-## Remaining hardware decision
+## Live P4 trial
 
-No P4 serial device or recorded I/Q was available. The next experiment needs a bench P4 and representative recordings. Compare stock, `mix` and `max` on identical 16 KiB blocks. At 400 MHz, 8,192 pairs arrive in 3.413 ms (about 1.365 million cycles). Measure worker cycles, high-percentile latency, stack margin, queue growth and lost samples with gain measurement and feed activity enabled. Reject changes that lose continuity, create false aircraft or regress existing formats. Keep synthetic output isolated from the live feed.
+On December 19, 2026, the P4 ran all 17 configurations twice at 400 MHz and 36.4 dB. See [trial design](TRIAL.md) and [raw observations](p4.csv). Each pass used the same 3.495 seconds of received I/Q. This capture has no independent truth labels and stayed on the device. Only the synthetic runs above compare with readsb.
+
+Mean is the combined elapsed time per 8,192-pair block in microseconds. P99 is the larger of the two per-pass upper bounds. Late is the number of calls above 3,413 µs out of 2,048. Counts are per pass. Each pair matched in all four counts and the ordered checksum.
+
+| Variant | All | DF17/18 | DF0/16 | A/C | Mean µs | P99 µs | Late |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| stock | 933 | 547 | 0 | 0 | 1361.8 | 2400 | 5 |
+| gate | 933 | 547 | 0 | 0 | 1361.4 | 2500 | 2 |
+| cache | 937 | 547 | 0 | 0 | 1323.5 | 2100 | 2 |
+| air | 1315 | 547 | 382 | 0 | 1347.8 | 2300 | 5 |
+| 75 | 933 | 547 | 0 | 0 | 1350.9 | 2300 | 3 |
+| 65 | 948 | 556 | 0 | 0 | 1406.2 | 2600 | 6 |
+| 55 | 952 | 557 | 0 | 0 | 1531.4 | 2700 | 11 |
+| wide | 947 | 550 | 0 | 0 | 1368.9 | 2000 | 2 |
+| one | 992 | 606 | 0 | 0 | 1350.5 | 2300 | 2 |
+| header | 949 | 553 | 0 | 0 | 1385.4 | 2400 | 7 |
+| ac | 2411 | 547 | 0 | 1478 | 1564.2 | 2500 | 5 |
+| two | 1014 | 628 | 0 | 0 | 1337.0 | 2200 | 2 |
+| fast | 933 | 547 | 0 | 0 | 1334.2 | 2400 | 4 |
+| ties | 994 | 606 | 0 | 0 | 1358.2 | 2400 | 5 |
+| offset | 943 | 547 | 0 | 0 | 1365.4 | 2400 | 4 |
+| mix | 1422 | 617 | 403 | 0 | 1411.6 | 2500 | 7 |
+| max | 2924 | 641 | 403 | 1478 | 1598.2 | 2700 | 5 |
+
+The queue peaked at three blocks. The receiver reported no USB errors, gaps or decoder drops. Of 34,816 measured calls, 77 exceeded one block interval. The longest took 6,047 µs. Queue buffering matters even when average cost is low. These are decoder wall times, not utilization of the complete receiver.
+
+- Prioritize single-bit repair for validation. It added 59 DF17/18 candidates over stock with a similar mean. Two-bit repair added another 22, but this recording cannot rule out false corrections.
+- Prefer the 75% gate to 55% for now. Moving from 65% to 55% added one DF17/18 candidate and 125 µs per block.
+- Keep Mode A/C separate. It added 1,478 unverified legacy candidates, no DF17/18 gain and about 202 µs per block versus stock.
+- The combined `mix` variant added 70 DF17/18 candidates (+12.8%) at 49.8 µs more per block (+3.7%). The 403 DF0/16 replies are not ADS-B broadcasts. Confirm the additional frames with longer labeled captures before considering production use.
+
+The trial ran unconfirmed in ota_0. Automatic rollback restored confirmed 0.15.0 in ota_1 with the original ELF SHA-256 `a2506d010c7d1c8b03895c513f0defb0df7a385f5b198dcfce2e1ce260a20f87`. The receiver resumed streaming. Live and saved Beast forwarding remained disabled. Trial connection attempts and sent records were both zero. The inactive slot now contains the rejected trial. The device reports no previous valid image for manual rollback.
