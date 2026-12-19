@@ -78,7 +78,11 @@ export function Beast({feed,locked}:{feed:NonNullable<Info['beast']>;locked:bool
       value={v.host} onInput={e=>form.edit({...v,host:e.currentTarget.value.trim()})}/>
       {checked&&!valid&&<small id="host-error" role="alert">Enter the server's IPv4 address without leading zeros.</small>}</label>
       <label>TCP port<input name="port" type="number" min={1} max={65535} required value={v.port}
-        onInput={e=>form.edit({...v,port:e.currentTarget.value})}/></label></div>
+        onInput={e=>{
+          // Compare valid numeric ports with the canonical value returned by the receiver.
+          const field=e.currentTarget;
+          form.edit({...v,port:field.validity.valid?String(field.valueAsNumber):field.value});
+        }}/></label></div>
     <label class="option">Forward messages<input type="checkbox" role="switch" checked={v.enabled} onChange={e=>form.edit({...v,enabled:e.currentTarget.checked})}/></label>
     {form.actions}
   </fieldset></form>;

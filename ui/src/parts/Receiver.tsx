@@ -1,3 +1,4 @@
+import {useRef} from 'preact/hooks';
 import {saveSettings,type Info} from '../api';
 import {useSettings} from './Settings';
 
@@ -17,6 +18,8 @@ export function Receiver({rx,saved,locked}:{rx:NonNullable<Info['receiver']>;sav
   const form=useSettings(current,matches(current,saved),locked||saved===undefined);
   // Read all fields from the same draft during submission.
   const v=form.value;
+  // Keep the last manual choice separate from the mandatory automatic starting step.
+  const fixedStep=useRef(current.gain_tenth_db);
   // Recommendations require continuous monitored samples.
   const s=rx.decoder?.shadow,step=s?.recommended_tenth_db,auto=rx.automatic;
   // Compare three mutually exclusive strength buckets over the same interval.
@@ -40,7 +43,8 @@ export function Receiver({rx,saved,locked}:{rx:NonNullable<Info['receiver']>;sav
       <div class="fields"><label>Gain mode<select name="mode" value={v.automatic_enabled?'automatic':v.shadow_enabled?'shadow':'fixed'} onChange={e=>{
         // Automatic operation starts at 36.4 dB with monitoring enabled.
         const mode=e.currentTarget.value;
-        form.edit({gain_tenth_db:mode==='automatic'?364:v.automatic_enabled?current.gain_tenth_db:v.gain_tenth_db,shadow_enabled:mode!=='fixed',automatic_enabled:mode==='automatic'});
+        if(!v.automatic_enabled)fixedStep.current=v.gain_tenth_db;
+        form.edit({gain_tenth_db:mode==='automatic'?364:fixedStep.current,shadow_enabled:mode!=='fixed',automatic_enabled:mode==='automatic'});
       }}><option value="shadow">Fixed with monitoring</option><option value="fixed">Fixed</option>
         {rx.automatic_enabled!==undefined&&<option value="automatic" disabled={!rx.automatic_enabled&&!rx.automatic_available}>Automatic</option>}
       </select></label>
