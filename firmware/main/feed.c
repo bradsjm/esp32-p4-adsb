@@ -114,12 +114,15 @@ void feed_submit(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t sign
     portEXIT_CRITICAL(&lock);
 }
 
+// Bound the record index separately because Mode A/C can fill it before the byte buffer.
+enum { BATCH_RECORDS = 256 };
+
 // Copy a batch without removing records that are still eligible for eviction.
 static unsigned stage(uint8_t *data, uint16_t *ends, unsigned clock)
 {
     // The head must stay unchanged until the batch is claimed for send.
     unsigned first = 0, records = 0, used = 0;
-    while (used + BEAST_MAX <= 4096) {
+    while (records < BATCH_RECORDS && used + BEAST_MAX <= 4096) {
         // Copy only one record per lock acquisition.
         record_t r;
         portENTER_CRITICAL(&lock);
@@ -208,8 +211,8 @@ static void stream(int fd, unsigned lease, unsigned clock)
 {
     // Only the socket owner can access this staging buffer.
     static uint8_t data[4096];
-    // At least 16 bytes are needed for each escaped Beast record.
-    static uint16_t ends[sizeof(data) / 16];
+    // Track each record boundary across partial writes.
+    static uint16_t ends[BATCH_RECORDS];
     // Retain only the unfinished suffix of a single in-flight record.
     unsigned offset = 0, remaining = 0;
     // Preserve the original deadline while blocked or finishing a record.
