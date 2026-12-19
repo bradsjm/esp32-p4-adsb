@@ -454,8 +454,8 @@ def build():
     print('Trial digest',sha256((PROJECT/'build/adsb_p4.bin').read_bytes()).hexdigest())
 
 # Only this reviewed application may replace the inactive slot.
-TRIAL_SHA = 'f6d80417842f27f7121e203dc27fbcccc391452de0fffd9cc0daf8e3b6d4a220'
-TRIAL_ELF = '18aff13bb2039f7025abb902867b8e07a21bbaffd989fc349015c22fd9369606'
+TRIAL_SHA = 'edbe6514aa35a511f1a68d2fcd01decc5273dab8ae6afe9b5c64234ad793d47c'
+TRIAL_ELF = '6bb0156f489c172f7eaf076a0fb0ab6b196f3191565e771fc2ebb9716d791855'
 P4_FILE = here/'timing-p4.csv'
 P4_EXTRA = ['offset','queue_peak','gaps','dropped','usb_errors','attempts','sent','blocks']
 
