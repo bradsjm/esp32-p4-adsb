@@ -17,7 +17,13 @@ typedef struct {
 } result_t;
 // One worker owns the current pass and two reusable sample arrays.
 static result_t row;
-static unsigned elapsed_us[2][BLOCKS];
+// Preserve raw nanoseconds on the host and microseconds on the P4.
+#ifdef ESP_PLATFORM
+enum { TICKS_PER_US = 1 };
+#else
+enum { TICKS_PER_US = 1000 };
+#endif
+static unsigned elapsed_ticks[2][BLOCKS];
 static unsigned index_in_pass;
 static modes_t replay;
 static unsigned arm;
@@ -32,6 +38,9 @@ extern unsigned timing_minute(void);
 // Include corrected payload bytes even in controls with attribution compiled out.
 void timing_experimental(const uint8_t *msg, unsigned n)
 {
+#ifdef VERIFY_OUTPUT
+    verify_event(msg,n,0,0,true);
+#endif
     row.candidates++;
     for (unsigned i = 0; i < n; i++) row.repaired = 33u * row.repaired + msg[i];
 }
@@ -39,6 +48,9 @@ void timing_experimental(const uint8_t *msg, unsigned n)
 // Keep the same meter and disabled-output callback work across all arms.
 static void capture_frame(const uint8_t *msg, size_t n, uint64_t ticks, uint8_t signal)
 {
+#ifdef VERIFY_OUTPUT
+    verify_event(msg,n,ticks,signal,false);
+#endif
     row.frames++;
     observed_es += (msg[0] >> 3) == 17 || (msg[0] >> 3) == 18;
     for (unsigned i = 0; i < n; i++) row.normal = 33u * row.normal + msg[i];
@@ -74,8 +86,9 @@ static metric_t summarize(unsigned *values)
     metric_t result = {0};
     for (unsigned i = 0; i < BLOCKS; i++) {
         unsigned value = values[i];
+        if (value > UINT32_MAX-result.sum) abort();
         result.sum += value;
-        result.late += value > 3413;
+        result.late += value > (8192 * 10 * TICKS_PER_US / 24);
         unsigned j = i;
         while (j && values[j-1] > value) { values[j] = values[j-1]; j--; }
         values[j] = value;
@@ -90,14 +103,14 @@ static bool record_block(int64_t decode, int64_t worker, bool ready, bool publis
 {
     unsigned i = index_in_pass;
     unsigned b = i + 1;
-    if (decode <= 0 || worker < decode || worker > 1000000 || i >= BLOCKS ||
+    if (decode <= 0 || worker < decode || worker > 1000000LL*TICKS_PER_US || i >= BLOCKS ||
         ready != (b == 147 || b == 293) || published != (b == 256)) return false;
     if (final_arm && timing_minute() != (b >= 160)) return false;
     if (ready) row.events[b == 147 ? 0 : 3] = worker;
     if (published) row.events[2] = worker;
     if (b == 160 && final_arm) { row.events[1] = worker; row.rollover++; }
-    elapsed_us[0][i] = decode;
-    elapsed_us[1][i] = worker;
+    elapsed_ticks[0][i] = decode;
+    elapsed_ticks[1][i] = worker;
     if (b < BLOCKS) return true;
     if (final_arm) {
         // Check measured credits before draining the synthetic tail.
@@ -108,8 +121,8 @@ static bool record_block(int64_t decode, int64_t worker, bool ready, bool publis
         for (unsigned j = 0; j < 8; j++) row.published += snap.session.counts[j];
     }
     run_block(NULL, 0);
-    row.decode = summarize(elapsed_us[0]);
-    row.worker = summarize(elapsed_us[1]);
+    row.decode = summarize(elapsed_ticks[0]);
+    row.worker = summarize(elapsed_ticks[1]);
     return true;
 }
 

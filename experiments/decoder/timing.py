@@ -67,7 +67,12 @@ void stock_feed(const uint8_t *data, size_t n, modes_emit_t emit) { original_fee
         name = prefix+'.c'
         symbols = ['modes_prepare', 'modes_feed', 'modes_reset']
         defines = ''.join(f'#define {s} {prefix}_{s}\n' for s in symbols)
-        code = control if mask is None else control.replace('s->mask', str(mask)+'u')
+        code = control
+        if mask is not None:
+            # Keep the literal visible on both sides of the noinline candidate boundary.
+            code = replace(code,'const unsigned mask = s->mask;',f'const unsigned mask = {mask}u;')
+            code = replace(code,'candidate_impl(s, m, floor, emit, mask);',
+                           f'candidate_impl(s, m, floor, emit, {mask}u);')
         (main/name).write_text(defines + code)
         sources.append(name)
         declarations += [f'extern __typeof__(modes_feed) {prefix}_modes_feed;', f'void {prefix}_modes_prepare(void);']
@@ -125,6 +130,21 @@ static void count_frame(const uint8_t *msg, size_t n, uint64_t ticks, uint8_t si
     broadcasts += msg[0] >> 3 == 17 || msg[0] >> 3 == 18;
 }
 #include <assert.h>
+// Check complete ordered records in the sanitizer binary only.
+#ifdef VERIFY_OUTPUT
+static unsigned char records[2097152];
+static size_t used, expected;
+static bool reference;
+static void verify_event(const uint8_t *msg,size_t n,uint64_t ticks,uint8_t signal,bool local) {
+    uint8_t record[25]={n,signal,local};
+    memcpy(record+3,&ticks,8);
+    memcpy(record+11,msg,n);
+    assert(used+sizeof(record)<=sizeof(records));
+    if (reference) memcpy(records+used,record,sizeof(record));
+    else assert(!memcmp(records+used,record,sizeof(record)));
+    used+=sizeof(record);
+}
+#endif
 #define SIMULATE
 #define BLOCK_BYTES 16384
 static bool fail_alloc;
@@ -156,7 +176,14 @@ static void simulate(uint8_t *iq) {
     index_in_pass=255;assert(!record_block(1,2,false,false));
     result_t base={0};
     for(unsigned id=0;id<ARMS;id++) {
+#ifdef VERIFY_OUTPUT
+        // The gap prefix can emit records; keep them outside the reference buffer.
+        used=sizeof(records)/2; reference=true;
+#endif
         begin_pass(id); run_block(iq,1024); begin_pass(id);
+#ifdef VERIFY_OUTPUT
+        used=0; reference=!id || (id>3 && id%3==1);
+#endif
         unsigned seed=412;
         for(unsigned pos=0;pos<131072;) {
             unsigned n=1+(seed=1664525u*seed+1013904223u)%2048;
@@ -164,6 +191,9 @@ static void simulate(uint8_t *iq) {
             run_block(iq+2*pos,n);pos+=n;
         }
         run_block(NULL,0);
+#ifdef VERIFY_OUTPUT
+        if(reference) expected=used; else assert(expected==used);
+#endif
         if(!id || (id>3 && id%3==1)) base=row;
         assert(row.normal==base.normal && row.repaired==base.repaired && row.frames==base.frames && row.candidates==base.candidates);
     }
@@ -181,9 +211,13 @@ int main(int argc, char **argv) {
     if (rounds==1) {
         for(unsigned i=0;i<16;i++)input[i][1024+i]^=127;
         simulate((uint8_t *)input);
+        for(unsigned i=0;i<16;i++)input[i][1024+i]^=127;
     }
     for (unsigned r=0;r<rounds;r++) for(unsigned j=0;j<ARMS;j++) {
         unsigned id = (r/2*12 + (r%2 ? ARMS-1-j : j)) % ARMS;
+#ifdef VERIFY_OUTPUT
+        used=0; reference=!id || (id>3 && id%3==1);
+#endif
         begin_pass(id);
         for(unsigned i=0;i<WARM;i++) run_block(input[i],8192);
         begin_pass(id);
@@ -206,8 +240,11 @@ int main(int argc, char **argv) {
                 sum=timed=0;
             }
             int64_t end = ns();
-            if (!record_block((split-start+999)/1000,(end-before+999)/1000,ready,!timed)) return 2;
+            if (!record_block(split-start,end-before,ready,!timed)) return 2;
         }
+#ifdef VERIFY_OUTPUT
+        if(reference) expected=used; else assert(expected==used);
+#endif
         char line[256]; format_row(line,sizeof(line),&row); puts(line);
     }
 }
@@ -245,6 +282,36 @@ def check(rows):
             require(r[key]==control[key], (key,r,control))
 
 
+# Validate the seed-412 fixtures independently of the measured timing differences.
+CREDITS = {'quiet':[0]*12, 'busy':[0,189,303,600,39,336,300,636,200,1092,1728,2234],
+           'damaged':[0,0,0,0,0,1100,1009,2100,0,0,2109,3109],
+           'collisions':[0,2520,0,0,0,0,0,0,0,2520,2520,2520]}
+
+
+def verify_round(name, rows, r):
+    check(rows)
+    for j,row in enumerate(rows):
+        arm = (r//2*12 + (36-j if r%2 else j))%37
+        require(row['arm']==arm,'Arm order')
+        expected = CREDITS[name][arm//3-1] if arm and not arm%3 else 0
+        require(row['published']==expected,'Credit mismatch')
+
+
+# Inject faults only into a copy of the untimed validation results.
+def negative_checks(rows):
+    for field in ('normal','published','rollover','gain147','worker_sum','arm',None):
+        bad = [row.copy() for row in rows]
+        if field is None:
+            bad.pop()
+        else:
+            bad[6][field] = 0 if field!='normal' else bad[6][field]^1
+        try:
+            verify_round('busy',bad,0)
+        except RuntimeError:
+            continue
+        raise RuntimeError(('Missed mutation',field))
+
+
 # Run instrumented memory checks independently of the optimized measurements.
 def host():
     with TemporaryDirectory(dir=ROOT/'.qualification') as temp:
@@ -254,21 +321,43 @@ def host():
         args = ['cc','-iquote',fw,'-iquote',ROOT/'components/autogain', *sources,'host.c','modes.c','decoder_options.c',
                 fw/'shadow.c',ROOT/'components/autogain/autogain.c','-lm','-o','bench']
         results = []
+        # Bind the measurement to the actual compiler, flags, seed and sources.
+        compiler = run(['cc','--version'],stdout=PIPE,text=True,check=True).stdout.splitlines()[0]
+        seed = int(os.getenv('SEED','412'))
+        require(seed==412,'Expected credit fixture seed 412')
+        digest = sha256()
+        for path in [here/'timing.py',here/'timing.inc',here/'run.py',fw/'modes.c',fw/'modes.h',
+                     fw/'decoder_options.c',fw/'decoder_options.h',fw/'shadow.c',fw/'shadow.h',
+                     ROOT/'components/autogain/autogain.c',ROOT/'components/autogain/autogain.h']:
+            digest.update(path.read_bytes())
         require(len(MASKS)*3+1 == 37 and 74*328+1344 == 25616, 'Schedule')
-        for flags, rounds in [(['-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all'],1),(['-O2'],30)]:
+        for flags, rounds in [(['-O1','-DVERIFY_OUTPUT','-fsanitize=address,undefined','-fno-sanitize-recover=all'],1),(['-O2'],30)]:
             run(args+flags, cwd=main, check=True)
+            if rounds>1:
+                build_id = sha256((main/'bench').read_bytes()).hexdigest()
+                # Check all compiled entries and the two distinct candidate functions.
+                asm = run(['objdump','-d','bench'],cwd=main,stdout=PIPE,text=True,check=True).stdout
+                for symbol in ['original_feed','modes_feed','runtime_modes_feed','candidate_stock','candidate_enabled',
+                               *(f'fixed{mask}_modes_feed' for mask in MASKS)]:
+                    require('<'+symbol+'>:' in asm,symbol)
             for name,data in inputs():
+                capture = int.from_bytes(sha256(data).digest()[:8],'big')
                 p = run(['./bench',str(rounds)],cwd=main,input=data,stdout=PIPE,check=True)
                 rows = list(map(parse,p.stdout.decode().splitlines()))
                 require(len(rows)==37*rounds,'Incomplete host run')
                 for r in range(rounds):
                     group = rows[37*r:37*r+37]
-                    check(group)
+                    verify_round(name,group,r)
+                    if rounds==1 and name=='busy': negative_checks(group)
                     if rounds>1:
-                        results.extend([['host',name,0,r,i,*v.values()] for i,v in enumerate(group)])
+                        results.extend([[build_id,name,capture,r,i,*v.values(),digest.hexdigest(),compiler,'-O2',seed]
+                                        for i,v in enumerate(group)])
                 print(name,rounds,'rounds verified',flush=True)
-        with (here/'timing-host.csv').open('w') as output:
-            csv.writer(output,lineterminator='\n').writerows([KEYS+FIELDS,*results])
+        path = here/'timing-host.csv'
+        if path.exists():
+            require(path.read_bytes()==(here/'timing-host-before.csv').read_bytes(),'Preserve existing measurements')
+        with path.open('w') as output:
+            csv.writer(output,lineterminator='\n').writerows([KEYS+FIELDS+['source','compiler','flags','seed'],*results])
 
 
 # Keep the live cursor independent of the replay and retain the production publication fence.
