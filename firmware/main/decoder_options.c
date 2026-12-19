@@ -1,4 +1,6 @@
 #include "decoder_options.h"
+#include "settings.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 
 // Tag each slot so an idle minute never inherits old measurements.
@@ -23,6 +25,56 @@ static uint32_t generation;
 static int64_t started;
 // Retry a snapshot only if the worker rotates buckets while reading.
 static uint32_t last_minute;
+
+// Cache only the last verified startup mask.
+static int saved = -1;
+
+// Distinguish a missing key from malformed or unreadable settings.
+static int read_saved(void)
+{
+    // Open a fresh handle for independent readback.
+    nvs_handle_t handle;
+    // No namespace is the first-boot default.
+    esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return 0;
+    if (err) return -1;
+    // A single byte contains all eight options.
+    uint8_t value = 0;
+    err = nvs_get_u8(handle, "decoder_v1", &value);
+    nvs_close(handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return 0;
+    return !err && modes_allowed(value) ? value : -1;
+}
+
+void decoder_options_load(void)
+{
+    // Never hold the publication lock across flash I/O.
+    int value = read_saved();
+    portENTER_CRITICAL(&lock);
+    saved = value;
+    requested = value < 0 ? 0 : value;
+    portEXIT_CRITICAL(&lock);
+}
+
+bool decoder_options_save(modes_options_t mask)
+{
+    if (!modes_allowed(mask)) return false;
+    // Keep the startup byte independent of Wi-Fi, gain and Beast settings.
+    nvs_handle_t handle;
+    // Verify the effective value even if the commit reports an error.
+    esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (!err) {
+        err = nvs_set_u8(handle, "decoder_v1", mask);
+        if (!err) err = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    // Publish the observed value rather than the proposed mask.
+    int value = read_saved();
+    portENTER_CRITICAL(&lock);
+    saved = value;
+    portEXIT_CRITICAL(&lock);
+    return !err && value == mask;
+}
 
 bool decoder_options_apply(unsigned mask)
 {
@@ -105,7 +157,7 @@ void decoder_options_snapshot(decoder_options_t *out, int64_t now_us)
         if (now < anchor) now = anchor;
         // Copy one bucket at a time so the worker need not wait for the sum.
         bucket_t part = buckets[anchor % 60];
-        *out = (decoder_options_t){.requested = requested, .active = active, .generation = generation,
+        *out = (decoder_options_t){.requested = requested, .active = active, .saved = saved, .generation = generation,
             .session = session, .elapsed_s = generation && now_us > started ? (now_us - started) / 1000000 : 0};
         portEXIT_CRITICAL(&lock);
         if (!out->generation) return;

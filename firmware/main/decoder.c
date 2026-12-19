@@ -306,6 +306,7 @@ void decoder_start(void)
 {
     queue = xRingbufferCreateWithCaps(512 * 1024, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!queue) return;
+    decoder_options_load();
     modes_prepare();
     gain_init();
     if (xTaskCreatePinnedToCore(decode_task, "modes", 6144, NULL, 10, NULL, 1) != pdPASS) {

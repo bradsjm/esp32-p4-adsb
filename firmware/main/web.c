@@ -4,6 +4,7 @@
 #include "esp_timer.h"
 #include "acquisition.h"
 #include "feed.h"
+#include "decoder.h"
 #include "network.h"
 #include "lwip/sockets.h"
 #include <string.h>
@@ -144,6 +145,25 @@ static esp_err_t gain_settings(httpd_req_t *req, cJSON *doc)
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
+// Require exactly one complete mask and one explicit persistence decision.
+static esp_err_t decoder_settings(httpd_req_t *req, cJSON *doc)
+{
+    // Count object members to reject duplicate or unexpected keys.
+    const cJSON *mask = cJSON_GetObjectItemCaseSensitive(doc, "mask");
+    // Never save an implicit default.
+    const cJSON *persist = cJSON_GetObjectItemCaseSensitive(doc, "persist");
+    if (!cJSON_IsObject(doc) || cJSON_GetArraySize(doc) != 2 || !cJSON_IsBool(persist) ||
+        !cJSON_IsNumber(mask) || mask->valuedouble != mask->valueint || !modes_allowed(mask->valueint))
+        return reject(req, 400, "Select valid decoder options and a save mode.");
+    if (boot_recovery() || network_status().stage || !decoder_snapshot().available)
+        return reject(req, 409, "Decoder unavailable. Check receiver status.");
+    decoder_options_apply(mask->valueint);
+    if (cJSON_IsTrue(persist) && !decoder_options_save(mask->valueint))
+        return reject(req, 500, "Options requested. Could not verify startup settings. Save again before restarting.");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
 // Read one bounded proposal for the requested settings group.
 static esp_err_t settings(httpd_req_t *req)
 {
@@ -166,7 +186,14 @@ static esp_err_t settings(httpd_req_t *req)
     // Parse exactly one complete settings document.
     cJSON *doc = cJSON_ParseWithOpts(body, NULL, true);
     if (!doc) return reject(req, 400, "Invalid JSON.");
-    // Both receiver controls are separate from WiFi configuration.
+    // Keep decoder settings out of the network proposal path.
+    if (!strcmp(req->uri, "/api/decoder")) {
+        // Consume borrowed fields before freeing the request.
+        esp_err_t result = decoder_settings(req, doc);
+        cJSON_Delete(doc);
+        return result;
+    }
+    // Receiver controls are separate from WiFi configuration.
     const bool gain = !strcmp(req->uri, "/api/gain");
     if (gain || !strcmp(req->uri, "/api/beast")) {
         // Free the request tree after all borrowed fields have been copied.
@@ -263,7 +290,7 @@ void web_start(void)
     // One HTTP task serializes settings and firmware mutations.
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 12288;
-    cfg.max_uri_handlers = 14;
+    cfg.max_uri_handlers = 15;
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     // Keep the server active for this boot.
@@ -275,6 +302,7 @@ void web_start(void)
         {"/api/metrics", HTTP_GET, get, NULL}, {"/api/settings", HTTP_GET, get, NULL},
         {"/api/wifi/scan", HTTP_GET, get, NULL}, {"/api/settings", HTTP_POST, settings, NULL},
         {"/api/beast", HTTP_POST, settings, NULL}, {"/api/gain", HTTP_POST, settings, NULL},
+        {"/api/decoder", HTTP_POST, settings, NULL},
         {"/ota", HTTP_POST, ota_request, NULL}, {"/api/ota/confirm", HTTP_POST, ota_request, NULL},
         {"/api/ota/rollback", HTTP_POST, ota_request, NULL},
         {"/api/restart", HTTP_POST, restart_request, NULL},

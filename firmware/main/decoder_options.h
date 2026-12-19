@@ -14,12 +14,18 @@ typedef struct {
 typedef struct {
     // Distinguish a pending change from the last published mask.
     modes_options_t requested, active;
+    // Negative means the startup value could not be verified.
+    int saved;
     // Use zero before the first valid publication.
     uint32_t generation, elapsed_s;
     // Keep boot-local totals and minute-aligned rolling observations.
     decoder_window_t m15, h1, session;
 } decoder_options_t;
 
+// Load the startup mask before the worker accepts transfers.
+void decoder_options_load(void);
+// Commit and verify a separately requested startup value.
+bool decoder_options_save(modes_options_t mask);
 // Request a validated mask without changing an in-flight decoder.
 bool decoder_options_apply(unsigned mask);
 // Read once at the start of each accepted block.

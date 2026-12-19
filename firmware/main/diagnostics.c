@@ -16,6 +16,43 @@
 #include <string.h>
 #include <math.h>
 
+// Preserve bit order for both totals and the broadcast subset.
+static bool option_window(cJSON *parent, const char *name, const decoder_window_t *window)
+{
+    // Fail the response instead of sending a truncated counter vector.
+    cJSON *doc = cJSON_AddObjectToObject(parent, name);
+    if (!doc) return false;
+    // Each credit includes its optional broadcast classification.
+    cJSON *counts = cJSON_AddArrayToObject(doc, "counts");
+    // Keep the broadcast-only counts separate for percentages.
+    cJSON *es = cJSON_AddArrayToObject(doc, "es_counts");
+    if (!counts || !es) return false;
+    for (unsigned i = 0; i < 8; i++) {
+        if (!cJSON_AddItemToArray(counts, cJSON_CreateNumber(window->counts[i])) ||
+            !cJSON_AddItemToArray(es, cJSON_CreateNumber(window->es_counts[i]))) return false;
+    }
+    return cJSON_AddNumberToObject(doc, "stock_es", window->stock_es) &&
+           cJSON_AddNumberToObject(doc, "extra_es", window->extra_es) &&
+           cJSON_AddNumberToObject(doc, "experimental_es", window->experimental_es);
+}
+
+// Only the HTTP server task serializes dashboard requests.
+static bool report_options(cJSON *decoder)
+{
+    // Keep the three windows off the HTTP stack.
+    static decoder_options_t data;
+    decoder_options_snapshot(&data, esp_timer_get_time());
+    // Omit the full report on allocation failure.
+    cJSON *doc = cJSON_AddObjectToObject(decoder, "options");
+    return doc && cJSON_AddNumberToObject(doc, "requested", data.requested) &&
+           cJSON_AddNumberToObject(doc, "active", data.active) &&
+           (data.saved < 0 ? cJSON_AddNullToObject(doc, "saved") : cJSON_AddNumberToObject(doc, "saved", data.saved)) &&
+           cJSON_AddNumberToObject(doc, "generation", data.generation) &&
+           cJSON_AddNumberToObject(doc, "elapsed_s", data.elapsed_s) &&
+           option_window(doc, "m15", &data.m15) && option_window(doc, "h1", &data.h1) &&
+           option_window(doc, "session", &data.session);
+}
+
 // Compare builds by ELF identity even when version labels are equal.
 void running_digest(char hex[65])
 {
@@ -202,6 +239,10 @@ cJSON *diagnostics(const char *path)
 #endif
     report_shadow(decoder, &dsp, rx.gain_tenth_db);
     if (strcmp(path, "/api/info")) return doc;
+    if (!report_options(decoder)) {
+        cJSON_Delete(doc);
+        return NULL;
+    }
     // Keep the boot identity available even before the first supervisor tick.
     const health_state_t health = health_snapshot();
     cJSON_AddNumberToObject(doc, "boot_id", health.boot_id);

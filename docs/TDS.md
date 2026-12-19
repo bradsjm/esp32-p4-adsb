@@ -97,6 +97,12 @@ Use the [2.4 MS/s phase-aware decoder](https://github.com/jstockdale/adsb-scope/
 
 **GAIN-03:** Support fixed gain for comparison. Prefer the Pi's observed stable gain for initial trials; otherwise start near 40.2 dB at a supported step. Restore the last confirmed stable setting after a stream restart. Do not write every adjustment to flash. Calibrate thresholds against the chosen magnitude scale before adopting readsb constants.
 
+### Advanced decoder settings
+
+POST `/api/decoder` with exactly `{"mask":0,"persist":false}`. Set persist to true to save the startup byte in decoder_v1. Missing settings default to zero. Bits 0 through 7 select extra address memory, timing retries, air-to-air replies, weak starts, single-bit repair, header recovery, two-bit repair and Mode A/C. Two-bit repair requires single-bit repair. Bits 4 through 7 count candidates only. They never enter the output stream or gain measurements.
+
+Only GET /api/info includes receiver.decoder.options. Compare requested with active to detect a pending change. A null saved value means startup settings could not be read. The first accepted block starts a generation. A changed mask starts a new generation at a block boundary. Reapplying the same mask preserves counts. elapsed_s measures time since the generation started. Windows m15 and h1 include the current minute and 14 or 59 prior monotonic minutes. session covers the current generation. Each window contains counts and es_counts in bit order. Each successful path gets one credit. Divide only extra DF17/18 broadcasts (extra_es) by ordinary broadcasts (stock_es) for the clean percentage. Report experimental_es separately. These are path contributions, not verified additional aircraft.
+
 ## 4. Beast wire contract
 
 **BEAST-01:** Send standard, unreduced binary Beast. No JSON, text delimiters, custom headers, statistics or log messages may enter the stream.
