@@ -4,6 +4,8 @@
 
 // Register the management endpoints on one serialized server task.
 void web_start(void);
+// Probe the serialized HTTP task without network traffic.
+void web_probe(void);
 // Build the device snapshot for the selected endpoint.
 cJSON *diagnostics(const char *path);
 // Return the complete running ELF identity as lowercase hex.

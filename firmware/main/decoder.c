@@ -1,4 +1,5 @@
 #include "decoder.h"
+#include "health.h"
 #include "modes.h"
 #include "feed.h"
 #include <string.h>
@@ -57,6 +58,7 @@ void decoder_reset(void)
     cursor.epoch++;
     cursor.first = 0;
     stats.active = false;
+    progress_bus.current_decode = false;
     stats.shadow.intervals = 0;
     resume_at = 0;
     portEXIT_CRITICAL(&decoder_lock);
@@ -73,6 +75,7 @@ bool decoder_reserve(decoder_stamp_t *stamp, uint64_t first)
         stamp->session = feed_session();
         stamp->first = first;
         outstanding++;
+        progress_bus.pending = outstanding;
     }
     portEXIT_CRITICAL(&decoder_lock);
     return ready;
@@ -91,6 +94,7 @@ void decoder_submit(decoder_stamp_t stamp, const uint8_t *data)
             resume_at = stamp.first + BLOCK_BYTES / 2;
         }
         outstanding--;
+        progress_bus.pending = outstanding;
         portEXIT_CRITICAL(&decoder_lock);
         return;
     }
@@ -238,6 +242,8 @@ static void process(const transfer_t *item)
     if (epoch == cursor.epoch) {
         if (!stats.active) feed_active();
         stats.active = true;
+        progress_bus.events[DECODED]++;
+        progress_bus.current_decode = true;
         stats.frames += frames;
         stats.df17_18 += broadcasts;
         if (elapsed > stats.peak_us) stats.peak_us = elapsed;
@@ -282,6 +288,8 @@ static void decode_task(void *arg)
         vRingbufferReturnItem(queue, item);
         portENTER_CRITICAL(&decoder_lock);
         outstanding--;
+        progress_bus.events[RETURNED]++;
+        progress_bus.pending = outstanding;
         portEXIT_CRITICAL(&decoder_lock);
     }
 }
@@ -299,5 +307,6 @@ void decoder_start(void)
     }
     portENTER_CRITICAL(&decoder_lock);
     stats.available = true;
+    progress_bus.decoder = true;
     portEXIT_CRITICAL(&decoder_lock);
 }

@@ -1,4 +1,6 @@
 #include "ota.h"
+#include "health.h"
+#include "esp_timer.h"
 #include "acquisition.h"
 #include "feed.h"
 #include "network.h"
@@ -150,10 +152,12 @@ static esp_err_t settings(httpd_req_t *req)
     if (!req->content_len || req->content_len >= sizeof(body)) return reject(req, 400, "Invalid settings length.");
     // TCP may split one request across multiple packets.
     size_t used = 0;
+    // Limit the whole request, not just each socket read.
+    const int64_t deadline = esp_timer_get_time() + 30000000;
     while (used < req->content_len) {
         // Read only from this request.
         int n = httpd_req_recv(req, body + used, req->content_len - used);
-        if (n <= 0) return reject(req, 400, "Incomplete settings.");
+        if (n <= 0 || esp_timer_get_time() >= deadline) return reject(req, 400, "Incomplete settings.");
         used += n;
     }
     body[used] = 0;
@@ -226,7 +230,33 @@ static esp_err_t page(httpd_req_t *req)
     return httpd_resp_sendstr(req, recovery);
 }
 
-// Register exact routes before the captive portal catch-all.
+// Publish the server handle to the network manager after startup.
+static _Atomic(httpd_handle_t) probe_server;
+// Never build up control messages while the server is busy.
+static atomic_bool pending_probe;
+
+// Record execution on the HTTP thread, not successful submission.
+static void probe_complete(void *context)
+{
+    (void)context;
+    progress_bus.events[HTTP_TICK]++;
+    pending_probe = false;
+}
+
+// Let the manager submit one probe per second after route registration.
+void web_probe(void)
+{
+    // Keep the schedule private to the single manager task.
+    static int64_t next;
+    // Acquire the handle only after all routes exist.
+    httpd_handle_t server = probe_server;
+    if (!server || esp_timer_get_time() < next) return;
+    next = esp_timer_get_time() + 1000000;
+    if (!atomic_exchange(&pending_probe, true) && httpd_queue_work(server, probe_complete, NULL) != ESP_OK)
+        pending_probe = false;
+}
+
+// Publish the server after registering all management routes.
 void web_start(void)
 {
     // One HTTP task serializes settings and firmware mutations.
@@ -251,4 +281,5 @@ void web_start(void)
     // Treat missing routes as a startup failure.
     for (size_t i = 0; i < sizeof(routes)/sizeof(*routes); i++)
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));
+    probe_server = server;
 }

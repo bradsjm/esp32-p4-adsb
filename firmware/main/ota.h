@@ -15,5 +15,9 @@ bool boot_ready(void);
 esp_err_t boot_confirm(void);
 // Reserve a restart after sending the HTTP response.
 void boot_restart(void);
+// Exclude automatic restarts during slot selection or flash writes.
+bool boot_update_begin(void);
+// Release the update reservation after an unsuccessful operation.
+void boot_update_cancel(void);
 // Handle serialized upload, confirmation and manual fallback requests.
 esp_err_t ota_request(httpd_req_t *req);

@@ -30,10 +30,12 @@ static bool compatible(const uint8_t *data, size_t length, size_t capacity, unsi
 // Handle fragmented TCP headers and fixed-length confirmation requests.
 static bool receive(httpd_req_t *req, void *data, size_t length)
 {
+    // Bound the complete header or confirmation, even with short reads.
+    const int64_t deadline = esp_timer_get_time() + 30000000;
     while (length) {
         // A timeout or closed socket ends this upload.
         int n = httpd_req_recv(req, data, length);
-        if (n <= 0) return false;
+        if (n <= 0 || esp_timer_get_time() >= deadline) return false;
         data = (uint8_t *)data + n;
         length -= n;
     }
@@ -131,13 +133,26 @@ esp_err_t ota_request(httpd_req_t *req)
     if (boot_locked() || !other || other == running || running != esp_ota_get_boot_partition() ||
         esp_ota_get_state_partition(running, &state) || state != ESP_OTA_IMG_VALID)
         return reject(req, 409, "Firmware change already pending or no usable slot.");
-    if (!strcmp(req->uri, "/ota")) return upload(req, other);
+    if (!strcmp(req->uri, "/ota")) {
+        if (!boot_update_begin()) return reject(req, 409, "Firmware change pending.");
+        // Successful selection advances to RESTART before this reservation is released.
+        esp_err_t result = upload(req, other);
+        boot_update_cancel();
+        return result;
+    }
     // Manual rollback invalidates this build rather than starting a fresh trial.
     esp_app_desc_t previous;
     if (esp_ota_get_state_partition(other, &state) || state != ESP_OTA_IMG_VALID ||
         esp_ota_get_partition_description(other, &previous) || strncmp(previous.project_name, "adsb_p4", sizeof(previous.project_name)) ||
         !esp_ota_check_rollback_is_possible()) return reject(req, 409, "No verified previous firmware.");
-    if (!acquisition_pause()) return reject(req, 409, "Receiver did not stop. Try again.");
-    if (esp_ota_mark_app_invalid_rollback()) return cancel_update(req, 500, "Cannot restore previous firmware.");
+    if (!boot_update_begin()) return reject(req, 409, "Firmware change pending.");
+    if (!acquisition_pause()) {
+        boot_update_cancel();
+        return reject(req, 409, "Receiver did not stop. Try again.");
+    }
+    if (esp_ota_mark_app_invalid_rollback()) {
+        boot_update_cancel();
+        return cancel_update(req, 500, "Cannot restore previous firmware.");
+    }
     return restart(req);
 }

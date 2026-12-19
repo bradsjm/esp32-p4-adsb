@@ -1,5 +1,6 @@
 // Keep all socket operations on a low-priority task, outside the decoder.
 #include "feed.h"
+#include "health.h"
 #include "ota.h"
 #include "beast.h"
 #include <errno.h>
@@ -214,6 +215,7 @@ static void stream(int fd, unsigned lease, unsigned clock)
     // Preserve the original deadline while blocked or finishing a record.
     int64_t deadline = 0;
     while (current(fd, lease, clock)) {
+        progress_bus.events[SENDER_TICK]++;
         // Coalesce fresh arrivals unless a record is already in progress.
         if (!remaining && !deadline) vTaskDelay(pdMS_TO_TICKS(10));
         // Check for a stall before claiming more records.
@@ -248,6 +250,7 @@ static void stream(int fd, unsigned lease, unsigned clock)
         unsigned complete = 0;
         while (complete < records && ends[complete] <= offset) complete++;
         sent += complete;
+        if (complete) progress_bus.events[SENT_RECORD] += complete;
         if (complete && ends[complete-1] == offset) {
             remaining = offset = 0;
             deadline = 0;
@@ -265,6 +268,7 @@ static void sender(void *arg)
     unsigned retry = 1;
     for (;;) {
         // Bind each connection to a confirmed lease and a single endpoint.
+        progress_bus.events[SENDER_TICK]++;
         const unsigned lease = network_lease();
         if (!lease || !enabled || !active || boot_locked()) {
             retry = 1;
@@ -281,6 +285,7 @@ static void sender(void *arg)
         struct sockaddr_in destination = {.sin_family = AF_INET, .sin_port = htons(target.port)};
         if (!target.enabled || !active || inet_pton(AF_INET, target.host, &destination.sin_addr) != 1 ||
             clock != epoch || lease != network_lease()) continue;
+        progress_bus.events[SENDER_TICK]++;
         attempts++;
         // Only a normal socket retirement advances the expected retry generation.
         unsigned wait_epoch = clock;
@@ -302,8 +307,10 @@ static void sender(void *arg)
             close(fd);
         }
         // Stop a long retry delay promptly if management or the receiver changes.
-        for (unsigned i = 0; i < retry * 10 && epoch == wait_epoch && lease == network_lease(); i++)
+        for (unsigned i = 0; i < retry * 10 && epoch == wait_epoch && lease == network_lease(); i++) {
+            progress_bus.events[SENDER_TICK]++;
             vTaskDelay(pdMS_TO_TICKS(100));
+        }
         retry = epoch != wait_epoch || lease != network_lease() ? 1 : retry < 16 ? retry * 2 : 30;
     }
 }
@@ -341,6 +348,7 @@ void feed_start(void)
     saved = config;
     enabled = config.enabled;
     available = xTaskCreatePinnedToCore(sender, "beast", 4096, NULL, 3, NULL, 0) == pdPASS;
+    progress_bus.sender = available;
 }
 
 // Report local socket acceptance separately from remote decoding.

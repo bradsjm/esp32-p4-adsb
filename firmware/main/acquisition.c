@@ -1,4 +1,5 @@
 #include "acquisition.h"
+#include "health.h"
 #include "settings.h"
 #include "nvs.h"
 #include "decoder.h"
@@ -216,6 +217,7 @@ void acquisition_resume(void)
 {
     portENTER_CRITICAL(&lock);
     paused = false;
+    progress_bus.paused = false;
     portEXIT_CRITICAL(&lock);
 }
 
@@ -226,6 +228,7 @@ bool acquisition_pause(void)
     int64_t deadline = esp_timer_get_time() + 5000000;
     portENTER_CRITICAL(&lock);
     paused = true;
+    progress_bus.paused = true;
     adaptive_cancel(&status.automatic);
     interrupted = 0;
     invalidate();
@@ -353,6 +356,7 @@ static void receive(esp_rtl_sdr_event_t event, const void *payload, void *contex
         portENTER_CRITICAL(&lock);
         // Copy into PSRAM only after leaving the acquisition lock.
         bool submit = account(&block, &ex->metadata, &stamp);
+        if (submit) progress_bus.events[SAMPLE]++;
         portEXIT_CRITICAL(&lock);
         if (submit) decoder_submit(stamp, block.data);
         return;
@@ -365,6 +369,7 @@ static void receive(esp_rtl_sdr_event_t event, const void *payload, void *contex
         interrupted = 0;
         invalidate();
         status.present = false;
+        progress_bus.radio = ABSENT;
         status.profile = NULL;
         status.disconnects++;
         status.state = "waiting";
@@ -544,6 +549,7 @@ static void reconcile(void)
     // Query under driver locks only, never inside the callback critical section.
     esp_rtl_sdr_device_info_t info = {0};
     if (esp_rtl_sdr_get_device_info(radio, &info)) return;
+    progress_bus.events[OWNER_TICK]++;
     // Distinguish a supported tuner from an enumerated but unsuitable device.
     esp_rtl_sdr_profile_t profile = esp_rtl_sdr_get_profile(radio);
     // Use current state rather than assuming STOPPED means idle.
@@ -560,6 +566,7 @@ static void reconcile(void)
         return;
     }
     status.present = info.present;
+    progress_bus.radio = !info.present ? ABSENT : supported ? ATTACHED : FOREIGN_RADIO;
     status.profile = name;
     if (accepting && !paused) {
         // A quiet RF environment still produces continuous USB bytes.
@@ -632,6 +639,7 @@ static void monitor(void *arg)
         if (err == ESP_RTL_SDR_ERR_USB_SAFE_MODE) {
             portENTER_CRITICAL(&lock);
             status.state = "disabled";
+            progress_bus.radio = SAFE_MODE;
             status.last_error = err;
             portEXIT_CRITICAL(&lock);
             vTaskDelete(NULL);

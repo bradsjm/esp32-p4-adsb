@@ -1,4 +1,6 @@
 #include "network.h"
+#include "health.h"
+#include "web.h"
 #include "esp_hosted.h"
 #include "esp_timer.h"
 #include "esp_random.h"
@@ -37,6 +39,19 @@ unsigned network_lease(void)
 static int64_t switch_at, expires, started, offline, retry_at;
 // Delay in seconds between saved station retries.
 static unsigned backoff = 1;
+// Retry failed radio transitions independently of station association.
+static bool restoring, reopen;
+// Limit management retries even while the station is offline.
+static int64_t mode_retry;
+// Cap retry delays at the station retry ceiling.
+static unsigned mode_delay = 1;
+
+// Schedule the next failed mode change without aborting the receiver.
+static void defer_mode(int64_t now)
+{
+    mode_retry = now + mode_delay * 1000000LL;
+    mode_delay = mode_delay < 16 ? mode_delay * 2 : 30;
+}
 // Shared setup and recovery profile.
 static wifi_config_t hotspot = {.ap = {.password = "987654321", .max_connection = 4, .authmode = WIFI_AUTH_WPA2_PSK}};
 
@@ -99,6 +114,7 @@ static esp_err_t connect_to(const settings_t *cfg)
     profile.sta.threshold.authmode = *cfg->wifi_password ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
     // Stop first to release any previous lease and reset retry state.
     esp_err_t err = esp_wifi_stop();
+    if (err == ESP_ERR_WIFI_NOT_STARTED) err = ESP_OK;
     leased = false;
     if (!err) err = esp_wifi_set_mode(WIFI_MODE_STA);
     if (!err && *cfg->wifi_ssid) err = esp_wifi_set_config(WIFI_IF_STA, &profile);
@@ -135,6 +151,14 @@ static bool refresh(void)
 // Run the staged join once, then either keep it for confirmation or restore settings.
 static void tick(int64_t now)
 {
+    if (restoring) {
+        if (now < mode_retry) return;
+        if (connect_to(&saved)) { defer_mode(now); return; }
+        restoring = false;
+        reopen = true;
+        mode_retry = 0;
+        mode_delay = 1;
+    }
     if (state.stage && switch_at) {
         if (now < switch_at) return;
         switch_at = 0;
@@ -152,23 +176,32 @@ static void tick(int64_t now)
         strcpy(state.error, online ? "Confirmation expired. Previous settings restored." : "No 5 GHz connection. Check the network and password.");
         state.stage = 0;
         memset(&candidate, 0, sizeof(candidate));
-        ESP_ERROR_CHECK(connect_to(&saved));
-        ESP_ERROR_CHECK(setup_ap());
+        restoring = true;
+        mode_retry = 0;
+        mode_delay = 1;
     } else if (online) {
         offline = 0;
         backoff = 1;
-        if (state.ap) {
+        reopen = false;
+        if (state.ap && now >= mode_retry) {
+            if (esp_wifi_set_mode(WIFI_MODE_STA)) { defer_mode(now); return; }
             pd_net_dns_stop();
-            ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-            ESP_ERROR_CHECK(esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY));
             state.ap = false;
+            if (esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY)) {
+                restoring = true;
+                defer_mode(now);
+            } else { mode_retry = 0; mode_delay = 1; }
         }
-    } else if (state.configured) {
+    } else {
+        if ((reopen || (state.configured && offline && now - offline >= 60000000)) && !state.ap && now >= mode_retry) {
+            if (setup_ap()) defer_mode(now);
+            else { reopen = false; mode_retry = 0; mode_delay = 1; }
+        }
+        if (!state.configured) return;
         if (!offline) {
             offline = now;
             retry_at = now + 1000000;
         }
-        if (now - offline >= 60000000 && !state.ap) ESP_ERROR_CHECK(setup_ap());
         if (now >= retry_at) {
             esp_wifi_connect();
             retry_at = now + backoff * 1000000LL;
@@ -184,6 +217,8 @@ static void manage(void *arg)
         xSemaphoreTake(lock, portMAX_DELAY);
         tick(esp_timer_get_time());
         xSemaphoreGive(lock);
+        progress_bus.events[NETWORK_TICK]++;
+        web_probe();
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
@@ -191,11 +226,8 @@ static void manage(void *arg)
 // A blocked scan must not delay the rollback deadline or trip the watchdog.
 bool network_healthy(void)
 {
-    if (!xSemaphoreTake(lock, pdMS_TO_TICKS(200))) return false;
-    // Require the same live station and coprocessor checks on normal and trial boots.
-    bool ok = leased && state.ip[0] && state.c5[0] && !state.stage;
-    xSemaphoreGive(lock);
-    return ok;
+    // The C5 identity is immutable after startup. A staged network has no verified lease.
+    return network_lease() != 0 && state.c5[0];
 }
 
 // Return a coherent snapshot from the network manager.
@@ -217,12 +249,15 @@ esp_err_t network_stage(const settings_t *cfg, uint32_t *id)
     if (storage) return ESP_FAIL;
     if (!settings_valid(cfg)) return ESP_ERR_INVALID_ARG;
     xSemaphoreTake(lock, portMAX_DELAY);
-    if (state.stage) {
+    if (state.stage || restoring) {
         xSemaphoreGive(lock);
         return ESP_ERR_INVALID_STATE;
     }
     verified = 0;
     generation++;
+    reopen = false;
+    mode_retry = 0;
+    mode_delay = 1;
     candidate = *cfg;
     state.error[0] = 0;
     state.ip[0] = 0;
