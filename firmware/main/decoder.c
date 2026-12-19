@@ -137,12 +137,19 @@ static unsigned session;
 // Reject preambles retained from before the first eligible block.
 static uint64_t boundary;
 
-// Count validated frames without retaining the decoder's temporary message.
+// Apply the same session boundary to ordinary and experimental replies.
+static void forward_frame(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal)
+{
+    // Mode A/C uses F1 directly. Mode S timestamps include the first 56 bits.
+    const uint64_t start = length == 2 ? ticks : ticks - 768;
+    if (!session || ((start - boundary) & 0xffffffffffffULL) < (1ULL << 47))
+        feed_submit(msg, length, ticks, signal, session);
+}
+
+// Count only ordinary frames in reception and gain measurements.
 static void count_frame(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal)
 {
-    // Subtract the end-of-bit-56 offset on the wrapping 48-bit sample clock.
-    if (!session || ((ticks - 768 - boundary) & 0xffffffffffffULL) < (1ULL << 47))
-        feed_submit(msg, length, ticks, signal, session);
+    forward_frame(msg, length, ticks, signal);
     if (measuring) shadow_frame(msg, signal);
     frames++;
     if (msg[0] >> 3 == 17 || msg[0] >> 3 == 18) broadcasts++;
@@ -215,6 +222,7 @@ static void process(const transfer_t *item)
     if (gap || mask != decoder.mask) {
         modes_reset(&decoder);
         decoder.mask = mask;
+        decoder.experimental = forward_frame;
         decoder.received = decoder.next = item->stamp.first;
         epoch = item->stamp.epoch;
     }

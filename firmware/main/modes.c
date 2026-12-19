@@ -1,4 +1,4 @@
-// Decode Mode S at 2.4 million CU8 pairs per second with isolated repair measurements.
+// Decode Mode S at 2.4 million CU8 pairs per second with separate experimental output.
 #include "modes.h"
 #include <stdbool.h>
 #include <math.h>
@@ -107,7 +107,7 @@ static unsigned repair(uint8_t *msg, unsigned v, unsigned mask)
 }
 
 // Look for framing pulses 20.3 us apart before decoding the 1.45 us slots.
-static inline void legacy(modes_t *s, const uint8_t *m)
+static inline void legacy(modes_t *s, const uint8_t *m, uint64_t sample)
 {
     if (m[1] < 20 || m[0] >= 20 || m[50] + m[51] < 35) return;
     m++;
@@ -134,7 +134,15 @@ static inline void legacy(modes_t *s, const uint8_t *m)
     }
     // Keep legacy replies outside the normal Mode S stream.
     uint8_t bytes[] = {code >> 8, code};
-    if (code) credit(s, MODES_AC, bytes, 2);
+    if (!code) return;
+    credit(s, MODES_AC, bytes, 2);
+    if (s->experimental) {
+        // Convert the F1 leading edge from the 60 MHz slot grid to the Beast clock.
+        const uint64_t ticks = (5 * (sample + 1) + phase / 5) & 0xffffffffffffULL;
+        // Estimate F1 amplitude from its 27 ticks integrated over 25-tick bins.
+        const unsigned signal = (power * 25 * 255 + 27 * 64) / (27 * 128);
+        s->experimental(bytes, 2, ticks, signal > 255 ? 255 : signal);
+    }
 }
 
 // Calculate the syndrome without changing address evidence.
@@ -290,6 +298,21 @@ static inline __attribute__((always_inline)) unsigned attempt(modes_t *s, const 
     return n && valid(s, msg, n, mask, option) ? n : 0;
 }
 
+// Use the same amplitude scale for clean and repaired Mode S replies.
+static uint8_t payload_signal(const uint8_t *m, unsigned phase, unsigned length)
+{
+    // Measure payload RMS using whole bins inside the data interval.
+    const unsigned first = (96 + phase + 4) / 5, end = (96 + phase + length * 96) / 5;
+    // The mirrored magnitudes are already centered and bounded by 176.
+    unsigned sum = 0;
+    // Sum only complete payload bins.
+    for (unsigned j = first; j < end; j++) sum += m[j] * m[j];
+    // Normalize the estimated amplitude to the CU8 full-scale radius.
+    const float amplitude = sqrtf((float)sum / (end - first)) / 128.0f;
+    // Saturate before converting to the Beast signal byte.
+    return amplitude >= 1 ? 255 : (uint8_t)(255 * amplitude + 0.5f);
+}
+
 // Inspect a private copy after all clean attempts have failed.
 static void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
 {
@@ -310,6 +333,8 @@ static void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
     }
     if (s->pending_bit) {
         s->pending_sample = s->next;
+        s->pending_phase = phase;
+        s->pending_signal = payload_signal(m, phase, 14);
         memcpy(s->pending, msg, 14);
     }
 }
@@ -354,17 +379,7 @@ static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, con
     if (mask & (MODES_ONE | MODES_HEADER)) s->pending_bit = 0;
     if (weak && option != MODES_AIR) option = MODES_WEAK;
     if (option) credit(s, option, msg, length);
-    // Measure payload RMS using whole bins inside the data interval.
-    const unsigned first = (96 + phase + 4) / 5, end = (96 + phase + length * 96) / 5;
-    // The mirrored magnitudes are already centered and bounded by 176.
-    unsigned sum = 0;
-    // Only validated messages pay for the signal estimate.
-    for (unsigned j = first; j < end; j++) sum += m[j] * m[j];
-    // Normalize the estimated amplitude to the CU8 full-scale radius.
-    const float amplitude = sqrtf((float)sum / (end - first)) / 128.0f;
-    // Saturate before converting to the Beast signal byte.
-    const uint8_t signal = amplitude >= 1 ? 255 : (uint8_t)(255 * amplitude + 0.5f);
-    emit(msg, length, (5 * s->next + phase + 768) & 0xffffffffffffULL, signal);
+    emit(msg, length, (5 * s->next + phase + 768) & 0xffffffffffffULL, payload_signal(m, phase, length));
     // Adjacent alignments can represent the same physical preamble.
     s->next++;
 }
@@ -386,6 +401,11 @@ static inline void flush_repair(modes_t *s)
 {
     if (!s->pending_bit || s->next <= s->pending_sample + 1) return;
     credit(s, s->pending_bit, s->pending, 14);
+    if (s->experimental) {
+        // The current scan position can already be in the next input block.
+        const uint64_t ticks = (5 * s->pending_sample + s->pending_phase + 768) & 0xffffffffffffULL;
+        s->experimental(s->pending, 14, ticks, s->pending_signal);
+    }
     s->pending_bit = 0;
 }
 
@@ -404,7 +424,7 @@ static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned mini
     unsigned i = 0;
     while (i <= available - minimum) {
         // Zero denotes rejection; a valid floor is encoded one higher.
-        if (legacy_on) legacy(s, m + i);
+        if (legacy_on) legacy(s, m + i, start + i);
         // Evaluate Mode S independently of any legacy candidate.
         const unsigned level = pulse_floor(m + i);
         if (level) {

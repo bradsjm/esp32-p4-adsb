@@ -14,7 +14,7 @@ void feed_reset(void);
 unsigned feed_session(void);
 // Publish the first active block in this epoch.
 void feed_active(void);
-// Enqueue only validated frames from the active sample clock.
+// Enqueue selected replies from the active sample clock.
 void feed_submit(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal, unsigned generation);
 // Hold cumulative forwarding totals for periodic history deltas.
 typedef struct {

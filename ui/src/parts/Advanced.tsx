@@ -67,7 +67,7 @@ export function Advanced({decoder,options:o,locked}:Props){
       {(period==='session'||o.elapsed_s<(period==='m15'?900:3600))&&<p>Session: {Math.floor(o.elapsed_s/60)} min {o.elapsed_s%60} s</p>}
       <div class="pair metric"><strong>{w.stock_es.toLocaleString()} normal</strong><strong class="ok">{w.extra_es.toLocaleString()} extra{gain(w.extra_es,w.stock_es)}</strong></div>
       <div class="bar">{w.stock_es>0&&<i style={{flex:w.stock_es}}/>}{w.extra_es>0&&<i class="extra" style={{flex:w.extra_es}}/>}</div>
-      <p>{w.experimental_es.toLocaleString()} experimental candidates excluded</p>
+      <p>{w.experimental_es.toLocaleString()} experimental candidates outside these totals</p>
       {budget!==null&&<><div class="pair metric"><span>Mean processing time per block</span><strong>{budget.toFixed(1)}% of budget</strong></div>
         <div class="bar"><i class="budget" style={{width:Math.min(100,budget)+'%'}}/></div><p>{decoder.mean_us} of 3,413 µs</p></>}
     </>:<p role="status">{pending?'Waiting for samples to activate the selection.':waiting?'Waiting for receiver.':'Collecting data…'}</p>}
@@ -80,7 +80,7 @@ export function Advanced({decoder,options:o,locked}:Props){
     <div class="pair"><h2>Decoder options</h2><button type="button" onClick={()=>edit(0)} disabled={!mask}>Turn all off</button></div>
     {group(0)}
     <details><summary>Experimental options <small>{choices.slice(4).filter((_,i)=>mask&(16<<i)).length} selected</small></summary>
-      <p>Beast output excludes experimental messages.</p>{group(4)}</details>
+      <p>Beast forwards selected experimental replies. Repaired messages have no repair flag.</p>{group(4)}</details>
     <p>Changing the selection resets the session counts.</p>
     {actions}
   </fieldset></form></>;

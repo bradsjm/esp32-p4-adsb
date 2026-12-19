@@ -4,9 +4,9 @@
 size_t beast_encode(uint8_t out[BEAST_MAX], const uint8_t *msg, size_t length,
                     uint64_t ticks, uint8_t signal)
 {
-    if (length != 7 && length != 14) return 0;
+    if (length != 2 && length != 7 && length != 14) return 0;
     out[0] = 0x1a;
-    out[1] = length == 7 ? 0x32 : 0x33;
+    out[1] = length == 2 ? 0x31 : length == 7 ? 0x32 : 0x33;
     // Track the next available byte in the caller's buffer.
     size_t used = 2;
     // Emit the low 48 timestamp bits in network order before signal and payload.

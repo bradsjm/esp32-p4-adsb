@@ -2,12 +2,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Pass validated wire bytes and the end-of-bit-56 timestamp synchronously.
+// Pass wire bytes synchronously with the Mode S bit-56 or Mode A/C F1 timestamp.
 typedef void (*modes_emit_t)(const uint8_t *bytes, size_t length, uint64_t ticks, uint8_t signal);
 
 // Persist these bits in the same order as the per-option counts.
 typedef uint8_t modes_options_t;
-// The high nibble is measurement-only.
+// The high nibble selects experimental replies.
 enum {
     MODES_CACHE = 1, MODES_RETRY = 2, MODES_AIR = 4, MODES_WEAK = 8,
     MODES_ONE = 16, MODES_HEADER = 32, MODES_TWO = 64, MODES_AC = 128
@@ -48,8 +48,10 @@ typedef struct {
     modes_counts_t credits;
     // Delay repair credit until the adjacent clean alignment has been checked.
     uint64_t pending_sample;
-    // Only the experimental sink can consume this private candidate.
-    uint8_t pending[14], pending_bit;
+    // Preserve the original alignment and signal through the clean-neighbor check.
+    uint8_t pending[14], pending_bit, pending_phase, pending_signal;
+    // Keep optional forwarding independent of ordinary reception and gain metrics.
+    modes_emit_t experimental;
 } modes_t;
 
 // Start a new capture epoch without carrying partial frames across gaps.

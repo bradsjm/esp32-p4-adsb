@@ -33,7 +33,7 @@ Outdoor enclosure                                    Indoor server
 | SYS-01 | Retain the antenna, 1090 MHz filter, RTL-SDR V3, enclosure and power supply. Verify power and temperature under the new load. |
 | SYS-02 | Use native ESP-IDF and FreeRTOS on the P4. Use the onboard C5 for 5 GHz Wi-Fi only. |
 | SYS-03 | Boot without operator input. Start reception independently of Wi-Fi, DHCP and server availability. |
-| SYS-04 | Send original validated Mode-S frames through one outbound full Beast TCP connection. Prefer current data to delayed delivery. |
+| SYS-04 | Send validated Mode S frames and enabled experimental replies through one outbound full Beast TCP connection. Prefer current data to delayed delivery. |
 | SYS-05 | Keep aircraft tracking, position decoding, visualization, message reduction and downstream distribution on the server. |
 
 **Development order:** Phase 1 delivers live ADS-B to Ultrafeeder without GPS. Phase 2 adds the ATGM336H GPS/BeiDou (BDS) receiver only after the live-feed gate in §7.1. GPS is not a prerequisite for ADS-B deployment.
@@ -99,7 +99,7 @@ Use the [2.4 MS/s phase-aware decoder](https://github.com/jstockdale/adsb-scope/
 
 ### Advanced decoder settings
 
-POST `/api/decoder` with exactly `{"mask":0,"persist":false}`. Set persist to true to save the startup byte in decoder_v1. Missing settings default to zero. Bits 0 through 7 select extra address memory, timing retries, air-to-air replies, weak starts, single-bit repair, header recovery, two-bit repair and Mode A/C. Two-bit repair requires single-bit repair. Bits 4 through 7 count candidates only. They never enter the output stream or gain measurements.
+POST `/api/decoder` with exactly `{"mask":0,"persist":false}`. Set persist to true to save the startup byte in decoder_v1. Missing settings default to zero. Bits 0 through 7 select extra address memory, timing retries, air-to-air replies, weak starts, single-bit repair, header recovery, two-bit repair and Mode A/C. Two-bit repair requires single-bit repair. Bits 4 through 7 also send candidates to Beast when forwarding is on. Keep them out of ordinary frame totals, address evidence and gain measurements.
 
 Only GET /api/info includes receiver.decoder.options. Compare requested with active to detect a pending change. A null saved value means startup settings could not be read. The first accepted block starts a generation. A changed mask starts a new generation at a block boundary. Reapplying the same mask preserves counts. elapsed_s measures time since the generation started. Windows m15 and h1 include the current minute and 14 or 59 prior monotonic minutes. session covers the current generation. Each window contains counts and es_counts in bit order. Each successful path gets one credit. Divide only extra DF17/18 broadcasts (extra_es) by ordinary broadcasts (stock_es) for the clean percentage. Report experimental_es separately. These are path contributions, not verified additional aircraft.
 
@@ -109,16 +109,16 @@ Only GET /api/info includes receiver.decoder.options. Compare requested with act
 
 | Field | Encoding |
 | --- | --- |
-| Prefix | `0x1A` followed by `0x32` for a 56-bit frame or `0x33` for a 112-bit frame |
+| Prefix | `0x1A` followed by `0x31` for Mode A/C, `0x32` for a 56-bit frame or `0x33` for a 112-bit frame |
 | Timestamp | Six bytes, most significant byte first, 12 MHz receiver clock |
 | Signal | One byte, normalized amplitude. For normalized mean signal power `p`, round `255 × sqrt(clamp(p, 0, 1))`. Do not encode dB directly. |
-| Frame | Original 7 or 14 bytes, including parity |
+| Frame | Two-byte Mode A/C code, high byte first, or 7 or 14 Mode S bytes including parity. Send corrected bytes for repairs. |
 
-**BEAST-02:** Double each `0x1A` in the timestamp, signal and frame. Do not double the prefix marker. Before escaping, records contain 16 or 23 bytes. At 1,000 long messages/s, the unescaped payload is 184 kbit/s. This is why the P4 does not need Beast Reduce.
+**BEAST-02:** Double each `0x1A` in the timestamp, signal and frame. Do not double the prefix marker. Before escaping, records contain 11, 16 or 23 bytes. At 1,000 long messages/s, the unescaped payload is 184 kbit/s. This is why the P4 does not need Beast Reduce.
 
 **TIME-01:** Maintain a 64-bit count of complex samples within a continuous capture epoch. Derive time from the preamble sample index, not USB callbacks, wall time, Wi-Fi or TCP delivery.
 
-**TIME-02:** Match readsb's end-of-bit-56 convention for both frame lengths. At 2.4 MS/s, one sample equals five 12 MHz ticks. The preamble plus 56 data bits takes 64 µs, or 768 ticks. Express the fractional preamble offset in ticks relative to the selected sample, exactly once.
+**TIME-02:** Match readsb's end-of-bit-56 convention for both Mode S frame lengths, including repairs. For Mode A/C use the leading edge of F1 and its normalized pulse amplitude. At 2.4 MS/s, one sample equals five 12 MHz ticks. The preamble plus 56 data bits takes 64 µs, or 768 ticks. Express the fractional preamble offset in ticks relative to the selected sample, exactly once.
 
 ```text
 timestamp = (5 × preamble_sample_index + phase_ticks + 768) mod 2^48
