@@ -542,7 +542,32 @@ def observe(doc, before):
                 and rx['streams']==1, 'Trial stream changed')
 
 
-def collect(before):
+def poll(trace, path):
+    """Keep receiver progress in memory until rollback, without logging network settings or IQ."""
+    # The monotonic clock spans both restarts, unlike receiver uptime.
+    event = dict(at_s=round(time.monotonic()-trace['start'],3),path=path)
+    trace['polls'].append(event)
+    try:
+        # Never issue a write from the observation path.
+        doc = request(path)
+    except (OSError,http.HTTPException,ValueError,RuntimeError) as exc:
+        event['error'] = f'{type(exc).__name__}: {exc}'
+        raise
+    # Retain both the last trial snapshot and the new boot identity.
+    for key in ('boot_id','uptime_s','running','elf_sha256','reset_reason','health','completed',
+                'heap_free','heap_largest','heap_min','psram_free'):
+        if key in doc:
+            event[key] = doc[key]
+    # Acquisition and queue counters distinguish stalled work from a missing HTTP response.
+    rx = doc.get('receiver') or {}
+    event['receiver'] = {k:rx.get(k) for k in ('state','streams','gaps','usb_errors','overruns','last_error')}
+    # Do not copy the full statistics windows into the failure record.
+    dsp = rx.get('decoder') or {}
+    event['decoder'] = {k:dsp.get(k) for k in ('available','active','blocks','dropped','queue_peak')}
+    return doc
+
+
+def collect(before, trace):
     """Fetch completed rows by cursor, never replay an upload after a lost response."""
     deadline = time.monotonic()+175
     rows = []
@@ -550,11 +575,19 @@ def collect(before):
     while time.monotonic()<deadline:
         time.sleep(1)
         try:
-            doc = request('/api/info?first='+str(len(rows)))
+            doc = poll(trace,'/api/info?first='+str(len(rows)))
+            # Original firmware returns reduced diagnostics for any query string.
+            cursor = 'boot_id' in doc
+            if not cursor:
+                doc = poll(trace,'/api/info')
         except (OSError,http.HTTPException,ValueError,RuntimeError):
             continue
-        if doc['boot_id']==before['boot_id']:
+        require('boot_id' in doc,'Plain /api/info lacks boot identity; rejecting incomplete capture')
+        if doc['boot_id']==before['boot_id'] and boot is None:
             continue
+        if doc.get('elf_sha256')==BASE:
+            raise RuntimeError(f"Original firmware returned after {len(rows)}/74 rows; checking rollback")
+        require(cursor and 'completed' in doc, 'Trial cursor lacks identity or progress; rejecting incomplete capture')
         observe(doc,before)
         if boot is None:
             boot = doc['boot_id']
@@ -585,14 +618,14 @@ def collect(before):
     raise RuntimeError('No complete trial before deadline')
 
 
-def restored(before, deadline):
+def restored(before, deadline, trace):
     """Monitor through restart even after a failed or ambiguous POST."""
     last = 'No response'
     fault = None
     while time.monotonic()<deadline:
         time.sleep(2)
         try:
-            doc = request('/api/info')
+            doc = poll(trace,'/api/info')
             if doc['boot_id']==before['boot_id']:
                 continue
             if doc['elf_sha256']==TRIAL_ELF:
@@ -621,20 +654,28 @@ def trial():
         require(len(previous) in (74,148,222,296) and all(r['build']==TRIAL_SHA for r in previous),'Invalid prior series')
     require(not (PROJECT/'failed.jsonl').exists(),'Stop after any failed attempt')
     binary, before = preflight()
-    deadline = time.monotonic()+320
+    # Save diagnostics only on failure, after the independent rollback check.
+    trace = dict(start=time.monotonic(),polls=[])
+    # Bound the rollback wait even when the upload response is lost.
+    deadline = trace['start']+320
     try:
         try:
             try:
                 require(request('/ota',binary)['ok'] is True, 'Upload not acknowledged')
             except (OSError,http.HTTPException,ValueError,KeyError,RuntimeError) as exc:
                 print('Upload uncertain; monitoring without retry:',exc,flush=True)
-            result = collect(before)
+                trace['upload_error'] = str(exc)
+            result = collect(before,trace)
+        except BaseException as exc:
+            trace['collection_error'] = str(exc)
+            raise
         finally:
-            restored(before,deadline)
+            restored(before,deadline,trace)
+            trace['rollback_verified'] = True
         require(all(int(r['boot'])!=result[0][1] and int(r['capture'])!=result[0][2] for r in previous), 'Repeated boot or capture')
     except BaseException as exc:
         with (PROJECT/'failed.jsonl').open('a') as stream:
-            print(json.dumps(dict(original_boot=before['boot_id'],error=str(exc))),file=stream)
+            print(json.dumps(dict(original_boot=before['boot_id'],error=str(exc),**trace)),file=stream)
         raise
     with P4_FILE.open('a' if previous else 'x') as stream:
         writer = csv.writer(stream,lineterminator='\n')
