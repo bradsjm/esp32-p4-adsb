@@ -1,6 +1,8 @@
 # P4 receiver firmware 0.15.0
 
-This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. HTTP, settings and firmware uploads have no authentication. Use a trusted LAN.
+This bench build runs with or without an SDR. It decodes Mode S messages locally and reports frame counts. It can forward validated frames to Ultrafeeder. It does not track aircraft. This hobby receiver replaces the outdoor Raspberry Pi on a trusted home LAN. Plain HTTP without authentication is intentional for settings, diagnostics and firmware updates.
+
+**Unattended operation target:** After initial installation, use HTTP for upgrades and recovery without a USB cable. If a fatal local fault prevents normal operation, the receiver should restart automatically rather than hang or silently stop forwarding. A normal restart should restore the saved feed. Repeated crashes should leave the HTTP recovery page available. These are [deployment requirements](TDS.md#6-unattended-operation), not verified guarantees of this build.
 
 ## Build
 
@@ -97,7 +99,13 @@ Compare successive snapshots of `station_disconnects`, `station_last_reason` and
 3. Join the same network. Open `http://<hostname>.local/` or use the DHCP lease address. Confirm the network within 180 seconds. The device retains the previous record until confirmation. If DHCP fails, rejoin the setup hotspot after 30 seconds. A saved station reopens setup after 60 seconds offline.
 4. Set `HOST` to the hostname or IP address. Run `curl -fsS http://$HOST/api/info` and `curl -fsS http://$HOST/api/metrics`. Check the C5 version, address, channel, memory and slot. Restart to check persistence. `/api/state` and `/api/settings` return live state and public configuration. Passwords are write-only.
 
-## Test updates on the bench
+## HTTP updates and recovery
+
+Before deployment, select **Start now and on boot** for automatic forwarding after a restart. **Start for this boot** does not grant startup permission. After a restart, check `/api/info` for the reset cause and receiver progress. When aircraft traffic is present, verify fresh messages at Ultrafeeder.
+
+If the main interface fails, open `http://<hostname>.local/recovery` or use the receiver’s DHCP address. Upload a known working application `.bin` and keep the page open through confirmation.
+
+### Bench checks
 
 Use two builds with distinct ELF hashes. On the Firmware page, select only the application `.bin`. Keep the page open during restart. Alternatively, install curl and jq and run `./tools/ota.sh "$HOST" firmware/build/adsb_p4.bin`. Both clients check the new slot and ELF digest. The device requires a healthy station for at least 30 seconds. Confirmation must arrive within 180 seconds of boot. Verify `valid: true` and the expected digest in `/api/info`.
 

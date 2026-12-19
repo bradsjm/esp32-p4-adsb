@@ -1,10 +1,12 @@
 # Technical Design Specification: outdoor ADS-B receiver
 
-**Revision 1.1 · ADS-B first, optional GPS/BDS second · Hardware qualification in progress**
+**Revision 1.2 · ADS-B first, optional GPS/BDS second · Hardware qualification in progress**
 
 [Bench results and unresolved qualification checks](SPIKE-RESULTS.md)
 
 This document defines the first firmware release for the Waveshare ESP32-P4-NANO-WIFI6-DB. It replaces the outdoor Raspberry Pi, not the indoor Ultrafeeder server. The goal is continuous, unattended 1090 MHz reception over 5 GHz Wi-Fi.
+
+This is a hobby receiver on a trusted home LAN, not a mission-critical system. A brief interruption for an automatic restart is preferable to a silent loss of the feed. After initial installation, the owner must be able to update and recover the receiver over HTTP without a USB cable. Security controls such as HTTP authentication and TLS are not release requirements.
 
 Use the numbered requirements below to guide implementation and review. **Must** identifies a requirement. **Starting values** are engineering estimates, not measured results. Record changes to requirements here with their rationale and verification impact. Record the exact hardware, software versions and measured results with each qualification run.
 
@@ -36,7 +38,7 @@ Outdoor enclosure                                    Indoor server
 
 **Development order:** Phase 1 delivers live ADS-B to Ultrafeeder without GPS. Phase 2 adds the ATGM336H GPS/BeiDou (BDS) receiver only after the live-feed gate in §7.1. GPS is not a prerequisite for ADS-B deployment.
 
-**Outside release 1:** MLAT (multilateration), Beast Reduce, a TCP listener on the P4, raw I/Q streaming, secondary feeds, a web dashboard, an HTTP diagnostics server and local aircraft storage. Preserve sample timing for future MLAT evaluation. Do not claim MLAT compatibility from timestamp format alone.
+**Outside release 1:** MLAT (multilateration), Beast Reduce, an inbound Beast listener, raw I/Q streaming, secondary feeds, an aircraft dashboard and local aircraft storage. Preserve sample timing for future MLAT evaluation. Do not claim MLAT compatibility from timestamp format alone.
 
 ## 2. Hardware and software baseline
 
@@ -122,9 +124,9 @@ References: [Beast format](https://wiki.jetvision.de/wiki/Mode-S_Beast:Data_Outp
 
 ## 5. Network and server integration
 
-**NET-01:** Use station mode, DHCP and a 5 GHz-only SSID. Confirm the associated band after reconnect. Use a stable LAN address for Ultrafeeder. No fixed P4 address, discovery protocol, fallback access point or inbound P4 service is required.
+**NET-01:** Use station mode, DHCP and a 5 GHz-only SSID. Confirm the associated band after reconnect. Use a stable LAN address for Ultrafeeder. Provide a persistent HTTP service for settings, diagnostics, firmware updates and recovery. If the saved network remains unavailable, offer a setup access point while station retries continue.
 
-The four deployment inputs are `WIFI_SSID`, `WIFI_PASSWORD`, `BEAST_HOST` and `BEAST_PORT` (default `30004`). Keep credentials out of source control and logs. Firmware update provisioning is separate from the feed configuration.
+The four deployment inputs are `WIFI_SSID`, `WIFI_PASSWORD`, `BEAST_HOST` and `BEAST_PORT` (default `30004`). Keep credentials out of source control and logs. Keep HTTP management independent of the Beast destination and forwarding state.
 
 **NET-02:** Maintain one outbound TCP connection. Enable TCP keepalive. Batch complete records for up to 10–20 ms initially, or flush when staging fills. Handle partial writes by continuing from the unsent byte. If a partial record cannot finish within the send deadline, close the connection. Never continue a partial record on a new socket.
 
@@ -155,13 +157,19 @@ No replacement pull connector is needed. The [Ultrafeeder startup script](https:
 | Decoder stops while input advances | Count the stall. Recover through the task watchdog if progress does not resume. |
 | Access point or server unavailable | Follow NET-04. Keep processing samples. Do not enter a reboot loop. |
 | C5 transport unresponsive | Reinitialize ESP-Hosted. Reset the C5 through the board support path if necessary. Reassociate and reconnect. |
-| Persistent local failure | Escalate to a controlled P4 restart with bounded retry frequency. Record the reset cause. Verify whether the dongle also loses power. |
+| Sender stops making progress with queued data | Close the stalled connection and reconnect. Check that the sender resumes work or retries. |
+| Fatal local fault or stalled recovery | Restart the P4 automatically if local recovery fails within a bounded time. Use the watchdog if software cannot restart. Limit restart frequency. Record the reset cause. |
+| Repeated crashes at startup | Stop the reboot loop. Keep HTTP recovery available without starting the receiver tasks. |
+
+After a normal restart, restore the saved configuration. Resume capture and any forwarding enabled at startup without operator intervention. Report the reset cause and recovery state over HTTP. A responsive web page alone does not prove that the receiver works.
 
 **OPS-02:** Expose concise serial diagnostics: firmware and C5 versions, uptime, reset reason, USB errors, measured sample rate, discontinuities, queue peaks, decoder time, accepted and rejected frames by format, gain, clipping, minimum free heap, Wi-Fi band and RSSI, reconnects, sent records and drops. Use indoor Ultrafeeder statistics for remote reception monitoring. Keep counters in RAM. Avoid per-message logs.
 
-**OPS-03:** Support authenticated over-the-air (OTA) firmware updates with two application slots and [ESP-IDF rollback](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/system/ota.html). Stop capture cleanly before an update. Confirm the new image only after bounded local checks of receiver progress, tasks and C5 communication. Do not require aircraft traffic or a reachable indoor server. Verify rollback after an interrupted update and failed first boot. Select the update transport and credential provisioning before implementing OTA; do not add a permanent management listener by default.
+**OPS-03:** Support over-the-air (OTA) firmware updates and recovery over plain HTTP without authentication. Use two application slots and [ESP-IDF rollback](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/system/ota.html). Keep `/recovery` available independently of the main web interface and SDR operation.
 
-A P4 reboot may leave USB VBUS powered. Verify recovery with the [board schematic](https://github.com/waveshareteam/ESP32-P4-NANO-WIFI6-DB/blob/main/hardware/schematics/ESP32-P4-NANO-WIFI6-DB.pdf) and actual hardware. If a hung dongle requires physical intervention, record this as an unattended-operation gap before considering a power-control hardware change.
+Stop capture cleanly before an update. If the upload fails, resume the current application. Confirm a trial only after bounded checks of HTTP access, C5 communication and receiver task health. With an attached, supported SDR, verify capture and decoder progress. Accept a valid wait for an absent SDR. Do not require aircraft traffic or a reachable indoor server. If the trial fails or confirmation expires, automatically return to the previous working image.
+
+A P4 reboot may leave USB VBUS powered. Check whether the dongle loses power during a restart. Verify recovery with the [board schematic](https://github.com/waveshareteam/ESP32-P4-NANO-WIFI6-DB/blob/main/hardware/schematics/ESP32-P4-NANO-WIFI6-DB.pdf) and actual hardware. If a hung dongle requires physical intervention, record this as an unattended-operation gap before considering a power-control hardware change.
 
 ## 7. Qualification and release decisions
 
@@ -173,7 +181,8 @@ These are proposed acceptance targets, not completed tests. Record the firmware 
 | Q2 — Board feasibility | Verify actual 5 GHz association and recovery on the target C5 firmware. Run USB capture at 2.4 MS/s for 24 hours with concurrent network activity. Require 4.8 MB/s nominal and zero unexplained discontinuities or overruns. Use RTL counter mode if supported; byte totals alone cannot prove continuity. |
 | Q3 — Decoder | Replay identical CU8 recordings through the P4 decoder and reference readsb with comparable correction settings. Match by frame bytes and sample time. Target ≥95% of reference valid DF17/18 frames. Investigate unmatched frames. Verify parity rejection, block boundaries, gaps, quiet input, overload and gain stability. |
 | Q4 — Protocol | Check known short and long frames with `0x1A` in every body field, timestamp wrap, phase offsets, partial writes and reconnects. Verify the actual indoor readsb accepts the stream without framing errors or stale replay. |
-| Q5 — Recovery | Interrupt the access point, DHCP, TCP peer and USB stream separately. Unplug and reinsert the SDR. Restart the server. Exercise watchdog and OTA rollback paths. Require automatic recovery without manual intervention or network-induced capture stalls. |
+| Q5: Recovery | Interrupt the access point, DHCP, TCP peer and USB stream separately. Unplug and reinsert the SDR. Restart the server. Require automatic recovery without manual intervention or network-induced capture stalls. Verify HTTP access and fresh Beast delivery after recovery. |
+| Q5: Local faults and HTTP recovery | Stall the decoder and sender separately. Test the watchdog reset path. Verify automatic recovery or restart and return of the saved feed. Test an interrupted upload and a failed trial boot. Verify that a working image remains reachable. After repeated crashes, install a working image through `/recovery` without a USB cable. |
 | Q5-SD — Optional storage experiment | Benchmark the installed microSD card during capture and controlled outages. Apply the decision rules below. A failed experiment excludes SD storage, not the live receiver. |
 | Q6 — Deployment | Run 72 hours on the bench, 48 hours enclosed under representative thermal load, then seven days outdoors. Verify supply voltage at the dongle, enclosure and SDR temperatures, power consumption and reception against comparable Pi periods. Investigate material range or position-rate regression. |
 | Q7 — Endurance | Complete 30 days unattended without manual recovery, unexplained resets, sustained memory loss or unexplained capture drops. Account separately for planned interruptions and network discards. |
