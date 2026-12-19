@@ -228,3 +228,15 @@ These are separate estimates from `timing-host.csv`, build `ecbec68c29b8`, not p
 | collisions | 26→27 | 1.11 [0.55, 1.67] | 1.14 [0.6, 1.68] |
 
 </details>
+
+## Advanced decoder: physical P4 benchmark
+
+The host performance gate failed. The user authorized a separate hardware benchmark with the original overhead limits. The host checks for output equivalence, schedule, sanitizer errors and event coverage remained mandatory. The physical runs do not change the host result.
+
+The isolated trial image was `0.15.0-timing` (binary SHA-256 `f6d80417842f27f7121e203dc27fbcccc391452de0fffd9cc0daf8e3b6d4a220`). Its linked code has no confirmation or frame submission function. Each boot uses 400 MHz, 2.4 MS/s, fixed 36.4 dB gain and shadow measurements. The worker skips 1,024 live transfers and captures 320 contiguous blocks (5 MiB). One live transfer paces each replay block. Each of 37 arms runs on those same bytes in both directions, starting at capture CRC32 modulo 37. Eight warmup blocks precede a reset and 320 measured blocks. Including capture and warmup, the 25,616 transfers take about 87.44 seconds. Automatic rollback starts at 180 seconds.
+
+The worker clock includes selection, decoder, callback checksum, shadow work, publication and preemption. It excludes setup, drain, row export and summary calculations. Decoder-only time excludes selection, shadow work and publication. This is concurrent capture and replay, not live end-to-end forwarding. Each pass checks shadow completions at blocks 147 and 293 and timing publication at 256. Final arms also check the option minute rollover at 160. The event times are full worker times for those blocks, not incremental costs. A pass p99 is the 317th smallest duration of 320.
+
+**First attempt: incomplete.** The trial started in ota_0 (boot 459272107) after a single upload from confirmed boot 2095196417. The collector received a response without `boot_id` before it collected a complete pair of rounds. It rejected the attempt. No timing rows were accepted. The original firmware returns reduced diagnostics for `/api/info?first=0` without `boot_id`, but full diagnostics for `/api/info`. The missing field is consistent with a firmware transition. The response alone does not explain why the trial ended early. The historical crash record names a different ELF.
+
+The client verified automatic rollback to confirmed 0.15.0 in ota_1 (boot 730479758). The original ELF digest matched, streaming and automatic gain resumed, and both forwarding settings were off. The series stopped without a second upload. P4 overhead and continuity remain unverified.
