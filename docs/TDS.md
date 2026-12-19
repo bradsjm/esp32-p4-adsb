@@ -1,0 +1,223 @@
+# Technical Design Specification: outdoor ADS-B receiver
+
+**Revision 1.1 · ADS-B first, optional GPS/BDS second · Hardware qualification in progress**
+
+[Bench results and unresolved qualification checks](SPIKE-RESULTS.md)
+
+This document defines the first firmware release for the Waveshare ESP32-P4-NANO-WIFI6-DB. It replaces the outdoor Raspberry Pi, not the indoor Ultrafeeder server. The goal is continuous, unattended 1090 MHz reception over 5 GHz Wi-Fi.
+
+Use the numbered requirements below to guide implementation and review. **Must** identifies a requirement. **Starting values** are engineering estimates, not measured results. Record changes to requirements here with their rationale and verification impact. Record the exact hardware, software versions and measured results with each qualification run.
+
+## 1. System boundary
+
+The existing installation has operated for more than two years. The Pi runs Ultrafeeder's `readsb` with automatic gain. The indoor Ultrafeeder currently connects to the Pi using `30006,beast_in` (normally Beast Reduce). The replacement changes both the connection direction and the output policy.
+
+```text
+Outdoor enclosure                                    Indoor server
+
+1090 MHz antenna → filter → RTL-SDR Blog V3
+                                │ USB-A High-Speed
+                                ▼
+                         ESP32-P4 receiver
+                         capture → demodulate → validate → Beast
+                                │ SDIO
+                         ESP32-C5 station ── 5 GHz Wi-Fi ──► Ultrafeeder
+                               TCP client                  TCP :30004
+                                                           readsb
+```
+
+| ID | Requirement |
+| --- | --- |
+| SYS-01 | Retain the antenna, 1090 MHz filter, RTL-SDR V3, enclosure and power supply. Verify power and temperature under the new load. |
+| SYS-02 | Use native ESP-IDF and FreeRTOS on the P4. Use the onboard C5 for 5 GHz Wi-Fi only. |
+| SYS-03 | Boot without operator input. Start reception independently of Wi-Fi, DHCP and server availability. |
+| SYS-04 | Send original validated Mode-S frames through one outbound full Beast TCP connection. Prefer current data to delayed delivery. |
+| SYS-05 | Keep aircraft tracking, position decoding, visualization, message reduction and downstream distribution on the server. |
+
+**Development order:** Phase 1 delivers live ADS-B to Ultrafeeder without GPS. Phase 2 adds the ATGM336H GPS/BeiDou (BDS) receiver only after the live-feed gate in §7.1. GPS is not a prerequisite for ADS-B deployment.
+
+**Outside release 1:** MLAT (multilateration), Beast Reduce, a TCP listener on the P4, raw I/Q streaming, secondary feeds, a web dashboard, an HTTP diagnostics server and local aircraft storage. Preserve sample timing for future MLAT evaluation. Do not claim MLAT compatibility from timestamp format alone.
+
+## 2. Hardware and software baseline
+
+| Item | Selection and constraints |
+| --- | --- |
+| Board | Waveshare ESP32-P4-NANO-WIFI6-DB, ESP32-P4NRW32X, 32 MB PSRAM. Confirm flash size before selecting the OTA partition layout. |
+| USB | Connect the dongle directly to the Type-A High-Speed host. The Type-C connector provides power, flashing and serial diagnostics. |
+| Wi-Fi | ESP32-C5-MINI-1U with external dual-band antenna. Use ESP-Hosted and `esp_wifi_remote` over SDIO. Reserve GPIO18/19 for clock/command, GPIO14–17 for data and GPIO54 for C5 reset. |
+| SDR | RTL2832U with R860 tuner and 1 PPM TCXO. Use the R820T2-compatible tuner path. Verify the actual dongle by probe, not USB ID alone. |
+| Toolchain | Start from the Waveshare BSP and station example. The BSP requires ESP-IDF ≥5.5. Verify the P4 revision, C5 firmware and component combination together. |
+| USB driver | Use `hardcoreerik/esp-rtl-sdr` v0.99 with the [bench patch](../spikes/hardware-qualification/rtl2832.patch) for qualification. Stock v0.99 rejected the installed `0bda:2832` dongle. Require a positive tuner probe. |
+
+Pin the ESP-IDF revision, component dependencies, driver commit and C5 firmware after qualification. Record the build configuration and partition table. Review licenses before importing code: the proposed driver is AGPL-3.0-only. Reference projects are not automatically approved dependencies.
+
+The [board documentation](https://docs.waveshare.com/ESP32-P4-NANO-WIFI6-DB) confirms dual-band hardware. The [station example](https://github.com/waveshareteam/ESP32-P4-NANO-WIFI6-DB/tree/main/examples/esp_idf/03_wifistation) specifies a 2.4 GHz access point. A successful example build does not prove 5 GHz operation.
+
+## 3. Capture and processing
+
+### 3.1 Acquisition contract
+
+- **RF-01:** Tune to `1090000000 Hz`. Target `2400000` complex samples/s. Use unsigned interleaved 8-bit I/Q (CU8): `I0,Q0,I1,Q1,…`. This is 4,800,000 bytes/s or 38.4 Mbit/s before USB overhead.
+- **RF-02:** Disable direct sampling, tuner hardware AGC and RTL digital AGC. Start with automatic tuner bandwidth and 0 PPM correction. Keep the bias tee off unless the existing RF chain requires DC power and the filter and load support it.
+- **RF-03:** Use multiple asynchronous bulk-IN transfers. Run device setup and recovery outside the USB event callback. Use event notifications or semaphores rather than polling.
+- **RF-04:** Copy borrowed callback data into preallocated application-owned storage before returning. Pass block length, sequence, continuity status and first complex-sample index to the decoder. Never queue borrowed pointers.
+- **RF-05:** Detect queue overflow, sequence gaps, invalid lengths, transfer errors and uncertain tuner state. Count each fault. Never join samples across a discontinuity. Reject data from an unconfirmed tuner configuration.
+
+Use the actual number of complete I/Q pairs received, not the requested transfer size, for sample accounting. A short transfer is diagnostic evidence, not proof of a known number of missing samples. On overload, drop a complete block without blocking the USB callback. Mark the next delivered block discontinuous. Advance the sample index for known losses. For unknown losses, follow TIME-03.
+
+### 3.2 Task and memory layout
+
+Keep USB and DSP work independent of TCP send latency. Give each queue one producer and one consumer. The network task owns the socket. The receiver control task owns tuner changes and USB lifecycle operations. The decoder requests gain changes through that task.
+
+| Work | Starting placement | Constraint |
+| --- | --- | --- |
+| USB events and acquisition | Core 0, high priority | Replenish transfers promptly. Never wait for network I/O. |
+| Magnitude, demodulation, validation and Beast encoding | Core 1, high priority | Keep up with input continuously. Yield when no samples are available. |
+| C5 management and TCP sender | Core 0, normal priority | Use bounded sends. Never stall the decoder. |
+| Health supervision and maintenance | Either core | Observe independent progress counters. Keep flash operations out of the capture path. |
+
+**Starting values:** four 16 KiB USB transfers, 512 KiB I/Q ring (about 109 ms), 320 complex samples of overlap, 64 KiB maximum frame queue and 4 KiB TCP staging. Use driver-supported DMA memory for USB and internal RAM for hot DSP data. Profile PSRAM for the ring. Adjust these values from queue high-water marks, CPU time and minimum free heap, not nominal PSRAM capacity.
+
+### 3.3 Demodulation and validation
+
+- **DSP-01:** Convert I/Q to magnitude, detect the Mode-S preamble, evaluate candidate sampling phases, then slice 56-bit or 112-bit frames. Prefer integer arithmetic in the hot path. Keep the decoder and Beast encoder independent of ESP-IDF so identical recordings can run on a desktop.
+- **DSP-02:** Preserve incomplete frames across contiguous blocks. At 2.4 MS/s, a 120 µs long transmission spans 288 samples. Include the detector's look-ahead and emit each candidate start at most once across overlapping blocks.
+- **DSP-03:** Support DF4, DF5, DF11, DF17, DF18, DF20 and DF21. Apply format-specific parity rules, including DF11 interrogator parity. Accept address-parity replies only against a bounded, expiring cache of independently confirmed ICAO addresses. The cache is not an aircraft tracker.
+- **DSP-04:** Start without bit repair. Do not emit unvalidated candidates. Preserve legitimate repeated broadcasts. Do not suppress frames by aircraft, position or elapsed time.
+
+Use the [2.4 MS/s phase-aware decoder](https://github.com/jstockdale/adsb-scope/blob/main/main/examples/adsb_receiver/mode_s_2400.c) as the primary reference. If sustained operation fails, compare the [2 MS/s phase-aware alternative](https://github.com/smhgzll/esp32-p4-sdr-media-center/blob/main/sdr7b/main/adsb.c) on equivalent recordings. Do not silently change rate or run a second production decoder. A rate change requires new timing, overlap and reception qualification.
+
+### 3.4 Software autogain
+
+**GAIN-01:** Use [readsb's built-in software autogain](https://github.com/wiedehopf/readsb#autogain) as the reference. Confirm the old Pi setting: `READSB_GAIN=auto` selects this algorithm; `autogain` selects Ultrafeeder's slower legacy script. Do not infer the old algorithm from the word “autogain.”
+
+**GAIN-02:** Estimate noise and strong-signal levels over valid samples. Adjust one supported R860 gain step at a time with hysteresis and a settling interval. Reduce gain on sustained overload. Increase it only when noise and overload permit. Do not use aircraft count as a gain target. Confirm the applied step before reporting it. Exclude gaps and settling periods from decisions.
+
+**GAIN-03:** Support fixed gain for comparison. Prefer the Pi's observed stable gain for initial trials; otherwise start near 40.2 dB at a supported step. Restore the last confirmed stable setting after a stream restart. Do not write every adjustment to flash. Calibrate thresholds against the chosen magnitude scale before adopting readsb constants.
+
+## 4. Beast wire contract
+
+**BEAST-01:** Send standard, unreduced binary Beast. No JSON, text delimiters, custom headers, statistics or log messages may enter the stream.
+
+| Field | Encoding |
+| --- | --- |
+| Prefix | `0x1A` followed by `0x32` for a 56-bit frame or `0x33` for a 112-bit frame |
+| Timestamp | Six bytes, most significant byte first, 12 MHz receiver clock |
+| Signal | One byte, normalized amplitude. For normalized mean signal power `p`, round `255 × sqrt(clamp(p, 0, 1))`. Do not encode dB directly. |
+| Frame | Original 7 or 14 bytes, including parity |
+
+**BEAST-02:** Double each `0x1A` in the timestamp, signal and frame. Do not double the prefix marker. Before escaping, records contain 16 or 23 bytes. At 1,000 long messages/s, the unescaped payload is 184 kbit/s. This is why the P4 does not need Beast Reduce.
+
+**TIME-01:** Maintain a 64-bit count of complex samples within a continuous capture epoch. Derive time from the preamble sample index, not USB callbacks, wall time, Wi-Fi or TCP delivery.
+
+**TIME-02:** Match readsb's end-of-bit-56 convention for both frame lengths. At 2.4 MS/s, one sample equals five 12 MHz ticks. The preamble plus 56 data bits takes 64 µs, or 768 ticks. Express the fractional preamble offset in ticks relative to the selected sample, exactly once.
+
+```text
+timestamp = (5 × preamble_sample_index + phase_ticks + 768) mod 2^48
+```
+
+**TIME-03:** On unknown sample loss or a new SDR stream, clear overlap, discard queued frames from the previous epoch and reset sample timing. Close the old TCP stream before sending the new epoch. A network outage alone must not reset the sample clock. Normal 48-bit wrap is not a fault.
+
+References: [Beast format](https://wiki.jetvision.de/wiki/Mode-S_Beast:Data_Output_Formats), [readsb timing](https://github.com/wiedehopf/readsb/blob/dev/demod_2400.c#L511-L516), [readsb encoder and input parser](https://github.com/wiedehopf/readsb/blob/dev/net_io.c).
+
+## 5. Network and server integration
+
+**NET-01:** Use station mode, DHCP and a 5 GHz-only SSID. Confirm the associated band after reconnect. Use a stable LAN address for Ultrafeeder. No fixed P4 address, discovery protocol, fallback access point or inbound P4 service is required.
+
+The four deployment inputs are `WIFI_SSID`, `WIFI_PASSWORD`, `BEAST_HOST` and `BEAST_PORT` (default `30004`). Keep credentials out of source control and logs. Firmware update provisioning is separate from the feed configuration.
+
+**NET-02:** Maintain one outbound TCP connection. Enable TCP keepalive. Batch complete records for up to 10–20 ms initially, or flush when staging fills. Handle partial writes by continuing from the unsent byte. If a partial record cannot finish within the send deadline, close the connection. Never continue a partial record on a new socket.
+
+**NET-03:** Drop complete records while disconnected. On backpressure, discard the oldest unsent complete records and count losses. Start with a one-second maximum queue age and a two-second send deadline. Flush stale application buffers on disconnect. Never replay an outage backlog or drop bytes from the middle of a live record.
+
+**NET-04:** Retry Wi-Fi and TCP independently, indefinitely, with exponential backoff from one second to a maximum of 30 seconds. Reset backoff after stable recovery. Recreate the socket after loss of IP connectivity. Server failure alone must not reset Wi-Fi, USB or the board.
+
+### Server cutover
+
+1. Save the current Pi and indoor Ultrafeeder configuration for rollback.
+2. Verify that the indoor host accepts TCP `30004` from the receiver LAN. In Docker bridge mode, publish `30004:30004/tcp` if necessary.
+3. Remove only the old Pi `…,30006,beast_in` connector from the indoor configuration. Preserve unrelated connectors and feeder settings.
+4. Set `BEAST_HOST` to the indoor server and `BEAST_PORT` to `30004`. Start the P4 with the existing dongle.
+5. Confirm that indoor readsb receives valid messages and updates aircraft positions. Check that only one receiver path is active.
+
+No replacement pull connector is needed. The [Ultrafeeder startup script](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder/blob/main/rootfs/etc/s6-overlay/scripts/readsb) configures the Beast input listener. Port `30005` is full output and `30006` is reduced output, not the P4 destination.
+
+**Rollback:** Stop the P4, reconnect the SDR to the Pi and restore the saved connector. Confirm reception before leaving the site.
+
+## 6. Unattended operation
+
+**OPS-01:** Supervise progress, not aircraft traffic. Quiet airspace is normal. Monitor completed USB bytes, decoder consumption and network delivery independently. Feed watchdogs only on evidence of task progress or a valid idle state.
+
+| Condition | Recovery in order |
+| --- | --- |
+| Dongle absent | Wait for enumeration. Reapply frequency, sample rate, bias and gain after attachment. |
+| USB stops while streaming | Check progress after one second initially. Stop and drain transfers. Restart the stream, then reinitialize the USB host if needed. |
+| Decoder stops while input advances | Count the stall. Recover through the task watchdog if progress does not resume. |
+| Access point or server unavailable | Follow NET-04. Keep processing samples. Do not enter a reboot loop. |
+| C5 transport unresponsive | Reinitialize ESP-Hosted. Reset the C5 through the board support path if necessary. Reassociate and reconnect. |
+| Persistent local failure | Escalate to a controlled P4 restart with bounded retry frequency. Record the reset cause. Verify whether the dongle also loses power. |
+
+**OPS-02:** Expose concise serial diagnostics: firmware and C5 versions, uptime, reset reason, USB errors, measured sample rate, discontinuities, queue peaks, decoder time, accepted and rejected frames by format, gain, clipping, minimum free heap, Wi-Fi band and RSSI, reconnects, sent records and drops. Use indoor Ultrafeeder statistics for remote reception monitoring. Keep counters in RAM. Avoid per-message logs.
+
+**OPS-03:** Support authenticated over-the-air (OTA) firmware updates with two application slots and [ESP-IDF rollback](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/system/ota.html). Stop capture cleanly before an update. Confirm the new image only after bounded local checks of receiver progress, tasks and C5 communication. Do not require aircraft traffic or a reachable indoor server. Verify rollback after an interrupted update and failed first boot. Select the update transport and credential provisioning before implementing OTA; do not add a permanent management listener by default.
+
+A P4 reboot may leave USB VBUS powered. Verify recovery with the [board schematic](https://github.com/waveshareteam/ESP32-P4-NANO-WIFI6-DB/blob/main/hardware/schematics/ESP32-P4-NANO-WIFI6-DB.pdf) and actual hardware. If a hung dongle requires physical intervention, record this as an unattended-operation gap before considering a power-control hardware change.
+
+## 7. Qualification and release decisions
+
+These are proposed acceptance targets, not completed tests. Record the firmware build, SDR identity, gain mode, input source, duration, counters and exceptions for each run. Do not compare full Beast frame counts directly with the old reduced stream.
+
+| Gate | Evidence and pass criteria |
+| --- | --- |
+| Q1 — Pi baseline | Before removal, capture seven representative days if available. Record local readsb pre-reduction rates, positions, range, aircraft counts, signal levels, gain configuration and power. Save the server configuration. |
+| Q2 — Board feasibility | Verify actual 5 GHz association and recovery on the target C5 firmware. Run USB capture at 2.4 MS/s for 24 hours with concurrent network activity. Require 4.8 MB/s nominal and zero unexplained discontinuities or overruns. Use RTL counter mode if supported; byte totals alone cannot prove continuity. |
+| Q3 — Decoder | Replay identical CU8 recordings through the P4 decoder and reference readsb with comparable correction settings. Match by frame bytes and sample time. Target ≥95% of reference valid DF17/18 frames. Investigate unmatched frames. Verify parity rejection, block boundaries, gaps, quiet input, overload and gain stability. |
+| Q4 — Protocol | Check known short and long frames with `0x1A` in every body field, timestamp wrap, phase offsets, partial writes and reconnects. Verify the actual indoor readsb accepts the stream without framing errors or stale replay. |
+| Q5 — Recovery | Interrupt the access point, DHCP, TCP peer and USB stream separately. Unplug and reinsert the SDR. Restart the server. Exercise watchdog and OTA rollback paths. Require automatic recovery without manual intervention or network-induced capture stalls. |
+| Q5-SD — Optional storage experiment | Benchmark the installed microSD card during capture and controlled outages. Apply the decision rules below. A failed experiment excludes SD storage, not the live receiver. |
+| Q6 — Deployment | Run 72 hours on the bench, 48 hours enclosed under representative thermal load, then seven days outdoors. Verify supply voltage at the dongle, enclosure and SDR temperatures, power consumption and reception against comparable Pi periods. Investigate material range or position-rate regression. |
+| Q7 — Endurance | Complete 30 days unattended without manual recovery, unexplained resets, sustained memory loss or unexplained capture drops. Account separately for planned interruptions and network discards. |
+
+**Q5-SD test procedure — installed microSD card.** This experiment evaluates outage diagnostics and offline analysis. It does not authorize replay into the live Beast connection or add storage to release 1.
+
+1. Check the board schematic and driver configuration for pin, SD host and DMA conflicts with C5 SDIO. Identify the card, bus mode, clock, filesystem and free space. Mount read-only first. Never format the card or overwrite existing files. If the card is not usable, report why and continue capture without it.
+2. Establish a no-card-I/O baseline with 2.4 MS/s USB capture, decoding and 5 GHz traffic. Repeat each load for at least 10 minutes with the same recording or counter pattern. Use a separate low-priority writer, a bounded RAM queue and a new scratch file capped at 64 MiB. Stop before free space drops below 10%. Reuse only the scratch file. Verify its contents by readback and remove it after the test.
+3. Compare event summaries, simulated encoded Beast traffic at the measured peak and twice that rate, and a short 4.8 MB/s raw-I/Q burst for diagnostic recording. Do not feed synthetic frames to Ultrafeeder. Compare 4 KiB and 32 KiB batches with a flush each second. Measure sustained throughput, median, 99th percentile and maximum write and flush latency, readback errors, queue peak and discarded data. Record CPU time, minimum free heap, USB errors, decoder drops and validated frame counts.
+4. Disconnect only the station for 10 seconds, 1 minute and 5 minutes. Repeat with only the TCP peer unavailable. Compare storage disabled and enabled. Time recovery to the first fresh frame. Verify the outage log against the test timeline. Simulate a full card, a failed write and a stalled writer without filling the card. Confirm that capture and reconnect continue and the device can boot without a card.
+5. For each workload, require zero new capture gaps, no loss of expected replay frames, no resets, no stale network replay and no recovery delay beyond the baseline variation. Require correct readback and no storage loss at twice the target event or frame rate. Check that queue capacity exceeds peak bytes/s multiplied by the longest measured storage stall. Report safe outage duration from usable bytes divided by measured bytes/s, and estimate daily writes and wear. A raw burst result does not qualify continuous recording.
+
+**Decision:** Prefer RAM counters if they explain the outage. Consider SD event logs only if they retain useful evidence across a reboot without affecting reception. Evaluate offline frame storage separately if it provides additional value. Even a fast card cannot make delayed aircraft reports current. Discard outage frames from the live path under NET-03.
+
+**First implementation milestone:** prove Q2 with the actual board, V3 and C5 firmware before committing to a decoder port. Then qualify the decoder, Beast output, recovery and outdoor operation in that order. Retain the Pi as the rollback option through Q7.
+
+### 7.1 Phase 2 — ATGM336H GPS/BDS
+
+**Entry gate:** Complete Q1–Q4 without GPS. Before starting GPS integration, confirm that the P4 receives live aircraft transmissions and indoor Ultrafeeder displays updated aircraft positions from its Beast stream. Record the working firmware version and reception metrics as the comparison baseline. A recording replay or TCP connection alone does not pass this gate.
+
+**GPS-01 — Hardware.** Reserve the following P4 pins during Phase 1. Do not require a connected module or initialize GPS in that phase.
+
+| ATGM336H breakout | P4 connection | Purpose |
+| --- | --- | --- |
+| TXD | GPIO20, UART1 RX | Receive NMEA time and position reports |
+| RXD | GPIO21, UART1 TX | Send configuration commands if needed |
+| PPS | GPIO22, timer capture input | Measure the one-pulse-per-second reference |
+| GND | GND | Common reference |
+| VCC | Supply specified for the actual breakout | Verify before wiring |
+
+Confirm the breakout exposes PPS and accepts the selected supply. Verify 3.3 V signal compatibility and PPS polarity. The [ATGM336H-5N31 example breakout](https://universal-solder.ca/downloads/UNIVERSAL-SOLDER_26793_ATGM336H_GPS___BeiDou_Module_Rev_A.pdf) does not establish the wiring of every variant. Start with 9600 baud, 8N1 and 1 Hz NMEA reports.
+
+**GPS-02 — Time and position.** Validate NMEA checksums and time validity before setting system UTC. Use hardware timer capture for PPS. Associate pulses with UTC only after verifying the module's pulse-to-message timing. Report fix quality, satellite count, position, altitude, data age and PPS status through local diagnostics. Mark stale or invalid data unavailable. Do not add GPS records to Beast or override Ultrafeeder's configured site coordinates.
+
+**GPS-03 — Isolation.** Missing hardware, malformed serial data, loss of fix or loss of PPS must not block boot, trigger a receiver restart, prevent OTA confirmation or interrupt capture, decoding or TCP delivery. Keep TIME-01 through TIME-03 unchanged. PPS references the P4 clock, not the RTL-SDR sample clock. MLAT remains out of scope.
+
+**Phase 2 acceptance:** Boot with the module absent and with no fix. Acquire a valid fix and compare reported UTC and position with a known reference. Interrupt and restore UART and PPS separately. Verify that diagnostics reflect each loss and recovery without a GPS-induced sample gap, Beast timestamp reset, TCP reconnect or reboot. Compare reception with the Phase 1 baseline. Apply Q5–Q7 to the firmware and hardware configuration selected for deployment.
+
+## 8. Implementation references and evidence limits
+
+| Reference | Use and limitation |
+| --- | --- |
+| [Waveshare ESP-IDF guide](https://docs.waveshare.com/ESP32-P4-NANO-WIFI6-DB/ESP-IDF) and [ESP-Hosted](https://github.com/espressif/esp-hosted-mcu) | Board setup and C5 transport. Verify the exact firmware pair on 5 GHz. |
+| [RTL-SDR V3 guide](https://www.rtl-sdr.com/rtl-sdr-blog-v-3-dongles-user-guide/) and [R860 designation](https://www.rtl-sdr.com/the-r860-will-replace-the-r820t2-same-chip-different-name/) | Bias supply and tuner compatibility. Confirm the installed filter and dongle revision. |
+| [ESP-IDF USB host](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/peripherals/usb_host.html), [driver API](https://github.com/hardcoreerik/esp-rtl-sdr/blob/v0.99/docs/API.md) and [V3 profile](https://github.com/hardcoreerik/esp-rtl-sdr/blob/v0.99/docs/BLOG_V3_PROFILE.md) | Asynchronous capture, borrowed data and lifecycle. Check the [published rate matrix](https://github.com/hardcoreerik/esp-rtl-sdr/blob/v0.99/docs/captures/tab5_rate_matrix_2026-10-01/README.md) before interpreting throughput claims. |
+| [Headless P4 receiver](https://github.com/nonlineartom/esp32-P4-1090-ASB-D-) and [adsb-scope decoder notes](https://github.com/jstockdale/adsb-scope/blob/main/docs/DECODER.md) | Queue handling and recorded-signal comparisons. Neither establishes the performance of this board and dongle combination. |
+| [Ultrafeeder configuration](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder#optional-networking-parameters) | Confirm the deployed image's port mapping and old gain mode before migration. |
