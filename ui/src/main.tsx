@@ -11,6 +11,12 @@ import '../style.css';
 const views={Status:activity,Network:wifi,System:cpu,Firmware:upload};
 // Keep the selected view while metrics refresh.
 const view=signal<keyof typeof views>('Status');
+// Separate local receiver health from WiFi availability.
+const conditions={starting:'Starting',waiting:'Waiting for RTL-SDR',running:'Running',degraded:'Degraded',recovering:'Recovering',recovery:'Recovery mode'};
+// Translate service codes into short labels.
+const causes:Record<string,string>={acquisition:'USB capture',decoder:'Decoder',sender:'Beast sender',network:'WiFi manager',http:'HTTP service',usb_disabled:'USB disabled',unsupported:'Unsupported SDR',manual:'Manual'};
+// Leave unseen events blank.
+function age(seconds:number|null){return seconds===null?null:seconds+' s ago'}
 // Format byte counts without implying unavailable hardware has zero capacity.
 function memory(n:number|null){return n===null?'—':Math.round(n/1024).toLocaleString()+' KiB'}
 // Render live readings with explicit units.
@@ -27,6 +33,8 @@ function App(){
   if(!d)return <main aria-live="polite">{offline.value?'No response. Retrying…':'Connecting…'}</main>;
   // Omit receiver rows if the device returns to management-only firmware.
   const rx=d.receiver;
+  // Show supervisor data only on builds that publish it.
+  const h=d.health;
   // Reuse the same units and status on both pages.
   const live=rx&&{'RTL-SDR':states[rx.state],'Sample rate':rx.measured_sps.toLocaleString()+' pairs/s'};
   // Older receiver builds do not expose the decoder.
@@ -76,6 +84,8 @@ function App(){
       <SetupWizard info={d} finish={()=>view.value='Status'}/></>:
       view.value==='Firmware'?<FirmwareUpdate info={d}/>:
       view.value==='System'?<>
+      {h&&<Rows values={{'Consecutive failures':h.failure_streak,'Automatic restarts':h.automatic_restarts,
+        'WiFi disconnects':d.station_disconnects??null,'Previous firmware':d.previous}}/>}
       {rx&&<Rows values={{...live,'USB device':rx.present?'Attached':'Not detected',
         Profile:rx.profile==='blog_v3_r820t2'?'Blog V3 (R820T2)':rx.profile,
         Frequency:rx.frequency_hz/1e6+' MHz','Target rate':rx.target_sps.toLocaleString()+' pairs/s',
@@ -137,6 +147,9 @@ function App(){
       <Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz','C5 firmware':d.c5,'Station MAC':d.mac,'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'Build date':d.build,'ELF SHA-256':d.elf_sha256}}/>
       <Rows values={{'Free internal memory':memory(d.heap_free),'Minimum free':memory(d.heap_min),'Largest block':memory(d.heap_largest),'Free PSRAM':memory(d.psram_free),'Total PSRAM':memory(d.psram_total),Flash:memory(d.flash)}}/></>:
       <><section><h2 class={offline.value||!d.ip?'':'ok'}>{offline.value?'Offline':d.ip?'WiFi connected':'Reconnecting…'}</h2><p>{d.ssid} · {d.ip??'No address'}</p></section>
+      {h&&<Rows values={{Receiver:conditions[h.state],...(h.reason&&{'Affected service':causes[h.reason]}),
+        'Last restart':h.last_restart_reason?causes[h.last_restart_reason]:null,
+        'Last sample':age(h.sample_age_s),'Last decoded block':age(h.decode_age_s),'Last Beast send':age(h.send_age_s)}}/>}
       {live&&<Rows values={{...live,...decoding,...forwarding}}/>}
       <Rows values={{Signal:d.rssi===null?null:d.rssi+' dBm',Channel:d.channel,Uptime:d.uptime_s+' s','Free internal memory':memory(d.heap_free),Firmware:d.version+' · '+d.running,'Boot state':d.valid?'Confirmed':d.trial?'Trial':'Unknown'}}/></>}
   </main>;

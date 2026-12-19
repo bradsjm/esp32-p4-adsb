@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "health.h"
 #include "crash.h"
 #include "feed.h"
 #include "acquisition.h"
@@ -200,6 +201,34 @@ cJSON *diagnostics(const char *path)
 #endif
     report_shadow(decoder, &dsp, rx.gain_tenth_db);
     if (strcmp(path, "/api/info")) return doc;
+    // Keep the boot identity available even before the first supervisor tick.
+    const health_state_t health = health_snapshot();
+    cJSON_AddNumberToObject(doc, "boot_id", health.boot_id);
+    // Publish only measured event ages, never estimates based on aircraft activity.
+    cJSON *report = cJSON_AddObjectToObject(doc, "health");
+    if (report) {
+        // Match service_t and leave the no-fault entry empty for optional().
+        static const char *const reasons[] = {"", "acquisition", "decoder", "sender", "network", "http", "usb_disabled", "unsupported", "manual"};
+        // Separate a healthy idle receiver from a missing task or radio fault.
+        const char *condition = boot_recovery() ? "recovery" : health.fatal || health.suspended ? "recovering" :
+            health.ready ? (health.radio == ABSENT ? "waiting" : "running") :
+            !health.initialized || (health.radio == INSTALLING && !health.seen[OWNER_TICK]) ? "starting" : "degraded";
+        cJSON_AddStringToObject(report, "state", condition);
+        optional(report, "reason", reasons[health.reason]);
+        optional(report, "last_restart_reason", reasons[health.last_restart_reason]);
+        cJSON_AddNumberToObject(report, "failure_streak", health.failure_streak);
+        cJSON_AddNumberToObject(report, "automatic_restarts", health.automatic_restarts);
+        // Associate each wire field with the event that advances it.
+        static const char *const ages[EVENTS] = {[SAMPLE]="sample_age_s", [DECODED]="decode_age_s", [SENT_RECORD]="send_age_s"};
+        // Use the same wrapping time base as the supervisor.
+        const uint32_t now = esp_timer_get_time()/1000;
+        // An unseen event has no age.
+        for (unsigned i = 0; i < EVENTS; ++i) {
+            if (!ages[i]) continue;
+            if (health.seen[i]) cJSON_AddNumberToObject(report, ages[i], (now - health.observed[i])/1000);
+            else cJSON_AddNullToObject(report, ages[i]);
+        }
+    }
     // Gather static details only for explicit information requests.
     esp_chip_info_t chip;
     esp_chip_info(&chip);

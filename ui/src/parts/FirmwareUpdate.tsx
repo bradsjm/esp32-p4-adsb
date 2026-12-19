@@ -1,5 +1,5 @@
 import {signal} from '@preact/signals';
-import {api,busy,device,notice,type Info} from '../api';
+import {api,busy,device,notice,offline,type Info} from '../api';
 
 // Keep Panda's upload progress visible across page changes.
 const progress=signal<number|null>(null);
@@ -46,6 +46,25 @@ async function change(info:Info,file?:File){
     throw Error('Firmware change not confirmed. Check the running slot.');
   }catch(e){notice.value=String(e)}finally{progress.value=null;busy.value=false}
 }
+// Request one restart and verify the new boot rather than a network interruption.
+async function restart(info:Info){
+  if(busy.value||!confirm('Restart receiver? Settings for this boot will expire.'))return;
+  busy.value=true;notice.value='Waiting for restart.';
+  try{
+    // Reserve enough time for each bounded request before polling again.
+    const end=Date.now()+60000;
+    await api('/api/restart','');
+    while(Date.now()+6000<=end){
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      // The original server can still answer before the scheduled reset.
+      let next:Info;
+      try{next=await api<Info>('/api/info')}catch{continue}
+      if(next.boot_id==null||next.boot_id===info.boot_id)continue;
+      device.value=next;offline.value=false;notice.value='Receiver restarted.';return;
+    }
+    notice.value='Restart not confirmed. Check the receiver status.';
+  }catch(e){notice.value=String(e)}finally{busy.value=false}
+}
 // Group the application upload and verified fallback controls.
 export function FirmwareUpdate({info}:{info:Info}){
   return <section><p>Running {info.version} · {info.running}</p>
@@ -58,5 +77,8 @@ export function FirmwareUpdate({info}:{info:Info}){
         {progress.value!==null&&<progress aria-label="Upload" max={100} value={progress.value}/>}
         {info.previous&&<button type="button" onClick={()=>change(info)}>Restore {info.previous}</button>}
       </fieldset>
-    </form></section>;
+    </form>
+    {info.boot_id!=null&&<button type="button" disabled={busy.value||offline.value||!!info.stage||info.trial}
+      onClick={()=>restart(info)}>Restart receiver</button>}
+  </section>;
 }

@@ -2,6 +2,7 @@
 #include "network.h"
 #include "health.h"
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "esp_ota_ops.h"
 #include "esp_task_wdt.h"
 #include "esp_system.h"
@@ -40,6 +41,8 @@ health_state_t health_snapshot(void)
     portENTER_CRITICAL(&publication);
     // Copy before releasing the cross-core lock.
     health_state_t result = published;
+    result.failure_streak = history.streak;
+    result.automatic_restarts = history.total;
     portEXIT_CRITICAL(&publication);
     return result;
 }
@@ -70,6 +73,8 @@ static void observe(health_state_t *state, bool updating)
     for (unsigned i = 0; i < EVENTS; ++i) input.events[i] = progress_bus.events[i];
     health_step(state, &input);
     portENTER_CRITICAL(&publication);
+    state->boot_id = published.boot_id;
+    state->last_restart_reason = published.last_restart_reason;
     published = *state;
     portEXIT_CRITICAL(&publication);
 }
@@ -149,6 +154,8 @@ void boot_start(void)
     // Only a matching software reset can consume a policy restart marker.
     const bool failed = reason == ESP_RST_PANIC || reason == ESP_RST_WDT || reason == ESP_RST_INT_WDT ||
         reason == ESP_RST_TASK_WDT || (reason == ESP_RST_SW && history.pending && history.pending != MANUAL);
+    published.boot_id = esp_random();
+    published.last_restart_reason = reason == ESP_RST_SW ? history.pending : OK_SERVICE;
     history.pending = OK_SERVICE;
     if (failed) history.total++;
     history.streak = health_streak(history.streak, failed, phase == TRIAL);

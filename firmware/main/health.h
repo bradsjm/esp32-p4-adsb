@@ -43,6 +43,10 @@ typedef struct {
     bool ready, fatal;
     // Identify the most urgent problem.
     service_t reason;
+    // Include retained history when publishing the snapshot.
+    unsigned automatic_restarts, failure_streak, boot_id;
+    // Identify the previous automatic or manual restart.
+    service_t last_restart_reason;
     // Preserve the last radio observation for diagnostics.
     radio_state_t radio;
 } health_state_t;

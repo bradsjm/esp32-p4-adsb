@@ -2,6 +2,21 @@ import {signal} from '@preact/signals';
 
 // Shape of GET /api/info. Nullable measurements are unavailable.
 export interface Info {
+  // Identify restarts independently of the firmware version.
+  boot_id?:number;
+  // Count station disconnects separately from TCP retries.
+  station_disconnects?:number;
+  // Older firmware omits the supervisor report.
+  health?:{
+    // Describe the local pipeline independently of WiFi availability.
+    state:'starting'|'waiting'|'running'|'degraded'|'recovering'|'recovery';
+    // Identify the affected service and previous restart cause.
+    reason:string|null; last_restart_reason:string|null;
+    // Count consecutive faults and restarts since power-up.
+    failure_streak:number; automatic_restarts:number;
+    // Leave unseen events blank.
+    sample_age_s:number|null; decode_age_s:number|null; send_age_s:number|null;
+  };
   // Missing fields identify older firmware. Null indicates an unknown startup state.
   saved_gain?:{gain_tenth_db:number;shadow_enabled:boolean;automatic_enabled:boolean}|null;
   // Older firmware has no outbound Beast client.
