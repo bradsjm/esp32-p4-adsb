@@ -73,4 +73,17 @@ nav button{flex:1;border:0;background:transparent;padding:8px 2px}
 footer{justify-content:flex-end;margin-top:16px}
 label,input,select,progress{display:block;width:100%}label,fieldset>button{margin:14px 0}input,select{margin-top:6px}
 section fieldset{padding:0;border:none;box-shadow:none}
+/* Keep the active count next to its option even when descriptions wrap. */
+.advanced label{cursor:pointer}
+.advanced .option{display:grid;grid-template-columns:1fr 42px;gap:4px 16px;margin:0;padding:14px 0}
+.option+.option{border-top:1px solid var(--line)}
+.option small{grid-column:1/-1;color:var(--text-2);font-size:14px}
+.option .ok{font-variant-numeric:tabular-nums;color:var(--ok-text);grid-column:1/-1}
+.option input{appearance:none;width:42px;min-height:24px;height:24px;margin:0;padding:3px;background:var(--text-3);border:0}
+.option input:before{content:'';display:block;width:18px;height:18px;background:white;border-radius:50%}
+.option input:checked{background:var(--accent)}.option input:checked:before{margin-left:auto}
+.option input:disabled{opacity:.5;cursor:default}
+.advanced footer{flex-wrap:wrap}.advanced footer button:first-child{margin-right:auto}
+@media(forced-colors:active){.option input{appearance:auto}.option input:before{display:none}}
+@media(max-width:380px){nav{flex-wrap:wrap}nav button{flex-basis:29%}}
 @media(max-width:540px){nav button{flex-direction:column;font-size:12px;gap:3px}main{padding:16px 10px}}

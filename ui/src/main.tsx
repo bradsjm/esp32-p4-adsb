@@ -2,6 +2,7 @@ import {render} from 'preact';
 import {signal} from '@preact/signals';
 import {device,offline,notice,poll,busy,saveBeast,setGain} from './api';
 import {SetupWizard} from './parts/SetupWizard';
+import {Advanced} from './parts/Advanced';
 import {History} from './parts/History';
 import {FirmwareUpdate} from './parts/FirmwareUpdate';
 import {Icon} from './parts/Icon';
@@ -9,7 +10,7 @@ import {activity,cpu,wifi,upload} from './icons';
 import '../style.css';
 
 // Only show services included in the management build.
-const views={Status:activity,Network:wifi,System:cpu,Firmware:upload};
+const views={Status:activity,Network:wifi,System:cpu,Advanced:activity,Firmware:upload};
 // Keep the selected view while metrics refresh.
 const view=signal<keyof typeof views>('Status');
 // Separate local receiver health from WiFi availability.
@@ -55,10 +56,12 @@ function App(){
     feed.connected?'Connected':!dsp?.active?'Waiting for samples':'Connecting…'};
   // Restore the pending setup after DHCP.
   const setup=!d.configured||!!d.stage;
+  // Return to status if rollback removes support for decoder controls.
+  const current=view.value==='Advanced'&&!dsp?.options?'Status':view.value;
   return <main>
     <header><Icon i={activity}/><div><strong>{d.name}</strong><p>{d.hostname}.local</p></div></header>
-    {!setup&&<nav>{(Object.keys(views) as (keyof typeof views)[]).map(key=><button aria-pressed={view.value===key} onClick={()=>view.value=key}><Icon i={views[key]}/>{key}</button>)}</nav>}
-    <h1>{setup?'Set up receiver':view.value}</h1>
+    {!setup&&<nav>{(Object.keys(views) as (keyof typeof views)[]).filter(key=>key!=='Advanced'||dsp?.options).map(key=><button aria-pressed={current===key} onClick={()=>view.value=key}><Icon i={views[key]}/>{key}</button>)}</nav>}
+    <h1>{setup?'Set up receiver':current}</h1>
     {offline.value&&<p role="alert">Connection lost. Retrying…</p>}
     {d.error&&<p role="alert">{d.error}</p>}
     {notice.value&&<p role="status">{notice.value}</p>}
@@ -83,6 +86,7 @@ function App(){
           {feed.saved!==undefined&&<button class="primary" value="resume">Start now and on boot</button>}</footer>
       </fieldset></form>}
       <SetupWizard info={d} finish={()=>view.value='Status'}/></>:
+      current==='Advanced'&&dsp?.options?<Advanced key={d.boot_id} decoder={dsp} options={dsp.options} locked={d.trial||h?.state==='recovery'}/>:
       view.value==='Firmware'?<FirmwareUpdate info={d}/>:
       view.value==='System'?<>
       {h&&<Rows values={{'Consecutive failures':h.failure_streak,'Automatic restarts':h.automatic_restarts,

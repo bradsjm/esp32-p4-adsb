@@ -49,6 +49,8 @@ export interface Info {
     };
     // Earlier firmware reports acquisition only.
     decoder?:{
+      // Optional for devices running firmware without Advanced settings.
+      options?:DecoderOptions;
       // Activity requires processed samples, not a validated frame.
       available:boolean; active:boolean;
       // Count work and messages since boot.
@@ -121,6 +123,39 @@ export async function poll(){
     }catch{offline.value=true}
   }
   setTimeout(poll,1000);
+}
+// Count contributions separately from confirmed broadcasts.
+export type DecoderWindow={
+  // Keep experimental candidates out of ordinary reception totals.
+  stock_es:number;extra_es:number;experimental_es:number;
+  // Index both arrays by the bit position in the option mask.
+  counts:number[];es_counts:number[];
+};
+// A new generation begins with the first accepted block of a changed mask.
+export type DecoderOptions={
+  // The worker can lag behind a request while waiting for samples.
+  requested:number;active:number;saved:number|null;
+  // Report the measurement period independently of dashboard uptime.
+  generation:number;elapsed_s:number;
+  // Include the current partial minute in each rolling window.
+  m15:DecoderWindow;h1:DecoderWindow;session:DecoderWindow;
+};
+// Verify the request now and show pending activation until the worker acknowledges it.
+export async function setDecoder(mask:number,persist:boolean){
+  if(busy.value)return false;
+  busy.value=true;
+  notice.value='';
+  try{
+    await api('/api/decoder',JSON.stringify({mask,persist}));
+    // Polling resumes after the explicit readback.
+    const next=await api<Info>('/api/info');
+    device.value=next;
+    // Keep failed proposals editable even when the live mask changed.
+    const options=next.receiver?.decoder?.options;
+    if(options?.requested!==mask||persist&&options.saved!==mask)
+      throw Error('Could not verify decoder settings. Check the selection and try again.');
+    return true;
+  }catch(e){notice.value=String(e);return false}finally{busy.value=false}
 }
 // Check the requested gain separately from the first settled samples.
 export async function setGain(gain:number,shadow:boolean,automatic=false,persist=false){
