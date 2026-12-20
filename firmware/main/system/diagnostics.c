@@ -13,7 +13,6 @@
 #include "esp_timer.h"
 #include "esp_system.h"
 #include "esp_mac.h"
-#include <string.h>
 #include <math.h>
 
 // Preserve bit order for both totals and the broadcast subset.
@@ -116,7 +115,7 @@ static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, int actual
 }
 
 // The network manager owns credentials and provides only a public copy.
-cJSON *diagnostics(const char *path)
+cJSON *diagnostics(void)
 {
     // Always include current handover state after browser origin changes.
     network_t net = network_status();
@@ -160,7 +159,6 @@ cJSON *diagnostics(const char *path)
             cJSON_AddBoolToObject(gain, "automatic_enabled", rx.saved.automatic);
         }
     } else cJSON_AddNullToObject(doc, "saved_gain");
-    if (!strcmp(path, "/api/settings")) return doc;
     cJSON_AddNumberToObject(doc, "uptime_s", esp_timer_get_time()/1000000);
     cJSON_AddNumberToObject(doc, "heap_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(doc, "heap_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -237,22 +235,7 @@ cJSON *diagnostics(const char *path)
     if (dsp.mean_us) cJSON_AddNumberToObject(decoder, "mean_us", dsp.mean_us);
     else cJSON_AddNullToObject(decoder, "mean_us");
     cJSON_AddNumberToObject(decoder, "peak_us", dsp.peak_us);
-#ifdef ADSB_PROFILE
-    // Split elapsed time into scheduled and displaced means, including direct ISRs in scheduled time.
-    if (dsp.active && dsp.mean_us) {
-        cJSON_AddNumberToObject(decoder, "scheduled_us", (dsp.wall_total - dsp.away_total) / 256.0);
-        cJSON_AddNumberToObject(decoder, "off_core_us", dsp.away_total / 256.0);
-        cJSON_AddNumberToObject(decoder, "meter_scheduled_us", (dsp.meter_total - dsp.meter_away_total) / 256.0);
-        cJSON_AddNumberToObject(decoder, "meter_off_core_us", dsp.meter_away_total / 256.0);
-        // Report candidate attempts per transfer to split scan cost from candidate cost.
-        cJSON_AddNumberToObject(decoder, "floor_per_block", dsp.floor_total / 256.0);
-        cJSON_AddNumberToObject(decoder, "preamble_per_block", dsp.preamble_total / 256.0);
-        cJSON_AddNumberToObject(decoder, "slice_per_block", dsp.slice_total / 256.0);
-        cJSON_AddNumberToObject(decoder, "parity_per_block", dsp.parity_total / 256.0);
-    }
-#endif
     report_shadow(decoder, &dsp, rx.gain_tenth_db);
-    if (strcmp(path, "/api/info")) return doc;
     if (!report_options(decoder)) {
         cJSON_Delete(doc);
         return NULL;

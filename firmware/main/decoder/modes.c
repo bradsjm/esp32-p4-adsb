@@ -211,16 +211,8 @@ static inline void legacy(modes_t *s, const uint8_t *m, uint64_t sample)
 }
 
 // Calculate the syndrome without changing address evidence.
-static unsigned parity(modes_t *s, const uint8_t *msg, unsigned length)
+static unsigned parity(const uint8_t *msg, unsigned length)
 {
-#ifndef ADSB_PROFILE
-    // The profile counter is the only user of the state in production builds.
-    (void)s;
-#endif
-#ifdef ADSB_PROFILE
-    // Count each syndrome calculation in the block profile.
-    s->credits.parity_tries++;
-#endif
     // Divide by the Mode S generator, retaining the 24-bit syndrome.
     uint32_t syndrome = 0;
     // Process one byte per table step, most significant byte first.
@@ -234,7 +226,7 @@ static unsigned parity(modes_t *s, const uint8_t *msg, unsigned length)
 static inline __attribute__((always_inline)) bool valid(modes_t *s, const uint8_t *msg, unsigned length, unsigned mask, unsigned *option)
 {
     // Use the full syndrome even for address parity.
-    unsigned syndrome = parity(s, msg, length);
+    unsigned syndrome = parity(msg, length);
     const unsigned df = msg[0] >> 3;
     // Only independently validated ICAO broadcasts can seed address parity.
     const uint32_t address = (msg[1] << 16) | (msg[2] << 8) | msg[3];
@@ -339,10 +331,6 @@ static inline unsigned half_bit(const uint8_t *m, unsigned tick)
 // Slice a fresh message at one timing offset. Only the primary pass can accept overlaid parity.
 static unsigned slice(modes_t *s, const uint8_t *m, int phase, bool retry, uint8_t msg[14], bool header)
 {
-#ifdef ADSB_PROFILE
-    // Count each sliced candidate, including early DF rejection.
-    s->credits.slice_tries++;
-#endif
     // The shortest frame is 56 bits. The first bit selects the full length.
     unsigned length = 7;
     memset(msg, 0, 14);
@@ -401,10 +389,10 @@ static void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
     if (s->pending_bit) return;
     if ((mask & MODES_HEADER) && ((1u << df) & 0x02290002u)) {
         msg[0] = (17 << 3) | (msg[0] & 7);
-        if (!parity(s, msg, 14)) s->pending_bit = MODES_HEADER;
+        if (!parity(msg, 14)) s->pending_bit = MODES_HEADER;
     } else if ((mask & MODES_ONE) && (df == 17 || df == 18)) {
         // Only eligible payload or parity bits can change.
-        s->pending_bit = repair(msg, parity(s, msg, 14), mask);
+        s->pending_bit = repair(msg, parity(msg, 14), mask);
     }
     if (s->pending_bit) {
         s->pending_sample = s->next;
@@ -417,10 +405,6 @@ static void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
 // Keep the detected preamble as the time reference even when payload timing differs.
 static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit, unsigned mask)
 {
-#ifdef ADSB_PROFILE
-    // Count each preamble correlation in the block profile.
-    s->credits.preamble_tries++;
-#endif
     // Use the strongest preamble phase for both slicing and timestamps.
     unsigned score = 0;
     // Distinguish the strongest match from its early neighbor.
@@ -428,10 +412,6 @@ static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, con
     // Never lower the threshold for a preamble accepted by the stock gate.
     bool weak = phase < 0;
     if (weak && (mask & MODES_WEAK)) {
-#ifdef ADSB_PROFILE
-        // Count the lowered-threshold preamble correlation separately from the stock pass.
-        s->credits.preamble_tries++;
-#endif
         phase = preamble(m, floor, &score, true);
     }
     if (phase < 0) return;
@@ -441,10 +421,6 @@ static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, con
         // Zero represents a rejected alignment, not a zero noise floor.
         const unsigned neighbor = pulse_floor(m + 1);
         if (neighbor) {
-#ifdef ADSB_PROFILE
-            // Count the adjacent-peak preamble correlation before evaluating it.
-            s->credits.preamble_tries++;
-#endif
             if (preamble(m + 1, neighbor - 1, &adjacent, weak) >= 0 && adjacent > score) return;
         }
     }
@@ -533,10 +509,6 @@ static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned mini
         // Evaluate Mode S independently of any legacy candidate.
         const unsigned level = pulse_floor(p);
         if (level) {
-#ifdef ADSB_PROFILE
-            // Count each pulse-floor pass that reaches candidate decode.
-            s->credits.floor_passes++;
-#endif
             s->next = start + (size_t)(p - m);
             if (repair_on) flush_repair(s);
             if (stock) candidate_stock(s, p, level - 1, emit);

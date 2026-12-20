@@ -157,36 +157,16 @@ Use over-the-air (OTA) updates only after the wired installation with the two-sl
 
 The script uploads `firmware/build/adsb_p4.bin` by default and confirms the trial image after the receiver reports the expected image in the new slot and signals readiness. For an experimental profile, pass its image explicitly, for example `./tools/ota.sh HOST firmware/build-c6/adsb_p4_ev_c6.bin`. Upload only an image built for the same profile as the running firmware. The receiver rejects other images before it touches flash. After the restart, check that **Records sent** increases again.
 
-## ESP32-P4 hardware optimizations
+## Decoder performance
 
-The decoder runs pinned to Core 1 at 400 MHz (Core 0 handles USB host, Wi-Fi SDIO, HTTP and Beast TCP). At 2.4 Msps, each 16 KiB block holds 8,192 CU8 IQ pairs and arrives every **3,413 µs**.
+At 2.4 million sample pairs per second, the receiver gets a 16 KiB block every 3,413 µs. Core 1 uses ESP32-P4 vector instructions to convert magnitudes, scan for preambles and count clipped samples. Core 0 handles USB, networking and the web interface.
 
-The firmware pairs portable C optimizations with hand-written **ESP32-P4 PIE 128-bit SIMD** (`xespv`) and zero-overhead hardware-loop (`xesploop`) kernels. All PIE assembly files are registered only under `CONFIG_IDF_TARGET_ESP32P4` and fall back to portable C on other targets.
-
-### Optimizations implemented
-
-- **Candidate path (`firmware/main/decoder/modes.c`):** Replaced the per-bit CRC loop in `parity()` with a 256-entry byte table and added early-abort in `slice()` at bit 4 for downlink formats `valid()` cannot accept, cutting parity calls by ~90% (to ~1.1–1.7 calls/block) and adding `ADSB_PROFILE`-only per-block attempt counters.
-- **Branchless C and per-file `-O3` (`firmware/main/decoder/modes.c`, `firmware/main/CMakeLists.txt`):** Enabled `-O3` on `modes.c` and `autogain.c`, replaced the two data-dependent `x > y` branches in magnitude conversion with branchless integer min/max, and switched `scan()` to a direct pointer walk.
-- **PIE 128-bit SIMD magnitude conversion (`firmware/main/decoder/modes_mag_pie.S`):** Converts 16 CU8 pairs per hardware-loop iteration using `esp.vld.128.ip` / `esp.ld.128.usar.ip` + `esp.src.q`, `esp.vunzip.8`, unsigned `max/min/sub` for `|u - 128|`, `esp.vmul.u8` (`SAR = 3`), `esp.vadd.u8`, and mirrored 16-byte aligned `esp.vst.128.ip` stores (`out` and `out + 512`), bit-exact across all 65,536 CU8 pairs.
-- **PIE 128-bit SIMD `pulse_floor()` scanner (`firmware/main/decoder/modes_scan_pie.S`):** Evaluates the exact algebraic equivalent of all four `pulse_floor()` gates (`3 * min(m[0]+m[1], 2*m[3], 2*m[9], m[11]+m[12]) > quiet + 12`) across 8 offsets at a time with rolling 16-byte aligned loads, `esp.vzip.8`, `esp.vcmp.gt.u16`, and `esp.max.u16.a`, falling back to scalar `pulse_floor()` only on 8-offset hit windows.
-- **PIE rail-clipping counter and 32 KiB gain meter (`firmware/main/receiver/gain_clip_pie.S`, `firmware/main/receiver/autogain.c`):** Counts rail-clipped pairs (`0` or `255` on either channel) across all 8,192 pairs/block in 128-bit PIE SIMD, shrinks the readsb amplitude lookup table from 128 KiB to a 32 KiB symmetric quadrant (**96 KiB** internal HP SRAM freed), and strides 56-pair amplitude windows 1-in-4 (5,358 sampled windows per 0.5 s interval) while keeping rail-clipping counts exact.
-
-### Measured performance progression
-
-Measured live on the ESP32-P4 at 400 MHz with `ADSB_PROFILE=ON` (decoder mask 51, automatic gain 338–364, zero dropped blocks, gaps or overruns across all runs):
-
-| Stage | `scheduled_us` / block | `meter_scheduled_us` | Core 1 load (`3,413 µs` budget) | Free internal SRAM (`heap_free`) | `queue_peak` |
-| --- | --- | --- | --- | --- | --- |
-| Baseline + candidate-path cuts | ~1,420 µs (1,380–1,458) | 182–191 µs | ~42% | 53.6 KiB | 10 |
-| Branchless C + per-file `-O3` | 1,341.7 µs avg | 182.0 µs | ~39% | 53.6 KiB | 10 |
-| PIE 128-bit magnitude conversion | 940.4 µs avg | 184.3 µs | 27.5% | 53.6 KiB | 4 |
-| PIE 128-bit `pulse_floor()` scanner | 726.7 µs avg | 185.8 µs | 21.3% | 53.6 KiB | 2 |
-| PIE rail-clipping + 32 KiB strided meter | **612.9 µs avg (-57%)** | **138.9 µs (-25%)** | **18.0% (~5.6× headroom)** | **150.7 KiB (+97 KiB)** | **2–3** |
+In a 400 MHz benchmark with decoder mask 51 and automatic gain, processing took an average of 613 µs of CPU time per block (18% of the interval), including 139 µs for gain measurement. The receiver reported no dropped blocks, gaps or overruns. Live elapsed times also include time when the decoder waits for the CPU.
 
 ## Source layout
 
 - `firmware/main/` is one ESP-IDF component. `app_main.c` starts the receiver. Subdirectories group acquisition and gain control, decoding, output, history, networking, web services and system management.
-- `firmware/patches/esp_rtl_sdr/` contains the ordered patches for `esp-rtl-sdr` v0.99. Do not edit the generated driver in `firmware/components/`.
+- `firmware/patches/esp_rtl_sdr/receiver.patch` contains the receiver changes for `esp-rtl-sdr` v0.99. Do not edit the generated driver in `firmware/components/`.
 - `ui/` contains the Preact interface. Run `bun install --frozen-lockfile` and `bun run build` there to check and package the UI separately.
 - `tools/` contains the build and update scripts.
 

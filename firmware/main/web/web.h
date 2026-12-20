@@ -6,8 +6,8 @@
 void web_start(void);
 // Probe the serialized HTTP task without network traffic.
 void web_probe(void);
-// Build the device snapshot for the selected endpoint.
-cJSON *diagnostics(const char *path);
+// Build the complete device snapshot.
+cJSON *diagnostics(void);
 // Return the complete running ELF identity as lowercase hex.
 void running_digest(char hex[65]);
 // Send a bounded error and close any unread request body.

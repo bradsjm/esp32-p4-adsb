@@ -1,0 +1,337 @@
+diff --git a/include/esp_rtl_sdr.h b/include/esp_rtl_sdr.h
+index b30de70ea2f26829d4aa0bd061672875839ef6ca..a1aacebc23c2bbe0e51e109407b40fd3b9b6c0b3 100644
+--- a/include/esp_rtl_sdr.h
++++ b/include/esp_rtl_sdr.h
+@@ -472,6 +472,7 @@ typedef struct {
+     int gain_tenth_db;       /**< last requested tuner gain; 0 if unknown */
+     uint32_t bandwidth_hz;   /**< occupied IQ bandwidth (= sample_rate); not analog IF */
+     uint32_t flags;          /**< ESP_RTL_SDR_IQ_FLAG_* */
++    uint32_t gain_serial;    /**< Identify the committed manual gain for this slot. */
+ } esp_rtl_sdr_iq_block_t;
+
+ /** IQ / capture flags (bitmask). Host-time alignment only — not RF coherence. */
+diff --git a/src/esp_rtl_sdr.cpp b/src/esp_rtl_sdr.cpp
+index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..dbd3c92cb825e417fe401c74dd2592b48783c483 100644
+--- a/src/esp_rtl_sdr.cpp
++++ b/src/esp_rtl_sdr.cpp
+@@ -323,6 +323,8 @@ struct IqSlot {
+     int gain_tenth_db = 0;
+     uint32_t bandwidth_hz = 0;
+     uint32_t flags = 0;
++    // Copy the applied write number atomically with the nominal gain.
++    uint32_t gain_serial = 0;
+ };
+
+ struct AcquisitionRuntime {
+@@ -471,6 +473,10 @@ struct esp_rtl_sdr_handle {
+     /** True while apply_pending_retune() runs (delivery or app task). */
+     std::atomic<bool> retune_busy{false};
+     std::atomic<bool> ep0_sideband_busy{false}; /* shared retune/sideband EP0 window */
++    // Protect the gain label and transition marker with metrics_mux.
++    bool gain_writing = false;
++    // Serial one confirms this stream's drained startup transaction.
++    uint32_t gain_serial = 0;
+     std::atomic<bool> control_configuration_certain{false}; // includes legacy delivery
+     bool rate_configuration_certain = false; // EP0/start owner only
+
+@@ -885,11 +891,12 @@ static void apply_profile_to_handle(esp_rtl_sdr_handle *h, RtlProfileId profile,
+ /* Pump client events until ctrl_xfer's callback has run. After a disconnect
+  * the USB stack completes an in-flight control transfer (NO_DEVICE) on the
+  * next client event pass; only the client task may pump, others just wait. */
+-static bool wait_ctrl_idle(esp_rtl_sdr_handle *h, uint32_t timeout_ms)
++static bool wait_ctrl_idle(esp_rtl_sdr_handle *h, uint32_t timeout_ms, bool live = false)
+ {
+     const TickType_t started = xTaskGetTickCount();
+     const TickType_t budget = pdMS_TO_TICKS(timeout_ms);
+-    const TickType_t poll = pdMS_TO_TICKS(5) ? pdMS_TO_TICKS(5) : 1;
++    // Recheck live control retirement on the next tick within the shared 16 ms budget.
++    const TickType_t poll = live ? 1 : std::max<TickType_t>(1, pdMS_TO_TICKS(5));
+     while (h->ctrl_inflight.load(std::memory_order_acquire)) {
+         const TickType_t elapsed = xTaskGetTickCount() - started;
+         if (elapsed >= budget) return false;
+@@ -998,7 +1005,7 @@ static bool close_opened_device(esp_rtl_sdr_handle *h)
+ static esp_err_t ctrl_transfer_locked(esp_rtl_sdr_handle *h, usb_device_handle_t dev, uint8_t bm,
+                                       uint8_t bRequest, uint16_t wValue, uint16_t wIndex,
+                                       const uint8_t *data, uint16_t wLength, bool expect_stall,
+-                                      uint8_t *response, uint16_t response_length)
++                                      uint8_t *response, uint16_t response_length, int64_t deadline = 0)
+ {
+     if (h->ctrl_inflight.load(std::memory_order_acquire)) {
+         /* A timed-out transfer has not completed yet; ctrl_xfer cannot be reused. */
+@@ -1045,6 +1052,7 @@ static esp_err_t ctrl_transfer_locked(esp_rtl_sdr_handle *h, usb_device_handle_t
+         h->ctrl_stall = false;
+         h->ctrl_data_len = 0;
+         xSemaphoreTake(h->ctrl_sem, 0);
++        if (deadline && esp_timer_get_time() >= deadline) return ESP_RTL_SDR_ERR_TIMEOUT;
+
+         h->ctrl_inflight.store(true, std::memory_order_release);
+         const int64_t t_submit = esp_timer_get_time();
+@@ -1062,7 +1070,12 @@ static esp_err_t ctrl_transfer_locked(esp_rtl_sdr_handle *h, usb_device_handle_t
+             break;
+         }
+         bool completed = false;
+-        const TickType_t wait_ticks = pdMS_TO_TICKS(h->cfg.control_timeout_ms + 200);
++        // Share the live deadline across all transfers and callback retirement.
++        const auto remaining_ms = [&] {
++            return static_cast<uint32_t>(std::max<int64_t>(0, deadline - esp_timer_get_time() + 999) / 1000);
++        };
++        // Other controls retain their normal timeout and retry policy.
++        const TickType_t wait_ticks = pdMS_TO_TICKS(deadline ? remaining_ms() : h->cfg.control_timeout_ms + 200);
+         if (xTaskGetCurrentTaskHandle() == h->client_task) {
+             const TickType_t started = xTaskGetTickCount();
+             do {
+@@ -1077,7 +1090,8 @@ static esp_err_t ctrl_transfer_locked(esp_rtl_sdr_handle *h, usb_device_handle_t
+         }
+         // A woken task can preempt the callback before its retirement store.
+         // Do not reuse the shared transfer or its semaphore until that store.
+-        if (!completed || !wait_ctrl_idle(h, 200)) {
++        if (!completed || !wait_ctrl_idle(h, deadline ? remaining_ms() : 200, deadline != 0) ||
++            (deadline && esp_timer_get_time() >= deadline)) {
+ #if CONFIG_ESP_RTL_SDR_P1
+             if (h->ep0_trace_enabled) { trace.result = ESP_RTL_SDR_ERR_TIMEOUT; trace.dispatch = esp_timer_get_time(); h->ep0_trace.append(trace); }
+ #endif
+@@ -1119,6 +1133,7 @@ static esp_err_t ctrl_transfer_locked(esp_rtl_sdr_handle *h, usb_device_handle_t
+                 final_err = ESP_OK;
+                 break;
+             }
++            if (deadline) return ESP_RTL_SDR_ERR_USB;
+             /* EP0 STALL: recover then retry (common after bulk pause / SYS writes). */
+             vTaskDelay(pdMS_TO_TICKS(attempt == 0 ? 25 : 50));
+             continue;
+@@ -1148,7 +1163,8 @@ static esp_err_t ctrl_submit_device(esp_rtl_sdr_handle *h, usb_device_handle_t d
+ static esp_err_t ctrl_submit(esp_rtl_sdr_handle *h, uint8_t bm, uint8_t bRequest,
+                              uint16_t wValue, uint16_t wIndex, const uint8_t *data,
+                              uint16_t wLength, bool expect_stall,
+-                             uint8_t *response = nullptr, uint16_t response_length = 0)
++                             uint8_t *response = nullptr, uint16_t response_length = 0,
++                             int64_t deadline = 0)
+ {
+     if (h == nullptr || h->ctrl_xfer == nullptr) {
+         return ESP_RTL_SDR_ERR_USB;
+@@ -1156,7 +1172,7 @@ static esp_err_t ctrl_submit(esp_rtl_sdr_handle *h, uint8_t bm, uint8_t bRequest
+     /* Read h->dev under ctrl_mutex: a disconnect closes it under the same lock, so a transfer can
+      * never be submitted to a device that was just closed. device_gone covers the interval between
+      * the unplug event and that close. */
+-    xSemaphoreTake(h->ctrl_mutex, portMAX_DELAY);
++    if (!xSemaphoreTake(h->ctrl_mutex, deadline ? 0 : portMAX_DELAY)) return ESP_RTL_SDR_ERR_BUSY;
+     usb_device_handle_t dev = h->dev;
+     if (h->device_gone) {
+         dev = nullptr;
+@@ -1164,7 +1180,7 @@ static esp_err_t ctrl_submit(esp_rtl_sdr_handle *h, uint8_t bm, uint8_t bRequest
+     const esp_err_t err =
+         dev == nullptr ? ESP_RTL_SDR_ERR_USB
+                        : ctrl_transfer_locked(h, dev, bm, bRequest, wValue, wIndex, data,
+-                                              wLength, expect_stall, response, response_length);
++                                              wLength, expect_stall, response, response_length, deadline);
+     xSemaphoreGive(h->ctrl_mutex);
+     return err;
+ }
+@@ -1194,11 +1210,11 @@ static RtlControlRecord map_tuner_record_for_profile(esp_rtl_sdr_handle *h,
+ }
+
+ static esp_err_t run_record(esp_rtl_sdr_handle *h, const RtlControlRecord &rec,
+-                           bool expect_stall)
++                           bool expect_stall, int64_t deadline = 0)
+ {
+     const RtlControlRecord mapped = map_tuner_record_for_profile(h, rec);
+     const esp_err_t err = ctrl_submit(h, mapped.request_type, 0, mapped.value, mapped.index,
+-                                      mapped.data, mapped.length, expect_stall);
++                                      mapped.data, mapped.length, expect_stall, nullptr, 0, deadline);
+     if (err != ESP_OK || h->ctrl_stall) {
+         h->tuner_reg_known = 0;
+     } else if (mapped.request_type == 0x40 && mapped.index == 0x0610 &&
+@@ -1220,7 +1236,7 @@ static esp_err_t run_record(esp_rtl_sdr_handle *h, const RtlControlRecord &rec,
+             h->tuner_reg_known = 0;
+         }
+     }
+-    if (err != ESP_OK && !expect_stall) {
++    if (err != ESP_OK && !expect_stall && !deadline) {
+         /* Name the record the device rejected.
+          *
+          * Profiles that borrow another board's init template (the R820T2
+@@ -2496,8 +2512,11 @@ static void bulk_cb(usb_transfer_t *xfer)
+         }
+     }
+     if (xfer->status == USB_TRANSFER_STATUS_TIMED_OUT) ++h->progress.timeout_completion;
++    // Number every completion so a failed URB or missing slot leaves a gap.
++    uint32_t completion_sequence;
+     {
+         RtlMetricsGuard guard(h->metrics_mux);
++        completion_sequence = ++h->iq_sequence;
+         h->usb_xfer_count++;
+         if (xfer->status == USB_TRANSFER_STATUS_TIMED_OUT) {
+             h->usb_timeouts++;
+@@ -2559,14 +2578,16 @@ static void bulk_cb(usb_transfer_t *xfer)
+             slot->pull_generation = h->pull_generation.load(std::memory_order_acquire);
+             slot->host_timestamp_us = esp_timer_get_time();
+             slot->device_id = h->logical_index;
+-            slot->gain_tenth_db = h->gain_tenth_db;
+             slot->bandwidth_hz = h->sample_rate_sps;
+             slot->flags = certain ? ESP_RTL_SDR_IQ_FLAG_NONE : ESP_RTL_SDR_IQ_FLAG_CONTROL_UNCERTAIN;
+             if (n != static_cast<size_t>(h->bulk_len))
+                 slot->flags |= ESP_RTL_SDR_IQ_FLAG_SHORT_TRANSFER;
+             {
+                 RtlMetricsGuard guard(h->metrics_mux);
+-                slot->sequence = ++h->iq_sequence;
++                slot->gain_tenth_db = h->gain_tenth_db;
++                slot->gain_serial = h->gain_serial;
++                if (h->gain_writing) slot->flags |= ESP_RTL_SDR_IQ_FLAG_CONTROL_UNCERTAIN;
++                slot->sequence = completion_sequence;
+                 if (n != static_cast<size_t>(h->bulk_len)) ++h->metrics.short_transfers;
+                 h->last_xfer_timestamp_us = slot->host_timestamp_us;
+             }
+@@ -3636,6 +3657,7 @@ static void delivery_task_fn(void *arg)
+         block.host_timestamp_us = slot->host_timestamp_us;
+         block.device_id = slot->device_id;
+         block.gain_tenth_db = slot->gain_tenth_db;
++        block.gain_serial = slot->gain_serial;
+         block.bandwidth_hz = slot->bandwidth_hz;
+         block.flags = slot->flags;
+
+@@ -3750,19 +3772,21 @@ static esp_err_t alloc_bulk_pool(esp_rtl_sdr_handle *h, uint32_t num, uint32_t l
+                  static_cast<unsigned>(h->live_urbs));
+         return ESP_ERR_INVALID_STATE;
+     }
+-    free_bulk_pool(h);
+-    if (h->bulk != nullptr) {
+-        ESP_LOGE(TAG, "alloc_bulk_pool: previous pool not released");
+-        return ESP_ERR_INVALID_STATE;
+-    }
+-    h->bulk = static_cast<usb_transfer_t **>(calloc(num, sizeof(usb_transfer_t *)));
+-    if (h->bulk == nullptr) {
+-        return ESP_ERR_NO_MEM;
++    // Preserve a complete retired pool across stops, including device replacement.
++    bool reuse = h->bulk && h->bulk_num == num && h->bulk_len == len;
++    for (uint32_t i = 0; reuse && i < num; ++i) reuse = h->bulk[i] != nullptr;
++    if (!reuse) {
++        free_bulk_pool(h);
++        if (h->bulk) return ESP_ERR_INVALID_STATE;
++        h->bulk = static_cast<usb_transfer_t **>(calloc(num, sizeof(usb_transfer_t *)));
++        if (!h->bulk) return ESP_ERR_NO_MEM;
++        h->bulk_num = num;
++        h->bulk_len = len;
+     }
+-    h->bulk_num = num;
+-    h->bulk_len = len;
++    // Rebind every transfer to the currently claimed device before submission.
+     for (uint32_t i = 0; i < num; ++i) {
+-        esp_err_t ret = usb_host_transfer_alloc(len, 0, &h->bulk[i]);
++        // Never allocate another DMA buffer when an idle one is available.
++        const esp_err_t ret = reuse ? ESP_OK : usb_host_transfer_alloc(len, 0, &h->bulk[i]);
+         if (ret != ESP_OK) {
+             RTL_LOGE(h, "USB transfer alloc failed at %u/%u, bytes=%u internal=%u largest_dma=%u: %s",
+                      static_cast<unsigned>(i), static_cast<unsigned>(num), static_cast<unsigned>(len),
+@@ -3906,6 +3930,11 @@ static RtlProfileId identify_profile(esp_rtl_sdr_handle *h, usb_device_handle_t
+
+     RtlProfileProbeResult probe{};
+     RtlProfileId profile = rtl_profile_from_descriptors(dd->idVendor, dd->idProduct, mfg, prod);
++    // Accept the alternate Realtek PID only after a positive tuner ID read.
++    if (dd->idVendor == kVid && dd->idProduct == 0x2832) {
++        (void)probe_blog_v3_tuner(h, dev, &probe);
++        if (rtl_profile_v3_probe_matches(probe)) profile = RtlProfileId::BlogV3;
++    }
+     if (profile == RtlProfileId::Unknown && dd->idVendor == kVid && dd->idProduct == kPid) {
+         /* ctrl_submit_device pumps client events when probing from client_task. */
+         (void)probe_blog_v3_tuner(h, dev, &probe);
+@@ -5270,7 +5299,7 @@ static esp_err_t stop_stream_internal(esp_rtl_sdr_handle *h, uint32_t timeout_ms
+     }
+
+     if (drained) {
+-        free_bulk_pool(h);
++        // Keep retired DMA buffers until reset or uninstall.
+         /* The direct USB producer is lock-free. Only reset after retirement;
+          * if draining failed, stream start resets before its first submit. */
+         pull_ring_reset(h);
+@@ -5592,6 +5621,9 @@ esp_err_t esp_rtl_sdr_start(esp_rtl_sdr_handle_t handle,
+             handle->queue_high_water = 0;
+             handle->last_xfer_timestamp_us = 0;
+             handle->iq_sequence = 0;
++            // Clear any failed write and require conservative startup after every stop.
++            handle->gain_writing = false;
++            handle->gain_serial = 0;
+             handle->stream_start_ms = started_ms;
+         }
+         handle->progress.reset(started_ms);
+@@ -7153,6 +7185,56 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+     const auto live_batch = [&] {
+         return h->streaming && !h->device_gone && !h->destroying && h->control_mailbox.current(batch);
+     };
++    // Only an isolated V3 manual-to-manual write may overlap bulk submissions.
++    if (h->gain_serial && batch.mask == rtl_control::bit(rtl_control::Kind::Gain) && h->profile == RtlProfileId::BlogV3 &&
++        h->frequency_hz == 1090000000 && h->sample_rate_sps == 2400000 && h->acquisition &&
++        h->cfg.delivery_mode == ESP_RTL_SDR_DELIVERY_CALLBACK && h->control_configuration_certain &&
++        h->gain_mode == ESP_RTL_SDR_GAIN_MODE_MANUAL && !h->pause_resubmit && live_batch()) {
++        {
++            // Mark overlapping deliveries without holding a lock during USB operations.
++            RtlMetricsGuard guard(h->metrics_mux);
++            h->gain_writing = true;
++        }
++        // Budget less than six empty slots. Never retry while bulk delivery is blocked.
++        const int64_t deadline = esp_timer_get_time() + 16000;
++        // Select the same nominal setting as the conservative manual path.
++        const auto &step = kR820T2GainSteps[r820t2_nearest_gain_index(batch.get(rtl_control::Kind::Gain).value)];
++        // Keep the V3 repeater write and settle read even on a single-register change.
++        esp_err_t result = ESP_OK;
++        for (const auto &record : kBlogV3TunerRepeaterOn) {
++            result = run_record(h, record, false, deadline);
++            if (result != ESP_OK) break;
++        }
++        // Trust the shadow only when the complete manual triplet is known.
++        constexpr uint32_t mask = (1u << 5) | (1u << 7) | (1u << 12);
++        // Reprogram all three values after any cache invalidation.
++        const bool known = (h->tuner_reg_known & mask) == mask;
++        // Retain the measured order and the driver's profile remapping.
++        const RtlControlRecord writes[] = {measured_v4_ir_reg_write(5, step.reg05),
++            measured_v4_ir_reg_write(7, step.reg07), measured_v4_ir_reg_write(12, kMeasuredV4GainReg0c)};
++        for (const auto &record : writes) {
++            if (result != ESP_OK || !live_batch()) break;
++            if (known && h->tuner_reg_val[record.data[0]] == record.data[1]) continue;
++            result = run_record(h, record, false, deadline);
++        }
++        if (!live_batch() || h->ep_stall_recover) result = ESP_RTL_SDR_ERR_USB;
++        if (!h->control_mailbox.finish(batch, batch.mask)) result = ESP_RTL_SDR_ERR_NOT_STREAMING;
++        if (result == ESP_OK) {
++            // Publish the programmed label, not a claim about RF settling.
++            RtlMetricsGuard guard(h->metrics_mux);
++            h->tuner_reg05_low_bits = step.reg05 & 0x1f;
++            h->tuner_reg07 = step.reg07;
++            h->gain_tenth_db = step.tenth_db;
++            ++h->gain_serial;
++            h->gain_writing = false;
++        } else if (h->streaming && !h->device_gone) {
++            h->tuner_reg_known = 0;
++            h->control_configuration_certain = false;
++            bulk_stream_fault(h, result, "live gain write", ESP_RTL_SDR_TRANSPORT_FAULT_COMPLETION);
++        }
++        h->ep0_sideband_busy = false;
++        return result;
++    }
+     if (!bulk_pause_and_drain(h)) {
+         // No flag restoration: only unconsumed, unsuperseded revisions survive.
+         (void)h->control_mailbox.finish(batch, 0);
+@@ -7168,7 +7250,12 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+         return ESP_RTL_SDR_ERR_NOT_STREAMING;
+     }
+
+-    esp_err_t err = apply_captured_sideband(h, batch, batch.mask, h->frequency_hz, live_batch);
++    // Apply AGC-off and manual gain in one drained startup transaction.
++    const bool startup = !h->gain_serial && h->profile == RtlProfileId::BlogV3 &&
++        batch.mask == rtl_control::bit(rtl_control::Kind::Gain);
++    esp_err_t err = startup ? apply_rtl_agc_records(h, false) : ESP_OK;
++    if (err == ESP_OK && live_batch())
++        err = apply_captured_sideband(h, batch, batch.mask, h->frequency_hz, live_batch);
+
+     if (!live_batch() && err == ESP_OK) err = ESP_RTL_SDR_ERR_USB;
+     if (err == ESP_OK) {
+@@ -7179,6 +7266,11 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+     if (!acquisition_epoch(h, err == ESP_OK ? ESP_RTL_SDR_ACQ_CONTROL : ESP_RTL_SDR_ACQ_CONTROL_FAILED,
+                       err == ESP_OK && h->control_configuration_certain.load()) && err == ESP_OK)
+         err = ESP_RTL_SDR_ERR_FAULT;
++    if (startup && err == ESP_OK && live_batch() && h->control_configuration_certain) {
++        // Publish only after control, FIFO reset and metadata all succeeded.
++        RtlMetricsGuard guard(h->metrics_mux);
++        h->gain_serial = 1;
++    }
+     if (live_batch() && h->state != ESP_RTL_SDR_STATE_FAULT) {
+         const esp_err_t resumed = bulk_resume(h);
+         if (resumed != ESP_OK && err == ESP_OK) err = resumed;

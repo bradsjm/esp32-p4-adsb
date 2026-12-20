@@ -7,7 +7,7 @@ The ESP32-P4 runs one ESP-IDF application. It receives aircraft broadcasts throu
 - Start at `firmware/main/app_main.c` to trace startup. Keep C sources and headers together in the subsystem that owns them. Register new sources explicitly in `firmware/main/CMakeLists.txt`.
 - Keep Preact components in `ui/src/components/`. For API changes, check both the firmware handler in `firmware/main/web/` and the client in `ui/src/api.ts`.
 - The recovery page is separate from the Preact UI. Edit `firmware/main/web/recovery.html` for recovery mode.
-- Change the RTL-SDR driver through `firmware/patches/esp_rtl_sdr/`. Keep the application order explicit in `tools/build.sh`.
+- Change the RTL-SDR driver through `firmware/patches/esp_rtl_sdr/receiver.patch`. `tools/build.sh` checks the result against the pinned upstream revision.
 - If driver verification fails, inspect the checkout before replacing anything. Do not discard local changes in `firmware/components/esp_rtl_sdr/`.
 
 ## Verify changes

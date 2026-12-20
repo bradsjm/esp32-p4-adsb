@@ -53,14 +53,16 @@ static esp_err_t json(httpd_req_t *req, cJSON *doc)
     return err;
 }
 
-// Return the current state or run an explicit scan.
-static esp_err_t get(httpd_req_t *req)
+// Return the complete receiver snapshot.
+static esp_err_t info(httpd_req_t *req)
 {
-    if (strcmp(req->uri, "/api/wifi/scan")) return json(req, diagnostics(req->uri));
-#if !CONFIG_ESP_HOSTED_ENABLED
-    // The scan route is unregistered on Ethernet. This guard keeps the handler honest.
-    return json(req, diagnostics(req->uri));
-#else
+    return json(req, diagnostics());
+}
+
+#if CONFIG_ESP_HOSTED_ENABLED
+// Scan only on boards with a Wi-Fi backend.
+static esp_err_t scan(httpd_req_t *req)
+{
     if (boot_locked()) return reject(req, 409, "Wait for the firmware update.");
     // Bound the result buffer independently of the radio's scan count.
     uint16_t count = 24;
@@ -73,7 +75,7 @@ static esp_err_t get(httpd_req_t *req)
         free(records);
         return reject(req, err == ESP_ERR_INVALID_STATE ? 409 : 500, "Cannot scan now. Retry or enter the network name.");
     }
-    // Match the Panda WiFi picker response.
+    // Return the access points in one response.
     cJSON *doc = cJSON_CreateObject();
     // List every visible network. The radio selects the band.
     cJSON *list = cJSON_AddArrayToObject(doc, "networks");
@@ -90,8 +92,8 @@ static esp_err_t get(httpd_req_t *req)
     }
     free(records);
     return json(req, doc);
-#endif
 }
+#endif
 
 // Reject oversized strings instead of silently changing a network name.
 static bool field(cJSON *doc, const char *key, char *dest, size_t size)
@@ -324,21 +326,11 @@ void web_probe(void)
 // Publish the server after registering all management routes.
 void web_start(void)
 {
-    // One HTTP task serializes settings and firmware mutations.
-    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.stack_size = 12288;
-    cfg.max_uri_handlers = 15;
-    cfg.lru_purge_enable = true;
-    cfg.uri_match_fn = httpd_uri_match_wildcard;
-    // Keep the server active for this boot.
-    httpd_handle_t server;
-    ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     // Only known endpoints can change state.
     const httpd_uri_t routes[] = {
-        {"/api/info", HTTP_GET, get, NULL}, {"/api/state", HTTP_GET, get, NULL},
-        {"/api/metrics", HTTP_GET, get, NULL}, {"/api/settings", HTTP_GET, get, NULL},
+        {"/api/info", HTTP_GET, info, NULL},
 #if CONFIG_ESP_HOSTED_ENABLED
-        {"/api/wifi/scan", HTTP_GET, get, NULL},
+        {"/api/wifi/scan", HTTP_GET, scan, NULL},
 #endif
         {"/api/settings", HTTP_POST, settings, NULL},
         {"/api/beast", HTTP_POST, settings, NULL}, {"/api/gain", HTTP_POST, settings, NULL},
@@ -349,6 +341,15 @@ void web_start(void)
         {"/api/history.csv", HTTP_GET, history_csv, NULL},
         {"/*", HTTP_GET, page, NULL}
     };
+    // One HTTP task serializes settings and firmware mutations.
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.stack_size = 12288;
+    cfg.max_uri_handlers = sizeof(routes) / sizeof(*routes);
+    cfg.lru_purge_enable = true;
+    cfg.uri_match_fn = httpd_uri_match_wildcard;
+    // Keep the server active for this boot.
+    httpd_handle_t server;
+    ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     // Treat missing routes as a startup failure.
     for (size_t i = 0; i < sizeof(routes)/sizeof(*routes); i++)
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));

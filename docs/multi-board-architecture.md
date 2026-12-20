@@ -331,68 +331,21 @@ Known unverified items at design time:
 - All profiles except the current board: USB dongle power, TF power
   enable GPIO, and thermal behavior in the target enclosure.
 
-## 10. Implementation and qualification order
+## 10. Hardware qualification
 
-| Step | Action | Verification | Rollback |
-|---|---|---|---|
-| 1 | Confirm each board revision, schematic pins, flash, PSRAM, USB path, and coprocessor or PHY version | Generated SDKconfig matches the schematic | Withhold the profile |
-| 2 | Add profiles, fragments, and project names as one change | Build C5, C6, Ethernet in alternating order. Inspect descriptors and manifests. Reject cross-profile OTA and rollback | Remove unpublished profiles. Keep C5 identity |
-| 3 | Apply the Wi-Fi band policy of Section 6.1 | Run the association matrix in Section 6.1. Also run staged expiry and recovery | Restore the prior C5 implementation. Withhold C6 |
-| 4 | Split backends. Add the Ethernet backend of Section 6.2 | No-cable and no-DHCP startup, link flap, same-address reconnect, heartbeat, OTA health | Restore the existing Wi-Fi implementation |
-| 5 | Update diagnostics, UI, and README | Prototype mixed-band, duplicate, empty, and failed scans. Check Ethernet first boot and identity save | Restore the matching host/UI pair |
-| 6 | Qualify each experimental board on hardware, with device approval | Cold boot, scan and reconnect time, SDIO errors, heap, and Beast continuity. Receiver drops, OTA trial and rollback under load | Wired-install the last qualified same-board image |
+Physical qualification is pending for all three profiles. A successful
+build does not verify the hardware. Keep experimental configurations
+experimental until these checks pass on the exact board revision:
 
-Promote a configuration from experimental to supported only after
-Step 6 passes on that board revision. Record the board revision, the
-build profile, and the measurements in the release notes.
+1. Check the schematic against the generated pin assignments, flash,
+   PSRAM, USB path and coprocessor or PHY version. Verify the image
+   identity, partition offsets and rejection of cross-profile updates.
+2. For Wi-Fi, run the association checks in Section 6.1. Check mixed-band,
+   duplicate, empty and failed scans, staged connection expiry and recovery.
+3. For Ethernet, check first boot, identity changes, startup without a cable
+   or DHCP, link loss and reconnection with the same address.
+4. With device approval, check cold boot, network recovery, heartbeat,
+   free heap, Beast continuity, receiver drops, OTA trial and rollback
+   under load. On Wi-Fi, record scan times and SDIO errors.
 
-Software verification record (no device attached):
-
-- All three profiles build in alternating order. Descriptors,
-  manifests, generated pins, and partition offsets match each
-  profile. The C5 artifact path is unchanged.
-- A host harness against the production OTA code rejects mismatched
-  project names before acquisition pause, flash begin, write, boot
-  selection, rollback pause, or slot invalidation.
-- A host harness against the production network code accepts a
-  2.4 GHz association, preserves the saved record after an expired
-  failed join, persists only on confirmation from the new address,
-  and revokes the lease immediately on link loss.
-- Isolated Chromium checks with mocked responses cover the Wi-Fi
-  setup flows and the Ethernet identity flow.
-
-Physical qualification remains pending for every configuration,
-including the new behavior on the current board. No board was
-accessed during software verification.
-
-## 11. Non-goals and rejected alternatives
-
-Non-goals:
-
-- Bluetooth, Thread, or Zigbee on the C6.
-- Slave firmware build or flash automation.
-- Simultaneous Wi-Fi and Ethernet failover.
-- Static IP addressing on the Ethernet profile.
-- Decoder, Beast protocol, or RTL-SDR algorithm changes.
-
-Rejected alternatives:
-
-- **Runtime coprocessor probing.** The transport already verifies the
-  slave identity at handshake and aborts on mismatch. An extra RPC
-  adds a startup failure path and cannot make one image portable.
-- **Try 5 GHz, then fall back to 2.4 GHz.** This adds deadlines, radio
-  restarts, and divergent staged-versus-saved behavior. No requirement
-  demands a guaranteed band.
-- **Persisted band preference or BSSID pinning.** This needs a settings
-  schema migration. SSID selection with automatic band choice meets
-  the stated requirement to support 2.4 GHz.
-- **Large C6 performance buffers.** Espressif's C6 buffer set targets
-  multi-megabit throughput tests. This receiver needs Beast, UI, and
-  OTA traffic only.
-- **One ESP32-P4-NANO-WIFI6-DB Ethernet exception (conditional).**
-  Board documentation states the complete RMII map, external clock,
-  and PHY address 1 on the current board. No extra variation is
-  needed: the same `eth` image serves the board after qualification,
-  like every other dual-transport board, once its schematic confirms
-  the map. The maintainer owns this board, so Ethernet mode remains
-  experimental until physical qualification passes.
+Record the board revision, profile and measurements in the release notes.
