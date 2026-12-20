@@ -15,6 +15,12 @@ static esp_netif_t *sta, *ap;
 static settings_t candidate;
 // Monotonic deadlines in microseconds.
 static int64_t switch_at, expires, started, offline, retry_at;
+#if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+// Prefer 5 GHz at boot until a sustained outage or an explicit network change or scan.
+static bool prefer_5g;
+#endif
+// Track association without a synchronous C5 query while waiting for DHCP.
+static atomic_bool associated;
 // Delay in seconds between saved station retries.
 static unsigned backoff = 1;
 // Retry failed radio transitions independently of station association.
@@ -36,6 +42,9 @@ static wifi_config_t hotspot = {.ap = {.password = "987654321", .max_connection 
 // Drop cached leases at the first indication of link loss.
 static void event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) associated = true;
+    if (base == WIFI_EVENT && (id == WIFI_EVENT_STA_DISCONNECTED || id == WIFI_EVENT_STA_STOP))
+        associated = false;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         network_disconnect_reason = data ? ((wifi_event_sta_disconnected_t *)data)->reason : 0;
         network_disconnects++;
@@ -52,7 +61,7 @@ static esp_err_t setup_ap(void)
     if (network_state.ap) return ESP_OK;
     // Request channel 1. APSTA may follow the station to another channel.
     hotspot.ap.channel = 1;
-    // The station band stays automatic. Do not force a band here.
+    // Setup and fallback both enter APSTA after automatic band selection.
     esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
     if (!err) err = esp_wifi_set_config(WIFI_IF_AP, &hotspot);
     if (!err) {
@@ -83,8 +92,8 @@ static esp_err_t connect_to(const settings_t *cfg)
     if (!err) err = mdns_hostname_set(cfg->hostname);
     if (!err) err = esp_wifi_start();
 #if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
-    // Select the band automatically, including the first setup session.
-    if (!err) err = esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
+    // Proposals and recovery must also work on networks that only offer 2.4 GHz.
+    if (!err) err = esp_wifi_set_band_mode(prefer_5g ? WIFI_BAND_MODE_5G_ONLY : WIFI_BAND_MODE_AUTO);
 #endif
     if (!err && *cfg->wifi_ssid) err = esp_wifi_connect();
     started = offline = esp_timer_get_time();
@@ -102,10 +111,9 @@ static bool refresh(void)
     esp_netif_ip_info_t address;
     // Sample the generation so a racing loss cannot publish an old address.
     const unsigned token = network_generation;
-    const bool associated = esp_wifi_sta_get_ap_info(&link) == ESP_OK;
     network_state.link = associated;
     if (!network_leased || esp_netif_get_ip_info(sta, &address) || !address.ip.addr ||
-        !associated || strcmp((char *)link.ssid, network_state.ssid) ||
+        esp_wifi_sta_get_ap_info(&link) || strcmp((char *)link.ssid, network_state.ssid) ||
         network_generation != token) {
         network_state.channel = 0;
         network_state.ip[0] = 0;
@@ -131,6 +139,9 @@ void network_backend_tick(int64_t now)
     if (network_state.stage && switch_at) {
         if (now < switch_at) return;
         switch_at = 0;
+#if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+        prefer_5g = false;
+#endif
         if (connect_to(&candidate) == ESP_OK) return;
         expires = now;
     }
@@ -162,6 +173,19 @@ void network_backend_tick(int64_t now)
             mode_delay = 1;
         }
     } else {
+#if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+        if (prefer_5g && offline && now - offline >= 15000000) {
+            // Restart the station to retire any pending join. Keep the original hotspot deadline.
+            const int64_t outage = offline;
+            prefer_5g = false;
+            if (connect_to(&network_saved)) {
+                restoring = true;
+                defer_mode(now);
+            }
+            offline = outage;
+            return;
+        }
+#endif
         if ((reopen || (network_state.configured && offline && now - offline >= 60000000)) && !network_state.ap && now >= mode_retry) {
             if (setup_ap()) defer_mode(now);
             else { reopen = false; mode_retry = 0; mode_delay = 1; }
@@ -238,8 +262,16 @@ esp_err_t network_confirm(uint32_t id, const char *local)
 esp_err_t network_scan(wifi_ap_record_t *records, uint16_t *count)
 {
     xSemaphoreTake(network_lock, portMAX_DELAY);
-    // Request a bounded result set from the coprocessor.
-    esp_err_t err = network_state.stage ? ESP_ERR_INVALID_STATE : esp_wifi_scan_start(NULL, true);
+    // A staged connection owns the radio until confirmation or expiry.
+    esp_err_t err = network_state.stage ? ESP_ERR_INVALID_STATE : ESP_OK;
+#if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+    // End the startup preference so the picker can discover networks on both bands.
+    if (!err && prefer_5g) {
+        err = esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
+        if (!err) prefer_5g = false;
+    }
+#endif
+    if (!err) err = esp_wifi_scan_start(NULL, true);
     if (!err) err = esp_wifi_scan_get_ap_records(count, records);
     xSemaphoreGive(network_lock);
     return err;
@@ -289,6 +321,13 @@ esp_err_t network_backend_start(void)
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, event, NULL));
     ESP_ERROR_CHECK(esp_wifi_start());
+#if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+    // First-time setup must see both bands immediately.
+    prefer_5g = network_saved.wifi_ssid[0] != 0;
+    // A synchronous failure must not prevent the normal dual-band startup attempt.
+    if (prefer_5g && connect_to(&network_saved) == ESP_OK) return ESP_OK;
+    prefer_5g = false;
+#endif
     ESP_ERROR_CHECK(connect_to(&network_saved));
     if (!network_state.configured) ESP_ERROR_CHECK(setup_ap());
     return ESP_OK;
