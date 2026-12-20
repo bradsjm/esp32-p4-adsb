@@ -6,6 +6,11 @@
 #include "feed.h"
 #include "decoder.h"
 #include "network.h"
+#if CONFIG_ESP_HOSTED_ENABLED
+#include "network_wifi.h"
+#else
+#include "network_eth.h"
+#endif
 #include "lwip/sockets.h"
 #include <string.h>
 
@@ -52,6 +57,10 @@ static esp_err_t json(httpd_req_t *req, cJSON *doc)
 static esp_err_t get(httpd_req_t *req)
 {
     if (strcmp(req->uri, "/api/wifi/scan")) return json(req, diagnostics(req->uri));
+#if !CONFIG_ESP_HOSTED_ENABLED
+    // The scan route is unregistered on Ethernet. This guard keeps the handler honest.
+    return json(req, diagnostics(req->uri));
+#else
     if (boot_locked()) return reject(req, 409, "Wait for the firmware update.");
     // Bound the result buffer independently of the radio's scan count.
     uint16_t count = 24;
@@ -81,6 +90,7 @@ static esp_err_t get(httpd_req_t *req)
     }
     free(records);
     return json(req, doc);
+#endif
 }
 
 // Reject oversized strings instead of silently changing a network name.
@@ -202,6 +212,25 @@ static esp_err_t settings(httpd_req_t *req)
         cJSON_Delete(doc);
         return result;
     }
+#if !CONFIG_ESP_HOSTED_ENABLED
+    // Ethernet identity saves in one request. No staged transport change exists.
+    char identity_ip[16];
+    local_address(req, identity_ip);
+    // Bounded identity fields. Credentials and extra keys are rejected below.
+    char identity_name[32] = {0}, identity_host[32] = {0};
+    bool identity_shape = cJSON_GetArraySize(doc) == 2 &&
+        field(doc, "name", identity_name, sizeof(identity_name)) &&
+        field(doc, "hostname", identity_host, sizeof(identity_host));
+    esp_err_t identity_err = identity_shape ? network_save_identity(identity_name, identity_host, identity_ip) : ESP_ERR_INVALID_ARG;
+    cJSON_Delete(doc);
+    if (identity_err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Reconnect over the current Ethernet address and try again.");
+    if (identity_err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Check the device name and hostname.");
+    if (identity_err) return reject(req, 500, "Cannot save settings to flash.");
+    cJSON *identity_reply = cJSON_CreateObject();
+    cJSON_AddNumberToObject(identity_reply, "stage", 0);
+    return json(req, identity_reply);
+#endif
+#if CONFIG_ESP_HOSTED_ENABLED
     // A numeric stage identifies a confirmation, not a new configuration.
     cJSON *confirm = cJSON_GetObjectItemCaseSensitive(doc, "confirm");
     // Status and identifier for a proposal or a completed save.
@@ -234,11 +263,19 @@ static esp_err_t settings(httpd_req_t *req)
     err = json(req, reply);
     if (id) network_join();
     return err;
+#endif
 }
 
 // Serve the independent recovery interface or redirect captive portal probes.
 static esp_err_t page(httpd_req_t *req)
 {
+#if !CONFIG_ESP_HOSTED_ENABLED
+    // The Wi-Fi scan route does not exist on Ethernet builds.
+    if (!strcmp(req->uri, "/api/wifi/scan")) {
+        httpd_resp_set_status(req, "404 Not Found");
+        return httpd_resp_sendstr(req, "Not found.");
+    }
+#endif
     if (strcmp(req->uri, "/") && strcmp(req->uri, "/recovery")) {
         httpd_resp_set_status(req, "302 Found");
         httpd_resp_set_hdr(req, "Location", network_status().ap ? "http://192.168.254.1/" : "/");
@@ -301,7 +338,10 @@ void web_start(void)
     const httpd_uri_t routes[] = {
         {"/api/info", HTTP_GET, get, NULL}, {"/api/state", HTTP_GET, get, NULL},
         {"/api/metrics", HTTP_GET, get, NULL}, {"/api/settings", HTTP_GET, get, NULL},
-        {"/api/wifi/scan", HTTP_GET, get, NULL}, {"/api/settings", HTTP_POST, settings, NULL},
+#if CONFIG_ESP_HOSTED_ENABLED
+        {"/api/wifi/scan", HTTP_GET, get, NULL},
+#endif
+        {"/api/settings", HTTP_POST, settings, NULL},
         {"/api/beast", HTTP_POST, settings, NULL}, {"/api/gain", HTTP_POST, settings, NULL},
         {"/api/decoder", HTTP_POST, settings, NULL},
         {"/ota", HTTP_POST, ota_request, NULL}, {"/api/ota/confirm", HTTP_POST, ota_request, NULL},

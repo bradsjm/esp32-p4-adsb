@@ -3,10 +3,17 @@ set(MAIN_SRCS
     "receiver/acquisition.c" "receiver/adaptive.c" "receiver/shadow.c" "receiver/autogain.c"
     "decoder/decoder.c" "decoder/decoder_options.c" "decoder/modes.c"
     "output/beast.c" "output/feed.c" "output/feed_config.c"
-    "network/network.c" "network/pd_net_dns.c"
+    "network/network.c"
     "history/history.c" "history/history_disk.c" "history/history_sample.c"
     "web/web.c" "web/ota.c"
     "system/settings.c" "system/diagnostics.c" "system/boot_policy.c" "system/health.c" "system/crash.c")
+
+# Register exactly one transport backend for the selected board profile.
+if(CONFIG_ESP_HOSTED_ENABLED)
+    list(APPEND MAIN_SRCS "network/network_wifi.c" "network/pd_net_dns.c")
+else()
+    list(APPEND MAIN_SRCS "network/network_eth.c")
+endif()
 
 if(CONFIG_IDF_TARGET_ESP32P4)
     list(APPEND MAIN_SRCS "decoder/modes_mag_pie.S" "decoder/modes_scan_pie.S" "receiver/gain_clip_pie.S")

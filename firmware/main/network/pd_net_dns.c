@@ -21,7 +21,7 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 
-#include "network.h"
+#include "network_wifi.h"
 
 /** Log tag of this module. */
 static const char *TAG = "ps_net";

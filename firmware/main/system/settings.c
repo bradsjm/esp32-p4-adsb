@@ -16,8 +16,9 @@ bool settings_valid(const settings_t *cfg)
 {
     if (cfg->version != SETTINGS_VERSION ||
         !text_valid(cfg->device_name, sizeof(cfg->device_name)) ||
-        !text_valid(cfg->hostname, sizeof(cfg->hostname)) ||
-        !text_valid(cfg->wifi_ssid, sizeof(cfg->wifi_ssid))) return false;
+        !text_valid(cfg->hostname, sizeof(cfg->hostname))) return false;
+    // Identity-only records carry empty credentials. A named network must terminate.
+    if (cfg->wifi_ssid[0] ? !text_valid(cfg->wifi_ssid, sizeof(cfg->wifi_ssid)) : cfg->wifi_password[0]) return false;
     // Validate a single DNS label.
     const char *host = cfg->hostname;
     if (*host == '-' || host[strlen(host)-1] == '-') return false;

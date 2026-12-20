@@ -288,12 +288,8 @@ cJSON *diagnostics(const char *path)
     uint32_t bytes;
     if (!esp_flash_get_size(NULL, &bytes)) cJSON_AddNumberToObject(doc, "flash", bytes);
     else cJSON_AddNullToObject(doc, "flash");
-    // Report the address used by the C5 station.
-    uint8_t mac[6];
-    // Printable station address.
-    char address[18] = {0};
-    if (!esp_wifi_get_mac(WIFI_IF_STA, mac)) snprintf(address, sizeof(address), MACSTR, MAC2STR(mac));
-    optional(doc, "mac", address);
+    // The selected backend owns the interface address in the snapshot.
+    optional(doc, "mac", net.mac);
     // Keep descriptors bounded to the selected slot.
     const esp_app_desc_t *app = esp_app_get_description();
     // Application identity for reconnecting clients.

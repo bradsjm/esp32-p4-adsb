@@ -1,0 +1,35 @@
+#pragma once
+#include "network.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include <stdatomic.h>
+
+// Serialize management requests with transport transitions, never with callbacks.
+extern SemaphoreHandle_t network_lock;
+// Published snapshot. Backends touch it only under network_lock.
+extern network_t network_state;
+// Last confirmed record. Backends touch it only under network_lock.
+extern settings_t network_saved;
+// Storage failure from settings_load. Nonzero keeps settings read-only.
+extern esp_err_t network_storage;
+// True while the last matching event reported a DHCP lease.
+extern atomic_bool network_leased;
+// Event generation advanced on every lease acquisition and loss.
+extern atomic_uint network_generation;
+// Last generation the manager verified for senders.
+extern atomic_uint network_verified;
+// Generation whose address currently sits in the snapshot.
+extern atomic_uint network_published;
+// Link-loss counters copied into snapshots.
+extern atomic_uint network_disconnects, network_disconnect_reason;
+
+// Record a fresh lease event. Advances the generation without the lock.
+void network_lease_acquired(void);
+// Record link or address loss. Advances the generation and revokes tokens.
+void network_lease_lost(void);
+// Copy an identity into the snapshot. Caller must hold network_lock.
+void network_identify(const settings_t *cfg);
+// Start the selected backend after common netif setup.
+esp_err_t network_backend_start(void);
+// Advance the selected backend. Caller holds network_lock.
+void network_backend_tick(int64_t now);

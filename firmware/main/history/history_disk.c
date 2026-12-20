@@ -40,6 +40,7 @@ static sd_pwr_ctrl_handle_t power;
 // Use unbuffered file operations and explicit sync points.
 static int file = -1;
 
+#if CONFIG_ESP_HOSTED_ENABLED
 // IDF 5.5.4 also invokes this hook if slot initialization fails before adding slot 0.
 static esp_err_t release_slot(int slot)
 {
@@ -48,6 +49,7 @@ static esp_err_t release_slot(int slot)
     if (sdmmc_host_get_state(&state) != ESP_OK || state.num_of_init_slots < 2) return ESP_OK;
     return sdmmc_host_deinit_slot(slot);
 }
+#endif
 
 // End logging on the first I/O failure without retrying in a receiver task.
 static void release_card(void)
@@ -82,7 +84,10 @@ static const char *mount_card(void)
     // Keep IDF 5.5.4 default pins and slot-only deinit behavior.
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.slot = SDMMC_HOST_SLOT_0;
+#if CONFIG_ESP_HOSTED_ENABLED
+    // Hosted owns slot 1. The custom hook must never drop its reference.
     host.deinit_p = release_slot;
+#endif
     host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
     host.pwr_ctrl_handle = power;
     // Use all four card data lines with internal pullups on the default pins.

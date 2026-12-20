@@ -1,0 +1,16 @@
+#pragma once
+#include "network.h"
+#include "esp_wifi.h"
+
+// Stage changes, confirm them over the station, or reject conflicts.
+esp_err_t network_stage(const settings_t *cfg, uint32_t *id);
+// Schedule the switch after the server sends its response.
+void network_join(void);
+// Commit only from the new station address.
+esp_err_t network_confirm(uint32_t id, const char *local);
+// Scan the currently available bands.
+esp_err_t network_scan(wifi_ap_record_t *records, uint16_t *count);
+// Start Panda's captive DNS service.
+bool pd_net_dns_start(esp_netif_t *ap);
+// Stop DNS before disabling the AP.
+void pd_net_dns_stop(void);
