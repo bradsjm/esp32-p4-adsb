@@ -189,3 +189,9 @@ Measured live on the ESP32-P4 at 400 MHz with `ADSB_PROFILE=ON` (decoder mask 51
 - `firmware/patches/esp_rtl_sdr/` contains the ordered patches for `esp-rtl-sdr` v0.99. The build uses `legacy/` only to recognize an older checkout. Do not edit the generated driver in `firmware/components/`.
 - `ui/` contains the Preact interface. Run `bun install --frozen-lockfile` and `bun run build` there to check and package the UI separately.
 - `tools/` contains the build and update scripts.
+
+## License
+
+This project is licensed under the GNU Affero General Public License version 3. See [LICENSE](LICENSE) for the full text.
+
+Third-party components keep their own licenses. See the license files in their directories, such as `firmware/components/esp_rtl_sdr/LICENSE` and the managed components under `firmware/managed_components/`.
