@@ -235,6 +235,11 @@ cJSON *diagnostics(const char *path)
         cJSON_AddNumberToObject(decoder, "off_core_us", dsp.away_total / 256.0);
         cJSON_AddNumberToObject(decoder, "meter_scheduled_us", (dsp.meter_total - dsp.meter_away_total) / 256.0);
         cJSON_AddNumberToObject(decoder, "meter_off_core_us", dsp.meter_away_total / 256.0);
+        // Report candidate attempts per transfer to split scan cost from candidate cost.
+        cJSON_AddNumberToObject(decoder, "floor_per_block", dsp.floor_total / 256.0);
+        cJSON_AddNumberToObject(decoder, "preamble_per_block", dsp.preamble_total / 256.0);
+        cJSON_AddNumberToObject(decoder, "slice_per_block", dsp.slice_total / 256.0);
+        cJSON_AddNumberToObject(decoder, "parity_per_block", dsp.parity_total / 256.0);
     }
 #endif
     report_shadow(decoder, &dsp, rx.gain_tenth_db);

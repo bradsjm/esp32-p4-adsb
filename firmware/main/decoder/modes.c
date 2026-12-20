@@ -51,9 +51,24 @@ static uint32_t lookup[256];
 // Retain syndromes for a bounded two-error search without a pair table.
 static uint32_t single[112];
 
+// Pack each byte's eight generator shifts into one table entry for the parity loop.
+static uint32_t parity_table[256];
+
+// Mark the DF types that valid() can ever accept, as one bit per DF value.
+static const uint32_t df_ok = (1u << 0) | (1u << 4) | (1u << 5) | (1u << 11) | (1u << 16) |
+                              (1u << 17) | (1u << 18) | (1u << 20) | (1u << 21);
+
 // Build the table once before timed work, excluding the DF and address fields.
 void modes_prepare(void)
 {
+    // Build each byte entry by pushing its top byte through eight generator shifts.
+    for (unsigned i = 0; i < 256; i++) {
+        // Place the byte in the high byte where the bit loop consumes it.
+        uint32_t crc = i << 16;
+        for (unsigned b = 0; b < 8; b++)
+            crc = ((crc << 1) ^ ((crc & 0x800000) ? 0xfff409 : 0)) & 0xffffff;
+        parity_table[i] = crc;
+    }
     if (single[111]) return;
     // Advance from the last parity bit toward the first data bit.
     unsigned v = 1;
@@ -146,17 +161,15 @@ static inline void legacy(modes_t *s, const uint8_t *m, uint64_t sample)
 }
 
 // Calculate the syndrome without changing address evidence.
-static unsigned parity(const uint8_t *msg, unsigned length)
+static unsigned parity(modes_t *s, const uint8_t *msg, unsigned length)
 {
+    // Count each syndrome calculation in the block profile.
+    s->credits.parity_tries++;
     // Divide by the Mode S generator, retaining the 24-bit syndrome.
     uint32_t syndrome = 0;
-    // Process most significant bit first.
-    for (unsigned j = 0; j < length - 3; j++) {
-        syndrome ^= (uint32_t)msg[j] << 16;
-        // Shift a byte through the polynomial.
-        for (unsigned b = 0; b < 8; b++)
-            syndrome = ((syndrome << 1) ^ ((syndrome & 0x800000) ? 0xfff409 : 0)) & 0xffffff;
-    }
+    // Process one byte per table step, most significant byte first.
+    for (unsigned j = 0; j < length - 3; j++)
+        syndrome = ((syndrome << 8) & 0xffffff) ^ parity_table[((syndrome >> 16) ^ msg[j]) & 255];
     syndrome ^= (msg[length-3] << 16) | (msg[length-2] << 8) | msg[length-1];
     return syndrome;
 }
@@ -165,7 +178,7 @@ static unsigned parity(const uint8_t *msg, unsigned length)
 static inline __attribute__((always_inline)) bool valid(modes_t *s, const uint8_t *msg, unsigned length, unsigned mask, unsigned *option)
 {
     // Use the full syndrome even for address parity.
-    unsigned syndrome = parity(msg, length);
+    unsigned syndrome = parity(s, msg, length);
     const unsigned df = msg[0] >> 3;
     // Only independently validated ICAO broadcasts can seed address parity.
     const uint32_t address = (msg[1] << 16) | (msg[2] << 8) | msg[3];
@@ -270,6 +283,8 @@ static inline unsigned half_bit(const uint8_t *m, unsigned tick)
 // Slice a fresh message at one timing offset. Only the primary pass can accept overlaid parity.
 static unsigned slice(modes_t *s, const uint8_t *m, int phase, bool retry, uint8_t msg[14], bool header)
 {
+    // Count each sliced candidate, including early DF rejection.
+    s->credits.slice_tries++;
     // The shortest frame is 56 bits. The first bit selects the full length.
     unsigned length = 7;
     memset(msg, 0, 14);
@@ -285,6 +300,8 @@ static unsigned slice(modes_t *s, const uint8_t *m, int phase, bool retry, uint8
         if (!bit && delta > 0) length = 14;
         if (header && bit == 4 && (msg[0] >> 3) == 1) length = 14;
         if (retry && bit == 4 && (msg[0] >> 3) != 17 && (msg[0] >> 3) != 18) return 0;
+        // Reject DF types that valid() can never accept, before slicing the payload.
+        if (!header && bit == 4 && !((df_ok >> (msg[0] >> 3)) & 1u)) return 0;
     }
     return length;
 }
@@ -326,10 +343,10 @@ static void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
     if (s->pending_bit) return;
     if ((mask & MODES_HEADER) && ((1u << df) & 0x02290002u)) {
         msg[0] = (17 << 3) | (msg[0] & 7);
-        if (!parity(msg, 14)) s->pending_bit = MODES_HEADER;
+        if (!parity(s, msg, 14)) s->pending_bit = MODES_HEADER;
     } else if ((mask & MODES_ONE) && (df == 17 || df == 18)) {
         // Only eligible payload or parity bits can change.
-        s->pending_bit = repair(msg, parity(msg, 14), mask);
+        s->pending_bit = repair(msg, parity(s, msg, 14), mask);
     }
     if (s->pending_bit) {
         s->pending_sample = s->next;
@@ -342,20 +359,27 @@ static void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
 // Keep the detected preamble as the time reference even when payload timing differs.
 static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit, unsigned mask)
 {
+    // Count each preamble correlation in the block profile.
+    s->credits.preamble_tries++;
     // Use the strongest preamble phase for both slicing and timestamps.
     unsigned score = 0;
     // Distinguish the strongest match from its early neighbor.
     int phase = preamble(m, floor, &score, false);
     // Never lower the threshold for a preamble accepted by the stock gate.
     bool weak = phase < 0;
-    if (weak && (mask & MODES_WEAK)) phase = preamble(m, floor, &score, true);
+    // Count the lowered-threshold preamble correlation separately from the stock pass.
+    if (weak && (mask & MODES_WEAK)) { s->credits.preamble_tries++; phase = preamble(m, floor, &score, true); }
     if (phase < 0) return;
     if (phase == 4) {
         // Leave a stronger adjacent peak for the next sample.
         unsigned adjacent = 0;
         // Zero represents a rejected alignment, not a zero noise floor.
         const unsigned neighbor = pulse_floor(m + 1);
-        if (neighbor && preamble(m + 1, neighbor - 1, &adjacent, weak) >= 0 && adjacent > score) return;
+        if (neighbor) {
+            // Count the adjacent-peak preamble correlation before evaluating it.
+            s->credits.preamble_tries++;
+            if (preamble(m + 1, neighbor - 1, &adjacent, weak) >= 0 && adjacent > score) return;
+        }
     }
     // Keep only the first parity-validated slice of this preamble.
     uint8_t msg[14];
@@ -428,6 +452,8 @@ static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned mini
         // Evaluate Mode S independently of any legacy candidate.
         const unsigned level = pulse_floor(m + i);
         if (level) {
+            // Count each pulse-floor pass that reaches candidate decode.
+            s->credits.floor_passes++;
             s->next = start + i;
             if (repair_on) flush_repair(s);
             if (stock) candidate_stock(s, m + i, level - 1, emit);

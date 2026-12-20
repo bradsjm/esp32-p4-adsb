@@ -30,6 +30,8 @@ typedef struct {
 #ifdef ADSB_PROFILE
     // Keep summed wall and off-core microseconds for the same 256 transfers.
     uint64_t wall_total, meter_total, away_total, meter_away_total;
+    // Keep summed candidate-attempt counts for the same 256 transfers.
+    uint64_t floor_total, preamble_total, slice_total, parity_total;
 #endif
     // Report the measured ladder neighbors, or zero when unavailable.
     int lower, higher;

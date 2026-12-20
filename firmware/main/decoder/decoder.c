@@ -235,9 +235,11 @@ static void process(const transfer_t *item)
 #ifdef ADSB_PROFILE
     // Track both stages with matching window and stream boundaries.
     static uint64_t off_us, meter_off_us;
+    // Sum candidate attempts over the same 256-transfer window as timed blocks.
+    static uint64_t floor_sum, preamble_sum, slice_sum, parity_sum;
     // Snapshot the accumulated off-core time at each stage boundary.
     uint32_t before, split, after;
-    if (!timed) off_us = meter_off_us = 0;
+    if (!timed) off_us = meter_off_us = floor_sum = preamble_sum = slice_sum = parity_sum = 0;
 #endif
     // Include preemption in the elapsed decode time.
     const int64_t start = stamp(&before);
@@ -268,6 +270,11 @@ static void process(const transfer_t *item)
 #ifdef ADSB_PROFILE
         off_us += after - before;
         meter_off_us += after - split;
+        // Fold this block's candidate attempts into the profile window.
+        floor_sum += decoder.credits.floor_passes;
+        preamble_sum += decoder.credits.preamble_tries;
+        slice_sum += decoder.credits.slice_tries;
+        parity_sum += decoder.credits.parity_tries;
 #endif
         stats.blocks++;
         if (++timed == 256) {
@@ -279,6 +286,12 @@ static void process(const transfer_t *item)
             stats.meter_total = meter_us;
             stats.away_total = off_us;
             stats.meter_away_total = meter_off_us;
+            // Publish the window's attempt counts with its timing totals.
+            stats.floor_total = floor_sum;
+            stats.preamble_total = preamble_sum;
+            stats.slice_total = slice_sum;
+            stats.parity_total = parity_sum;
+            floor_sum = preamble_sum = slice_sum = parity_sum = 0;
 #endif
             meter_us = sum_us = 0;
         }
