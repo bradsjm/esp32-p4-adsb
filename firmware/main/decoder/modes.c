@@ -4,6 +4,54 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+// Convert blocks of 16 CU8 pairs into mirrored magnitudes using ESP32-P4 PIE 128-bit SIMD.
+extern void modes_mag_pie(const uint8_t *iq, uint8_t *out, unsigned blocks16);
+#endif
+
+// Convert one CU8 pair to an approximate magnitude using branchless scalar integer math.
+static inline uint8_t mag_scalar(uint8_t i_val, uint8_t q_val)
+{
+    // Center both unsigned components before rectification.
+    const int x = abs((int)i_val - 128), y = abs((int)q_val - 128);
+    // Compute min and max branchlessly so random I/Q noise never mispredicts.
+    const int diff = x - y;
+    // Sign mask is -1 when x < y and 0 when x >= y.
+    const int select = diff & (diff >> 31);
+    // Select the larger and smaller components with identical integer rounding.
+    const int high = x - select, low = y + select;
+    return (uint8_t)(high + ((3 * low) >> 3));
+}
+
+// Convert a batch of CU8 pairs into mirrored magnitudes, using ESP32-P4 PIE SIMD when available.
+static inline void convert_magnitudes(const uint8_t *iq, uint8_t *out, unsigned room)
+{
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+    // Align the output pointer to 16 bytes so both out and out + 512 satisfy 128-bit PIE stores.
+    unsigned lead = (16u - ((uintptr_t)out & 15u)) & 15u;
+    if (lead > room) lead = room;
+    for (unsigned j = 0; j < lead; j++, iq += 2, out++)
+        out[0] = out[512] = mag_scalar(iq[0], iq[1]);
+    room -= lead;
+    // When iq is unaligned, leave at least 8 trailing pairs so the final aligned 16-byte load stays in bounds.
+    const unsigned blocks16 = (((uintptr_t)iq & 15u) == 0u) ? (room >> 4) : (room >= 24u ? (room - 8u) >> 4 : 0u);
+    if (blocks16) {
+        modes_mag_pie(iq, out, blocks16);
+        const unsigned done = blocks16 << 4;
+        iq += done << 1;
+        out += done;
+        room -= done;
+    }
+#endif
+    // Process any remaining samples with the branchless scalar loop.
+    #pragma GCC unroll 4
+    for (unsigned j = 0; j < room; j++, iq += 2, out++)
+        out[0] = out[512] = mag_scalar(iq[0], iq[1]);
+}
 
 // Invalidate overlap, timestamps and address-parity evidence together.
 void modes_reset(modes_t *s)
@@ -500,19 +548,8 @@ static inline __attribute__((always_inline)) void feed(modes_t *s, const uint8_t
         if (room > pairs) room = pairs;
         // Mirror magnitudes for a contiguous scan across ring wrap.
         uint8_t *out = s->magnitude + (s->received & 511);
-        // Approximate magnitude by max plus three eighths of min without data-dependent branches.
-        #pragma GCC unroll 4
-        for (unsigned j = 0; j < room; j++, iq += 2) {
-            // Center both unsigned components before rectification.
-            const int x = abs((int)iq[0] - 128), y = abs((int)iq[1] - 128);
-            // Compute min and max branchlessly so random I/Q noise never mispredicts.
-            const int diff = x - y;
-            // Sign mask is -1 when x < y and 0 when x >= y.
-            const int select = diff & (diff >> 31);
-            // Select the larger and smaller components with identical integer rounding.
-            const int high = x - select, low = y + select;
-            out[j] = out[j + 512] = (uint8_t)(high + ((3 * low) >> 3));
-        }
+        convert_magnitudes(iq, out, room);
+        iq += room << 1;
         s->received += room;
         pairs -= room;
         scan(s, 513 - limit, emit, mask, stock, legacy_on, repair_on);

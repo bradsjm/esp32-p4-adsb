@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS "app_main.c"
         "receiver/acquisition.c" "receiver/adaptive.c" "receiver/shadow.c" "receiver/autogain.c"
-        "decoder/decoder.c" "decoder/decoder_options.c" "decoder/modes.c"
+        "decoder/decoder.c" "decoder/decoder_options.c" "decoder/modes.c" "decoder/modes_mag_pie.S"
         "output/beast.c" "output/feed.c" "output/feed_config.c"
         "network/network.c" "network/pd_net_dns.c"
         "history/history.c" "history/history_disk.c" "history/history_sample.c"

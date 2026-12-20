@@ -38,8 +38,8 @@ void modes_prepare(void);
 
 // Keep the sample window and recent confirmed addresses local to one receiver.
 typedef struct {
-    // Mirror the circular buffer so a candidate never needs a split read.
-    uint8_t magnitude[1024];
+    // Mirror the circular buffer so a candidate never needs a split read; align for 128-bit PIE stores.
+    uint8_t magnitude[1024] __attribute__((aligned(16)));
     // Locate the next arrival and untested preamble in complex samples.
     uint64_t received, next;
     // Cache address-parity keys for one minute of continuous input.
