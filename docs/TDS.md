@@ -2,8 +2,6 @@
 
 **Revision 1.2 · ADS-B first, optional GPS/BDS second · Hardware qualification in progress**
 
-[Bench results and unresolved qualification checks](SPIKE-RESULTS.md)
-
 This document defines the first firmware release for the Waveshare ESP32-P4-NANO-WIFI6-DB. It replaces the outdoor Raspberry Pi, not the indoor Ultrafeeder server. The goal is continuous, unattended 1090 MHz reception over 5 GHz Wi-Fi.
 
 This is a hobby receiver on a trusted home LAN, not a mission-critical system. A brief interruption for an automatic restart is preferable to a silent loss of the feed. After initial installation, the owner must be able to update and recover the receiver over HTTP without a USB cable. Security controls such as HTTP authentication and TLS are not release requirements.
@@ -49,7 +47,7 @@ Outdoor enclosure                                    Indoor server
 | Wi-Fi | ESP32-C5-MINI-1U with external dual-band antenna. Use ESP-Hosted and `esp_wifi_remote` over SDIO. Reserve GPIO18/19 for clock/command, GPIO14–17 for data and GPIO54 for C5 reset. |
 | SDR | RTL2832U with R860 tuner and 1 PPM TCXO. Use the R820T2-compatible tuner path. Verify the actual dongle by probe, not USB ID alone. |
 | Toolchain | Start from the Waveshare BSP and station example. The BSP requires ESP-IDF ≥5.5. Verify the P4 revision, C5 firmware and component combination together. |
-| USB driver | Use `hardcoreerik/esp-rtl-sdr` v0.99 with the [bench patch](../spikes/hardware-qualification/rtl2832.patch) for qualification. Stock v0.99 rejected the installed `0bda:2832` dongle. Require a positive tuner probe. |
+| USB driver | Use `hardcoreerik/esp-rtl-sdr` v0.99 with a bench patch for qualification. Stock v0.99 rejected the installed `0bda:2832` dongle. Require a positive tuner probe. |
 
 Pin the ESP-IDF revision, component dependencies, driver commit and C5 firmware after qualification. Record the build configuration and partition table. Review licenses before importing code: the proposed driver is AGPL-3.0-only. Reference projects are not automatically approved dependencies.
 

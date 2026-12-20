@@ -1,7 +1,0 @@
-config ADSB_LIVE_GAIN_SPIKE
-    bool
-    default y
-
-config ADSB_COUNTER_SOAK
-    bool "Use the RTL2832U test counter instead of RF samples"
-    default y
