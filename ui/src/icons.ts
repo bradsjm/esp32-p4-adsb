@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Jonathan Bradshaw
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /* Lucide icons v0.525.0, ISC license, https://lucide.dev */
 
 /* The inner markup of each icon, on a 0 0 24 24 box. */
