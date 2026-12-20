@@ -9,7 +9,7 @@ Use a Waveshare ESP32-P4-NANO-WIFI6-DB and a supported RTL-SDR dongle to receive
 
 ### Supported RTL-SDR dongles
 
-The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver recognizes the device profiles in its [PROFILES.md](https://github.com/hardcoreerik/esp-rtl-sdr/blob/master/docs/PROFILES.md). This receiver recognizes each profile and streams at 1090 MHz from it. Upstream implements each profile. Reception on this receiver is verified with the Blog V3. Reception with the other dongles on this receiver remains unverified:
+The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver recognizes the device profiles in its [PROFILES.md](https://github.com/hardcoreerik/esp-rtl-sdr/blob/master/docs/PROFILES.md). This receiver recognizes each profile and configures the attached dongle for 1090 MHz. Upstream implements each profile. Reception on this receiver is verified with the Blog V3. Reception with the other dongles on this receiver remains unverified:
 
 | Dongle | Tuner | Driver profile |
 | --- | --- | --- |
