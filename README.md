@@ -186,7 +186,7 @@ Measured live on the ESP32-P4 at 400 MHz with `ADSB_PROFILE=ON` (decoder mask 51
 ## Source layout
 
 - `firmware/main/` is one ESP-IDF component. `app_main.c` starts the receiver. Subdirectories group acquisition and gain control, decoding, output, history, networking, web services and system management.
-- `firmware/patches/esp_rtl_sdr/` contains the ordered patches for `esp-rtl-sdr` v0.99. The build uses `legacy/` only to recognize an older checkout. Do not edit the generated driver in `firmware/components/`.
+- `firmware/patches/esp_rtl_sdr/` contains the ordered patches for `esp-rtl-sdr` v0.99. Do not edit the generated driver in `firmware/components/`.
 - `ui/` contains the Preact interface. Run `bun install --frozen-lockfile` and `bun run build` there to check and package the UI separately.
 - `tools/` contains the build and update scripts.
 
