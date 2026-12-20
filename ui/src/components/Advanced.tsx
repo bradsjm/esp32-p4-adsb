@@ -11,7 +11,7 @@ const choices=[
   ["Single-bit repair","Only for broadcasts from known aircraft.",'repair candidates','low'],
   ["Damaged message headers","Recovers ADS-B broadcasts misidentified as another message type.",'header candidates','low'],
   ["Two-bit repair","Increases the chance of accepting an incorrect message.",'repair candidates','low'],
-  ["Older transponders (Mode A/C)","Reads identity codes or altitude from older transponders. These replies have no aircraft address or position. Required for Mode A/C MLAT. Ultrafeeder also requires READSB_MODEAC enabled.",'legacy candidates','moderate'],
+  ["Older transponders (Mode A/C)","Reads identity codes or altitude from older transponders. These replies have no aircraft address or position.",'legacy candidates','moderate'],
 ] as const;
 
 // Accept only a decoder with an available settings report.
