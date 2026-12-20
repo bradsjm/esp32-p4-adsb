@@ -19,9 +19,11 @@ The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver rec
 | Nooelec NESDR SMArt V5 | R820 family | `nooelec_smart_v5_r820t2` |
 | Nooelec XTR | Elonics E4000 | `e4000_experimental` |
 
-The driver selects the profile from the USB descriptors. You do not select a dongle in this receiver. A dongle that matches none of these profiles does not receive aircraft here. The Blog V3 can change gain while streaming. The other profiles pause reception briefly, reset the sample buffer and resume. The receiver excludes settling samples and includes the interruption in the trial time.
+The driver selects the profile from the USB descriptors. You do not select a dongle in this receiver. A dongle that matches none of these profiles does not receive aircraft here. The Blog V3 can change gain while streaming. The other profiles pause reception briefly, reset the sample buffer and resume. The receiver excludes settling samples before measuring the new gain.
 
-The **Receiver** page lists the attached tuner's positive gain steps. Fixed mode uses the nearest available step to the saved request. Fixed with monitoring also reports signal measurements and a suggested step. Automatic mode starts near 36.4 dB and tests adjacent steps on any profile with at least two usable steps and an active decoder. It keeps the manual preference for later use. A sustained severe overload can lower gain before a full minute of messages is available.
+The **Receiver** page lists the attached tuner's positive gain steps. Fixed mode uses the nearest available step to the saved request. Fixed with monitoring also reports signal measurements and a suggested step. Automatic mode keeps the manual preference and starts at the step nearest 30 dB. It uses [readsb’s gain algorithm](https://github.com/wiedehopf/readsb/blob/e970d08b560a0d87dd515571865d07a401907f86/readsb.c#L853-L949). Every 19 buffers of 65,536 sample pairs (about 519 ms), it checks noise and loud signals. The first four observations use step multipliers of 8, 4, 2 and 1, even if some observations require no change. Message counts do not control gain.
+
+The receiver uses the P4 decoder’s accepted Mode S frames for sample skips and waits for confirmed gain changes before it resumes measurement. On 29-step tuners with automatic gain control (AGC), the top step enables tuner AGC. The API and history use 590 for this mode, not a measured gain of 59 dB. The API reports an unknown gain as null and a confirmed 0 dB as zero. The existing history format uses zero for both.
 
 **The P4 opens the connection.** Enter the Ultrafeeder host's IPv4 address on the P4. You do not need a USB receiver on the Ultrafeeder host or a connector that polls the P4. Port `30004` is a Beast input. Port `30005` is an output.
 
@@ -270,7 +272,7 @@ Before adding GitHub Pages, test a disposable HTTPS or localhost page on the sam
 
 At 2.4 million sample pairs per second, the receiver gets a 16 KiB block every 3,413 µs. Core 1 uses ESP32-P4 vector instructions to convert magnitudes, scan for preambles and count clipped samples. Core 0 handles USB, networking and the web interface.
 
-In a 400 MHz benchmark with decoder mask 51 and automatic gain, processing took an average of 613 µs of CPU time per block (18% of the interval), including 139 µs for gain measurement. The receiver reported no dropped blocks, gaps or overruns. Live elapsed times also include time when the decoder waits for the CPU.
+In a 400 MHz benchmark before the readsb gain update with decoder mask 51 and automatic gain, processing took an average of 613 µs of CPU time per block (18% of the interval), including 139 µs for gain measurement. The receiver reported no dropped blocks, gaps or overruns. Live elapsed times also include time when the decoder waits for the CPU.
 
 ## Source layout
 

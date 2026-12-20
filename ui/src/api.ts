@@ -42,10 +42,10 @@ export interface Info {
     automatic_enabled:boolean; automatic_available:boolean;
     // Report controller activity only while automatic mode is selected.
     automatic?:{
-      // Compare the accepted gain with the current trial.
-      phase:string; stable_tenth_db:number; target_tenth_db:number;
-      // Count changes since enabling automatic mode.
-      trials:number; reversions:number; last_pause_ms:number;
+      // Report the active goal and the last automatic adjustment.
+      target_tenth_db:number; last_reason:'hold'|'quiet'|'noisy'|'loud'|'severe';
+      // Count confirmed steps in either direction since startup.
+      increases:number; decreases:number; last_pause_ms:number;
     };
     // Include decoder statistics in the receiver snapshot.
     decoder:{

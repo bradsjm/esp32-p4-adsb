@@ -10,14 +10,8 @@
 extern unsigned gain_clip_pie(const uint8_t *iq, unsigned blocks16);
 #endif
 
-// Sample every 4th 56-pair window (5,358 windows per 0.5 s) while counting rail clips on all pairs.
-#define GAIN_STRIDE 4u
-// Total windows per half-second interval (56 * 21,429 = 1,200,024 pairs).
-#define GAIN_INTERVAL_WINDOWS 21429u
-// Number of sampled windows per interval (indices 0, 4, 8, ..., 21428).
-#define GAIN_SAMPLED_WINDOWS ((GAIN_INTERVAL_WINDOWS + GAIN_STRIDE - 1u) / GAIN_STRIDE)
-// Median rank among the sampled windows.
-#define GAIN_MEDIAN_RANK ((GAIN_SAMPLED_WINDOWS + 1u) / 2u)
+// Reference: wiedehopf/readsb e970d08b, demod_2400.c and readsb.c gainStatistics().
+#include <string.h>
 
 // Store one symmetric quadrant (32 KiB instead of 128 KiB) on the exact readsb amplitude scale.
 static uint16_t magnitude[128 * 128];
@@ -64,77 +58,99 @@ void gain_init(void)
 
 bool gain_measure(gain_meter_t *m, const uint8_t *iq, gain_counts_t *completed)
 {
-    // An interval is longer than one transfer, so at most one result is ready.
-    bool ready = false;
-    // Each transfer contains 8192 complex samples, never mirrored decoder overlap.
-    unsigned left = 8192;
-    while (left) {
-        // Count rail clipping exactly up to the current interval boundary in one fast vector pass.
-        const unsigned interval_left = (GAIN_INTERVAL_WINDOWS - m->windows) * 56u - m->pairs;
-        const unsigned chunk = left < interval_left ? left : interval_left;
-        m->counts.clipped += count_clipped(iq, chunk);
-        unsigned rem = chunk;
-        while (rem) {
-            // Finish the current 56-pair window before starting another.
-            const unsigned n = rem < 56u - m->pairs ? rem : 56u - m->pairs;
-            if ((m->windows & (GAIN_STRIDE - 1u)) == 0u) {
-                // Accumulate the exact readsb amplitude on every 4th window.
-                unsigned sum = m->sum;
-                for (unsigned j = 0; j < n; j++) {
-                    const unsigned iv = iq[2u * j], qv = iq[2u * j + 1u];
-                    // Fold [0..255] symmetrically into [0..127] without branches.
-                    const unsigned fi = (iv ^ -(iv >> 7)) & 127u;
-                    const unsigned fq = (qv ^ -(qv >> 7)) & 127u;
-                    sum += magnitude[(fi << 7) | fq];
-                }
-                m->sum = sum;
-            }
-            iq += n * 2u;
-            rem -= n;
-            m->pairs += n;
-            if (m->pairs < 56u) break;
-            if ((m->windows & (GAIN_STRIDE - 1u)) == 0u) {
-                const unsigned sum = m->sum;
-                m->levels[sum / (56u * 64u)]++;
-                m->counts.low += (sum < 56u * 34u * 34u) ? GAIN_STRIDE : 0u;
-                m->counts.below_high += (sum < 56u * 36u * 36u) ? GAIN_STRIDE : 0u;
-                m->counts.loud += (sum > 56u * 243u * 243u) ? GAIN_STRIDE : 0u;
-            }
-            m->sum = m->pairs = 0;
-            if (++m->windows == GAIN_INTERVAL_WINDOWS) {
-                // Select the bin containing the median sampled window and report its midpoint.
-                unsigned seen = 0, bin = 0;
-                while (seen + m->levels[bin] < GAIN_MEDIAN_RANK) seen += m->levels[bin++];
-                m->counts.median = bin * 64u + 32u;
-                *completed = m->counts;
-                ready = true;
-                *m = (gain_meter_t){0};
-            }
+    m->counts.clipped += count_clipped(iq, GAIN_PAIRS);
+    for (unsigned j = 0; j < GAIN_PAIRS; j++) {
+        // Fold both axes into the stored quadrant.
+        const unsigned i = iq[2*j], q = iq[2*j+1];
+        m->mag[GAIN_TAIL+j] = magnitude[(((i ^ -(i >> 7)) & 127u) << 7) | ((q ^ -(q >> 7)) & 127u)];
+    }
+    while (m->scan < GAIN_PAIRS) {
+        if (m->scan >= m->next) {
+            // Measure before the ten-position preamble check, including on quiet input.
+            unsigned sum = 0;
+            for (int i = 0; i < 56; i++) sum += m->mag[m->scan+i];
+            m->counts.low += 56 * (sum < 56u * 34u * 34u);
+            m->counts.below_high += 56 * (sum < 56u * 36u * 36u);
+            m->counts.loud += sum > 56u * 243u * 243u;
+            m->levels[sum / (56u * 64u)]++;
+            m->windows++;
+            m->next = m->scan + 56;
         }
-        left -= chunk;
+        // Use the P4 decoder's accepted frame positions instead of decoding a second time.
+        const int end = m->scan + 10;
+        while (m->scan < end) {
+            // Advance through the first precheck hit, or all ten positions on a miss.
+            const int at = m->scan++;
+            // A short or long accepted frame skips twice its bit count.
+            if (m->skip[at]) {
+                m->scan += m->skip[at];
+                break;
+            }
+            // Match the three comparisons in readsb's precheck_mask().
+            const uint16_t *p = m->mag + at;
+            if (p[1] > p[7] && p[12] > p[14] && p[12] > p[15]) break;
+        }
     }
-    return ready;
+    memcpy(m->mag, m->mag + GAIN_PAIRS, GAIN_TAIL * sizeof(*m->mag));
+    memcpy(m->skip, m->skip + GAIN_PAIRS, GAIN_TAIL);
+    memset(m->skip + GAIN_TAIL, 0, GAIN_PAIRS);
+    m->pairs += GAIN_PAIRS;
+    if (m->pairs % GAIN_BUFFER_PAIRS == 0) {
+        m->scan = m->next = 0;
+    } else {
+        m->scan -= GAIN_PAIRS;
+        m->next -= GAIN_PAIRS;
+    }
+    if (m->pairs < GAIN_SAMPLES) return false;
+    // Keep the diagnostic median independent of the two noise percentages.
+    unsigned seen = 0, bin = 0;
+    while (seen + m->levels[bin] < (m->windows + 1) / 2) seen += m->levels[bin++];
+    m->counts.median = bin * 64u + 32u;
+    *completed = m->counts;
+    m->pairs = m->windows = 0;
+    m->counts = (gain_counts_t){0};
+    memset(m->levels, 0, sizeof(m->levels));
+    return true;
 }
 
-gain_reason_t gain_decide(gain_policy_t *p, gain_counts_t c)
+int gain_decide(gain_policy_t *p, gain_counts_t c, const int *steps, int count,
+                int current, int64_t now_us, gain_reason_t *reason)
 {
-    // Escalate overload immediately, even when most other windows are quiet.
-    const bool startup = p->startup != 0;
-    if (startup) p->startup--;
-    if (c.loud || c.below_high <= 214 || c.low < 1072) {
-        p->quiet = 0;
-        if (c.loud) return c.loud > 5 ? GAIN_SEVERE : GAIN_LOUD;
-        return c.below_high <= 214 ? GAIN_NOISY : GAIN_HOLD;
+    // Consume one startup multiplier even when no adjustment is possible.
+    const int startup = p->startup;
+    p->startup /= 2;
+    // Strong signals take priority over either noise threshold.
+    *reason = GAIN_HOLD;
+    if (c.loud || c.below_high * 100 < GAIN_SAMPLES) {
+        p->lower = c.loud > 5 && !startup ? 2 : 1;
+        if (c.loud) p->rebound += p->lower;
+        *reason = c.loud > 5 ? GAIN_SEVERE : c.loud ? GAIN_LOUD : GAIN_NOISY;
+    } else if (c.low * 100 > 5 * GAIN_SAMPLES) {
+        if (startup || p->slow_rise >= 30 || (p->rebound > 1 && p->slow_rise >= 3)) {
+            p->slow_rise = 0;
+            p->raise = true;
+            if (p->rebound > 0) {
+                p->rebound *= 0.95f;
+                p->rebound -= 1;
+            }
+        } else p->slow_rise++;
     }
-    if (startup || ++p->quiet >= (p->credit > 1 ? 3U : 30U)) {
-        p->quiet = 0;
-        return GAIN_QUIET;
-    }
-    return GAIN_HOLD;
-}
-
-void gain_applied(gain_policy_t *p, gain_reason_t reason, unsigned steps)
-{
-    if ((reason == GAIN_LOUD || reason == GAIN_SEVERE) && p->credit + 1 < steps) p->credit++;
-    if (reason == GAIN_QUIET && p->credit) p->credit--;
+    if (p->raise && current == 496 && now_us < p->next_agc_us) return current;
+    if (!p->lower && !p->raise) return current;
+    if (!p->lower) *reason = GAIN_QUIET;
+    // Apply both pending directions before clamping, as in rtlsdrSetGain().
+    int index = 0;
+    while (index < count && steps[index] != current) index++;
+    // readsb uses the current index, not a fixed dB increment.
+    const int delta = ((int)p->raise - p->lower) * (startup ? startup : 1);
+    p->raise = false;
+    p->lower = 0;
+    if (index == count) return current;
+    index += delta;
+    if (index < 0) index = 0;
+    if (index >= count) index = count - 1;
+    // The default minimum is 0 dB. A move below it is rejected, not rounded up.
+    const int target = steps[index] < 0 ? current : steps[index];
+    if (target == GAIN_AGC) p->next_agc_us = now_us + 30000000;
+    return target;
 }

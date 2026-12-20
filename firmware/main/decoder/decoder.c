@@ -19,6 +19,8 @@ typedef struct __attribute__((packed, aligned(4))) {
 
 // Keep one ring for the lifetime of the receiver, including hot-plug cycles.
 static RingbufHandle_t queue;
+// Notify the USB owner immediately after publishing a new gain decision.
+static TaskHandle_t gain_owner;
 // Never take the acquisition lock from decoder code.
 static portMUX_TYPE decoder_lock = portMUX_INITIALIZER_UNLOCKED;
 // Serialize admission and result publication with stream invalidation.
@@ -28,14 +30,18 @@ static unsigned outstanding;
 // Protect boot totals with the same lock as the active epoch.
 static decoder_stats_t stats;
 
-// Renew startup on attachment, not on an isolated transfer gap.
+// Keep readsb's timing across gain writes, but not across new devices or modes.
+static gain_policy_t policy;
+// Snapshot the active gain table before releasing the acquisition lock.
+static int ladder[33], step_count, applied;
+// Exclude old samples whenever the gain or attachment changes.
 static bool restart;
 // Snapshot the mode under the same lock as the attachment fence.
 static bool observe;
 // Do not publish observations from queued items preceding a known drop.
 static uint64_t resume_at;
 
-void decoder_ladder(int lower, int higher, bool shadow)
+void decoder_ladder(const int *steps, unsigned count, int current, bool shadow, bool reset)
 {
     portENTER_CRITICAL(&decoder_lock);
     // Retire stale work without changing the Beast connection or sample clock.
@@ -44,8 +50,10 @@ void decoder_ladder(int lower, int higher, bool shadow)
     resume_at = 0;
     observe = shadow;
     stats.mean_us = stats.shadow_us = 0;
-    stats.lower = lower;
-    stats.higher = higher;
+    memcpy(ladder, steps, count * sizeof(*steps));
+    step_count = count;
+    applied = current;
+    if (reset) policy = (gain_policy_t){.startup = 8};
     restart = true;
     portEXIT_CRITICAL(&decoder_lock);
 }
@@ -146,11 +154,16 @@ static void forward_frame(const uint8_t *msg, size_t length, uint64_t ticks, uin
         feed_submit(msg, length, ticks, signal, session);
 }
 
+// Keep the active preamble cursor accessible to the synchronous frame callback.
+static modes_t decoder;
+// Locate accepted frames relative to the gain meter's retained overlap.
+static uint64_t first_pair;
+
 // Count only ordinary frames in reception and gain measurements.
 static void count_frame(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal)
 {
     forward_frame(msg, length, ticks, signal);
-    if (measuring) shadow_frame(msg, signal);
+    if (measuring) shadow_frame(msg, signal, length, decoder.next + GAIN_TAIL - first_pair);
     frames++;
     if (msg[0] >> 3 == 17 || msg[0] >> 3 == 18) broadcasts++;
 }
@@ -158,8 +171,6 @@ static void count_frame(const uint8_t *msg, size_t length, uint64_t ticks, uint8
 // Never join frames across a restart or a known queue loss.
 static void process(const transfer_t *item)
 {
-    // Keep the window and address cache off the worker stack.
-    static modes_t decoder;
     // Match overlap to the last processed stream, not the latest arrival.
     static uint32_t epoch;
     // Accumulate elapsed time for 256 published blocks at a time.
@@ -183,7 +194,8 @@ static void process(const transfer_t *item)
     modes_options_t mask = decoder_options_requested();
     // Keep the gain meter running across option changes on a continuous stream.
     bool gap = fresh || epoch != item->stamp.epoch || decoder.received != item->stamp.first;
-    if (gap) shadow_reset(fresh);
+    if (gap) shadow_reset();
+    first_pair = item->stamp.first;
     if (gap || mask != decoder.mask) {
         modes_reset(&decoder);
         decoder.mask = mask;
@@ -200,7 +212,7 @@ static void process(const transfer_t *item)
     // Include preemption in the elapsed decode time.
     const int64_t start = esp_timer_get_time();
     modes_feed(&decoder, item->iq, BLOCK_BYTES / 2, count_frame);
-    // Measure the same aligned block without scanning mirrored preambles again.
+    // Time the readsb scan separately from decoding.
     const int64_t measured = esp_timer_get_time();
     // Keep the candidate private until its stream has been rechecked.
     shadow_t result;
@@ -220,7 +232,17 @@ static void process(const transfer_t *item)
         stats.df17_18 += broadcasts;
         decoder_options_commit_block(&decoder, broadcasts, end);
         if (elapsed > stats.peak_us) stats.peak_us = elapsed;
-        if (ready && item->stamp.first >= resume_at) stats.shadow = result;
+        if (ready && item->stamp.first >= resume_at) {
+            // Only a complete observation in the current epoch can advance readsb's timers.
+            result.target = gain_decide(&policy, result.counts, ladder, step_count, applied, end, &result.reason);
+            if (result.intervals > 1) {
+                result.up = stats.shadow.up;
+                result.down = stats.shadow.down;
+            }
+            result.up += result.reason == GAIN_QUIET;
+            result.down += result.reason >= GAIN_NOISY;
+            stats.shadow = result;
+        }
         meter_us += end - measured;
         sum_us += elapsed;
         stats.blocks++;
@@ -232,6 +254,8 @@ static void process(const transfer_t *item)
         }
     }
     portEXIT_CRITICAL(&decoder_lock);
+    // The owner rechecks the epoch and mode before issuing any control.
+    if (ready) xTaskNotify(gain_owner, 1, eSetBits);
 }
 
 // Hold each item until both decoding and publication have finished.
@@ -259,6 +283,7 @@ void decoder_start(void)
 {
     queue = xRingbufferCreateWithCaps(512 * 1024, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!queue) return;
+    gain_owner = xTaskGetCurrentTaskHandle();
     decoder_options_load();
     modes_prepare();
     gain_init();

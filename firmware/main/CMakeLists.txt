@@ -1,6 +1,6 @@
 set(MAIN_SRCS
     "app_main.c"
-    "receiver/acquisition.c" "receiver/adaptive.c" "receiver/shadow.c" "receiver/autogain.c"
+    "receiver/acquisition.c" "receiver/shadow.c" "receiver/autogain.c"
     "decoder/decoder.c" "decoder/decoder_options.c" "decoder/modes.c"
     "output/beast.c" "output/feed.c" "output/feed_config.c"
     "network/network.c"

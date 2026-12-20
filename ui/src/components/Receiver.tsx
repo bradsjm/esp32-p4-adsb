@@ -2,7 +2,7 @@ import {saveSettings,type Info} from '../api';
 import {useSettings} from './Settings';
 
 // Format tuner steps in tenths of a decibel, including steps ending in zero.
-export function db(step:number|null){return step===null?'Unavailable':(step/10).toFixed(1)+' dB'}
+export function db(step:number|null){return step===null?'Unavailable':step===590?'Tuner AGC':(step/10).toFixed(1)+' dB'}
 // Translate policy outcomes without implying the tuner has already changed.
 const reasons={hold:'Hold gain',quiet:'Quiet channel',noisy:'High noise',loud:'Loud signal',severe:'Severe overload'};
 // Keep radio controls separate from the sample statistics they affect.
@@ -54,7 +54,7 @@ export function Receiver({rx,saved,locked}:{rx:Info['receiver'];saved:Info['save
       {!v.automatic_enabled&&!listed&&rx.gains_tenth_db.length>0&&<p>The tuner uses the nearest available gain.</p>}
       {form.actions}
     </fieldset></form>
-    {auto&&<section><h2>Automatic gain</h2><Rows values={{Phase:auto.phase,'Stable gain':db(auto.stable_tenth_db),'Target gain':db(auto.target_tenth_db),Trials:auto.trials,Reversions:auto.reversions,'Last interruption':auto.last_pause_ms?auto.last_pause_ms+' ms':null}}/></section>}
+    {auto&&<section><h2>Automatic gain</h2><Rows values={{'Target gain':db(auto.target_tenth_db),'Last change':auto.last_reason==='hold'?'None':auto.last_reason,Increases:auto.increases,Decreases:auto.decreases,'Last interruption':auto.last_pause_ms?auto.last_pause_ms+' ms':null}}/></section>}
     {s&&<section><div class="pair"><h2>Message strength</h2><small>Last {s.seconds.toFixed(1)} s</small></div>
       {([['Weak',s.weak],['Moderate',s.medium],['Strong',s.strong]] as const).map(([name,n])=><div class="bucket" key={name}>
         <span>{name}</span><span class="bar"><i style={{width:(total?100*n/total:0)+'%'}}/></span><strong>{n.toLocaleString()}{total?' · '+Math.round(100*n/total)+'%':''}</strong></div>)}

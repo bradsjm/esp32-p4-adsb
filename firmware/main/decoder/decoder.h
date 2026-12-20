@@ -27,14 +27,12 @@ typedef struct {
     unsigned queue_peak, mean_us, peak_us;
     // Separate meter cost from total decoder time.
     unsigned shadow_us;
-    // Report the measured ladder neighbors, or zero when unavailable.
-    int lower, higher;
     // Zero intervals means no current recommendation.
     shadow_t shadow;
 } decoder_stats_t;
 
-// Start the shadow policy with this attachment's adjacent gain steps.
-void decoder_ladder(int lower, int higher, bool shadow);
+// Fence stale blocks and optionally reset the policy on a new mode or attachment.
+void decoder_ladder(const int *steps, unsigned count, int current, bool observe, bool reset);
 // Initialize once before USB delivery starts.
 void decoder_start(void);
 // Invalidate overlap and in-flight work without discarding boot totals.

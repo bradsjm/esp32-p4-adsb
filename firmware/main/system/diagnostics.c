@@ -68,33 +68,30 @@ static void optional(cJSON *doc, const char *key, const char *value)
     else cJSON_AddNullToObject(doc, key);
 }
 
+// Use the same signal labels for advice and automatic changes.
+static const char *const gain_reasons[] = {"hold", "quiet", "noisy", "loud", "severe"};
+
 // Present recommendations separately from the actual hardware gain.
-static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, int actual)
+static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, bool known)
 {
     // Suppress stale estimates during acquisition changes or incomplete windows.
     const shadow_t *s = &dsp->shadow;
-    if (!actual || !s->intervals) {
+    if (!known || !s->intervals) {
         cJSON_AddNullToObject(decoder, "shadow");
         return;
     }
-    // Keep wire values stable across UI changes.
-    static const char *const reasons[] = {"hold", "quiet", "noisy", "loud", "severe"};
-    // Never extrapolate beyond the actual tuner's adjacent steps.
-    const int target = s->reason == GAIN_HOLD ? actual :
-        s->reason == GAIN_QUIET ? dsp->higher : dsp->lower;
     // Allocate only on the HTTP task, outside the decoder lock.
     cJSON *obj = cJSON_AddObjectToObject(decoder, "shadow");
     if (!obj) return;
-    if (target) cJSON_AddNumberToObject(obj, "recommended_tenth_db", target);
-    else cJSON_AddNullToObject(obj, "recommended_tenth_db");
-    cJSON_AddStringToObject(obj, "reason", reasons[s->reason]);
+    cJSON_AddNumberToObject(obj, "recommended_tenth_db", s->target);
+    cJSON_AddStringToObject(obj, "reason", gain_reasons[s->reason]);
     cJSON_AddNumberToObject(obj, "intervals", s->intervals);
     cJSON_AddNumberToObject(obj, "clipped_total", s->clipped_total);
     cJSON_AddNumberToObject(obj, "positions_total", s->positions_total);
     cJSON_AddNumberToObject(obj, "up", s->up);
     cJSON_AddNumberToObject(obj, "down", s->down);
     cJSON_AddNumberToObject(obj, "noise_dbfs", 20 * log10(s->counts.median / 65535.0));
-    cJSON_AddNumberToObject(obj, "clip_ppm", s->counts.clipped * 1e6 / 1200024);
+    cJSON_AddNumberToObject(obj, "clip_ppm", s->counts.clipped * 1e6 / GAIN_SAMPLES);
     cJSON_AddNumberToObject(obj, "loud_windows", s->counts.loud);
     // The rolling window starts with one interval and grows to twenty.
     const traffic_t *t = &s->traffic;
@@ -189,18 +186,17 @@ cJSON *diagnostics(void)
     cJSON_AddBoolToObject(receiver, "automatic_enabled", rx.automatic_enabled);
     cJSON_AddBoolToObject(receiver, "automatic_available", rx.automatic_available);
     if (rx.automatic_enabled) {
-        // Distinguish a trial from a confirmed change in the live snapshot.
+        // Report the target separately from the confirmed tuner reading.
         cJSON *mode = cJSON_AddObjectToObject(receiver, "automatic");
         if (mode) {
-            cJSON_AddStringToObject(mode, "phase", adaptive_phase(&rx.automatic));
-            cJSON_AddNumberToObject(mode, "stable_tenth_db", rx.automatic.stable);
+            cJSON_AddStringToObject(mode, "last_reason", gain_reasons[rx.automatic.reason]);
             cJSON_AddNumberToObject(mode, "target_tenth_db", rx.automatic.target);
-            cJSON_AddNumberToObject(mode, "trials", rx.automatic.trials);
-            cJSON_AddNumberToObject(mode, "reversions", rx.automatic.reversions);
+            cJSON_AddNumberToObject(mode, "increases", rx.automatic.increases);
+            cJSON_AddNumberToObject(mode, "decreases", rx.automatic.decreases);
             cJSON_AddNumberToObject(mode, "last_pause_ms", rx.automatic.last_pause_ms);
         }
     }
-    if (rx.gain_tenth_db) cJSON_AddNumberToObject(receiver, "gain_tenth_db", rx.gain_tenth_db);
+    if (rx.gain_known) cJSON_AddNumberToObject(receiver, "gain_tenth_db", rx.gain_tenth_db);
     else cJSON_AddNullToObject(receiver, "gain_tenth_db");
     cJSON_AddNumberToObject(receiver, "measured_sps", rx.measured_sps);
     cJSON_AddNumberToObject(receiver, "streams", rx.streams);
@@ -237,7 +233,7 @@ cJSON *diagnostics(void)
     if (dsp.mean_us) cJSON_AddNumberToObject(decoder, "mean_us", dsp.mean_us);
     else cJSON_AddNullToObject(decoder, "mean_us");
     cJSON_AddNumberToObject(decoder, "peak_us", dsp.peak_us);
-    report_shadow(decoder, &dsp, rx.gain_tenth_db);
+    report_shadow(decoder, &dsp, rx.gain_known);
     if (!report_options(decoder)) {
         cJSON_Delete(doc);
         return NULL;

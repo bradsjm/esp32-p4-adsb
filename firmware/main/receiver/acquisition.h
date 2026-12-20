@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
-#include "adaptive.h"
+#include "autogain.h"
 
 // Fixed receiver settings in Hz and complex pairs per second.
 enum { RX_HZ = 1090000000, RX_SPS = 2400000 };
@@ -15,6 +15,18 @@ typedef struct {
     uint8_t shadow, automatic;
 } gain_request_t;
 
+// Report feedback separately from the unchanged manual preference.
+typedef struct {
+    // Identify the requested hardware step, including readsb's tuner AGC code.
+    int target;
+    // Preserve the last automatic change across later hold observations.
+    gain_reason_t reason;
+    // Count confirmed automatic movements on this attachment.
+    unsigned increases, decreases;
+    // Measure command and settling latency through the first clean block.
+    unsigned last_pause_ms;
+} automatic_gain_t;
+
 // Keep a copyable RAM snapshot; strings have static lifetime.
 typedef struct {
     // Describe the current service state and accepted tuner.
@@ -25,10 +37,12 @@ typedef struct {
     gain_request_t saved;
     // Keep the requested settings separate from settled samples.
     int requested_tenth_db;
-    // Keep monitoring enabled for every automatic trial.
+    // Automatic control always requires signal measurements.
     bool shadow_enabled, automatic_enabled, automatic_available;
-    // Keep the configured seed separate from the provisional and stable gains.
-    adaptive_t automatic;
+    // Keep the automatic target separate from the confirmed hardware gain.
+    automatic_gain_t automatic;
+    // Distinguish a confirmed 0 dB step from startup and settling.
+    bool gain_known;
     // Clear live readings between streams.
     uint32_t measured_sps, gain_tenth_db;
     // Count lifecycle events since boot.
