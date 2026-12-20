@@ -2,9 +2,18 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Match readsb's default 128 KiB input buffers, 2.4 MS/s tail and tuner AGC code.
+// Match readsb's default 128 KiB input buffers, 2.4 MS/s tail, compact skip cap and tuner AGC code.
 enum { GAIN_PAIRS = 8192, GAIN_TAIL = 326, GAIN_BUFFERS = 19, GAIN_BUFFER_PAIRS = 65536,
-       GAIN_SAMPLES = GAIN_BUFFERS * GAIN_BUFFER_PAIRS, GAIN_AGC = 590, GAIN_START = 300 };
+       GAIN_SAMPLES = GAIN_BUFFERS * GAIN_BUFFER_PAIRS, GAIN_AGC = 590, GAIN_START = 300,
+       GAIN_MAX_SKIPS = 128 };
+
+// Store one accepted Mode S frame skip position relative to the current transfer.
+typedef struct {
+    // Hold the preamble offset within [0, GAIN_PAIRS + GAIN_TAIL).
+    int16_t pos;
+    // Hold twice the frame bit count to skip after the preamble.
+    uint8_t len;
+} gain_skip_t;
 
 // Count samples in qualifying windows, but count individual loud events.
 typedef struct {
@@ -18,10 +27,12 @@ typedef struct {
 
 // Reassemble readsb's scan across smaller P4 transfers without storing a full buffer.
 typedef struct {
-    // Retain enough lookahead for statistics and the decoder's pending frames.
-    uint16_t mag[GAIN_PAIRS + GAIN_TAIL];
-    // Mark the skip length at each accepted Mode S preamble.
-    uint8_t skip[GAIN_PAIRS + GAIN_TAIL];
+    // Retain enough lookahead for statistics and keep the base 16-byte aligned for PIE loads.
+    uint16_t mag[GAIN_PAIRS + GAIN_TAIL] __attribute__((aligned(16)));
+    // Keep accepted Mode S preamble skips sorted by position instead of a sparse 8.5 KiB array.
+    gain_skip_t skips[GAIN_MAX_SKIPS];
+    // Count active skip entries in skips[].
+    uint16_t skip_count;
     // Track scan and statistics cursors relative to the next transfer.
     int scan, next;
     // Track progress through the current observation and its median histogram.
@@ -55,6 +66,8 @@ typedef enum {
 
 // Build the packed CU8 table before starting the single DSP consumer.
 void gain_init(void);
+// Record one accepted Mode S frame skip in sorted position order.
+void gain_skip(gain_meter_t *meter, uint64_t offset, uint8_t len);
 // Consume one complete USB transfer and return any completed interval.
 bool gain_measure(gain_meter_t *meter, const uint8_t *iq, gain_counts_t *completed);
 // Resolve one readsb decision on a nonempty ladder containing the current step.

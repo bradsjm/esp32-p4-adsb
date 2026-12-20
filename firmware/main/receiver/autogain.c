@@ -6,8 +6,10 @@
 #endif
 
 #ifdef CONFIG_IDF_TARGET_ESP32P4
-// Count rail-clipped CU8 pairs 16 at a time using ESP32-P4 PIE 128-bit SIMD.
-extern unsigned gain_clip_pie(const uint8_t *iq, unsigned blocks16);
+// Convert 16-pair blocks to readsb magnitudes while counting rail clips using ESP32-P4 PIE SIMD.
+extern unsigned gain_mag_pie(const uint8_t *iq, uint16_t *dst, const uint16_t *table, unsigned blocks16);
+// Sum 56 consecutive 16-bit magnitudes using ESP32-P4 PIE SIMD.
+extern unsigned gain_sum56_pie(const uint16_t *p);
 #endif
 
 // Reference: wiedehopf/readsb e970d08b, demod_2400.c and readsb.c gainStatistics().
@@ -16,25 +18,78 @@ extern unsigned gain_clip_pie(const uint8_t *iq, unsigned blocks16);
 // Store one symmetric quadrant (32 KiB instead of 128 KiB) on the exact readsb amplitude scale.
 static uint16_t magnitude[128 * 128];
 
-// Count pairs where either converter channel hits a rail (0 or 255).
-static unsigned count_clipped(const uint8_t *iq, unsigned pairs)
+// Convert CU8 pairs into 16-bit readsb magnitudes while counting rail-clipped pairs.
+static unsigned convert_and_clip(const uint8_t *iq, uint16_t *dst, unsigned pairs)
 {
+    // Accumulate rail-clipped pairs across both PIE and scalar tail paths.
     unsigned clipped = 0;
 #ifdef CONFIG_IDF_TARGET_ESP32P4
     // When iq is unaligned, leave at least 8 trailing pairs so the final aligned 16-byte load stays in bounds.
     const unsigned blocks16 = (((uintptr_t)iq & 15u) == 0u) ? (pairs >> 4) : (pairs >= 24u ? (pairs - 8u) >> 4 : 0u);
     if (blocks16) {
-        clipped += gain_clip_pie(iq, blocks16);
+        clipped += gain_mag_pie(iq, dst, magnitude, blocks16);
         const unsigned done = blocks16 << 4;
         iq += done << 1;
+        dst += done;
         pairs -= done;
     }
 #endif
     for (unsigned j = 0; j < pairs; j++, iq += 2) {
+        // Fold each channel into [0..127] and detect converter rails from the folded zero.
         const unsigned i_val = iq[0], q_val = iq[1];
-        clipped += (i_val == 0u || i_val == 255u || q_val == 0u || q_val == 255u);
+        const unsigned fi = (i_val ^ -(i_val >> 7)) & 127u;
+        const unsigned fq = (q_val ^ -(q_val >> 7)) & 127u;
+        clipped += (fi == 0u || fq == 0u);
+        dst[j] = magnitude[(fi << 7) | fq];
     }
     return clipped;
+}
+
+// Match the three magnitude comparisons in readsb's precheck_mask().
+static inline bool precheck(const uint16_t *p)
+{
+    return p[1] > p[7] && p[12] > p[14] && p[12] > p[15];
+}
+
+// Sum 56 consecutive 16-bit magnitudes using PIE SIMD on ESP32-P4.
+static inline unsigned sum56(const uint16_t *p)
+{
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+    return gain_sum56_pie(p);
+#else
+    unsigned sum = 0;
+    for (int i = 0; i < 56; i++) sum += p[i];
+    return sum;
+#endif
+}
+
+// Record one accepted Mode S frame skip in sorted position order.
+void gain_skip(gain_meter_t *m, uint64_t offset, uint8_t len)
+{
+    if (!len || offset >= GAIN_PAIRS + GAIN_TAIL) return;
+    // Clamp offset to the bounded transfer-plus-tail range.
+    const int16_t pos = (int16_t)offset;
+    // Append directly in the common monotonic emission case.
+    unsigned n = m->skip_count;
+    if (!n || pos > m->skips[n - 1].pos) {
+        if (n < GAIN_MAX_SKIPS) m->skips[m->skip_count++] = (gain_skip_t){.pos = pos, .len = len};
+        return;
+    }
+    if (pos == m->skips[n - 1].pos) {
+        m->skips[n - 1].len = len;
+        return;
+    }
+    // Insert out-of-order repaired frames while preserving strict position ordering.
+    unsigned i = n;
+    while (i > 0 && m->skips[i - 1].pos > pos) i--;
+    if (i > 0 && m->skips[i - 1].pos == pos) {
+        m->skips[i - 1].len = len;
+        return;
+    }
+    if (n >= GAIN_MAX_SKIPS) return;
+    memmove(m->skips + i + 1, m->skips + i, (n - i) * sizeof(*m->skips));
+    m->skips[i] = (gain_skip_t){.pos = pos, .len = len};
+    m->skip_count++;
 }
 
 // Build the symmetric 32 KiB quadrant table once before starting USB capture.
@@ -58,17 +113,13 @@ void gain_init(void)
 
 bool gain_measure(gain_meter_t *m, const uint8_t *iq, gain_counts_t *completed)
 {
-    m->counts.clipped += count_clipped(iq, GAIN_PAIRS);
-    for (unsigned j = 0; j < GAIN_PAIRS; j++) {
-        // Fold both axes into the stored quadrant.
-        const unsigned i = iq[2*j], q = iq[2*j+1];
-        m->mag[GAIN_TAIL+j] = magnitude[(((i ^ -(i >> 7)) & 127u) << 7) | ((q ^ -(q >> 7)) & 127u)];
-    }
+    m->counts.clipped += convert_and_clip(iq, m->mag + GAIN_TAIL, GAIN_PAIRS);
+    // Track the next unprocessed skip entry as scan advances monotonically.
+    unsigned si = 0;
     while (m->scan < GAIN_PAIRS) {
         if (m->scan >= m->next) {
             // Measure before the ten-position preamble check, including on quiet input.
-            unsigned sum = 0;
-            for (int i = 0; i < 56; i++) sum += m->mag[m->scan+i];
+            const unsigned sum = sum56(m->mag + m->scan);
             m->counts.low += 56 * (sum < 56u * 34u * 34u);
             m->counts.below_high += 56 * (sum < 56u * 36u * 36u);
             m->counts.loud += sum > 56u * 243u * 243u;
@@ -76,24 +127,53 @@ bool gain_measure(gain_meter_t *m, const uint8_t *iq, gain_counts_t *completed)
             m->windows++;
             m->next = m->scan + 56;
         }
-        // Use the P4 decoder's accepted frame positions instead of decoding a second time.
-        const int end = m->scan + 10;
-        while (m->scan < end) {
-            // Advance through the first precheck hit, or all ten positions on a miss.
-            const int at = m->scan++;
-            // A short or long accepted frame skips twice its bit count.
-            if (m->skip[at]) {
-                m->scan += m->skip[at];
-                break;
-            }
-            // Match the three comparisons in readsb's precheck_mask().
-            const uint16_t *p = m->mag + at;
-            if (p[1] > p[7] && p[12] > p[14] && p[12] > p[15]) break;
+        // Advance scan to the exact first outer-loop position at or beyond limit.
+        const int limit = m->next < GAIN_PAIRS ? m->next : GAIN_PAIRS;
+        // Hold the active scan cursor while jumping skips and resolving ten-step phase.
+        int s = m->scan;
+        while (si < m->skip_count && m->skips[si].pos < s) si++;
+        while (si < m->skip_count && m->skips[si].pos < limit) {
+            // The scan visits every position before a skip and jumps past the accepted frame.
+            s = m->skips[si].pos + 1 + m->skips[si].len;
+            while (si < m->skip_count && m->skips[si].pos < s) si++;
+            if (s >= limit) break;
         }
+        if (s < limit) {
+            // Find the last precheck hit before limit to determine the exact ten-step phase.
+            int h = limit - 1;
+            while (h >= s && !precheck(m->mag + h)) h--;
+            // Locate the start of the trailing run of consecutive precheck misses.
+            const int base = h >= s ? h + 1 : s;
+            if (base == limit) {
+                s = limit;
+            } else {
+                // Step by ten from base until the ten-position window reaches or crosses limit.
+                const int end = (limit - 1 - (limit - 1 - base) % 10) + 10;
+                s = limit;
+                while (s < end) {
+                    const int at = s++;
+                    if (si < m->skip_count && m->skips[si].pos == at) {
+                        s += m->skips[si].len;
+                        break;
+                    }
+                    if (precheck(m->mag + at)) break;
+                }
+            }
+        }
+        m->scan = s;
     }
     memcpy(m->mag, m->mag + GAIN_PAIRS, GAIN_TAIL * sizeof(*m->mag));
-    memcpy(m->skip, m->skip + GAIN_PAIRS, GAIN_TAIL);
-    memset(m->skip + GAIN_TAIL, 0, GAIN_PAIRS);
+    // Retain only skips located in the trailing overlap for the next transfer.
+    unsigned kept = 0;
+    for (unsigned i = 0; i < m->skip_count; i++) {
+        if (m->skips[i].pos >= GAIN_PAIRS) {
+            m->skips[kept++] = (gain_skip_t){
+                .pos = (int16_t)(m->skips[i].pos - GAIN_PAIRS),
+                .len = m->skips[i].len,
+            };
+        }
+    }
+    m->skip_count = kept;
     m->pairs += GAIN_PAIRS;
     if (m->pairs % GAIN_BUFFER_PAIRS == 0) {
         m->scan = m->next = 0;

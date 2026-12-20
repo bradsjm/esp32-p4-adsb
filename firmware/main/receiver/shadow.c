@@ -32,7 +32,7 @@ void shadow_reset(void)
 void shadow_frame(const uint8_t *msg, uint8_t signal, unsigned length, uint64_t offset)
 {
     // The decoder can accept a preamble in the retained tail of the preceding block.
-    if (offset < sizeof(meter.skip)) meter.skip[offset] = 16 * length;
+    gain_skip(&meter, offset, (uint8_t)(16 * length));
     if (signal <= 14) pending.weak++;
     else if (signal >= 181) pending.strong++;
     else pending.medium++;
