@@ -71,6 +71,24 @@ static void optional(cJSON *doc, const char *key, const char *value)
 // Use the same signal labels for advice and automatic changes.
 static const char *const gain_reasons[] = {"hold", "quiet", "noisy", "loud", "severe"};
 
+// Report traffic while gain-specific measurements settle.
+static void report_traffic(cJSON *decoder, const reception_t *r)
+{
+    if (!r->blocks) return;
+    // Use decoded sample time rather than counting discarded settling blocks.
+    const double seconds = (double)r->blocks * (BLOCK_BYTES / 2) / RX_SPS;
+    // Keep these rates independent of the current gain's strength histogram.
+    cJSON *obj = cJSON_AddObjectToObject(decoder, "traffic");
+    if (!obj) return;
+    cJSON_AddNumberToObject(obj, "seconds", seconds);
+    cJSON_AddNumberToObject(obj, "messages_s", r->messages / seconds);
+    cJSON_AddNumberToObject(obj, "positions_s", r->positions / seconds);
+    if (r->complete) {
+        if (r->overflow) cJSON_AddNullToObject(obj, "aircraft_minute");
+        else cJSON_AddNumberToObject(obj, "aircraft_minute", r->aircraft);
+    }
+}
+
 // Present recommendations separately from the actual hardware gain.
 static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, bool known)
 {
@@ -103,10 +121,10 @@ static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, bool known
     cJSON_AddNumberToObject(obj, "strong", t->strong);
     cJSON_AddNumberToObject(obj, "messages_s", (t->weak + t->medium + t->strong) / seconds);
     cJSON_AddNumberToObject(obj, "positions_s", t->positions / seconds);
-    if (s->intervals >= RECEPTION_INTERVALS) {
-        cJSON_AddNumberToObject(obj, "low_margin_minute", s->minute.low_margin);
-        if (!s->minute.overflow) cJSON_AddNumberToObject(obj, "aircraft_minute", s->minute.aircraft);
-    }
+    if (s->intervals >= RECEPTION_INTERVALS)
+        cJSON_AddNumberToObject(obj, "low_margin_minute", s->low_margin_minute);
+    if (dsp->reception.complete && !dsp->reception.overflow)
+        cJSON_AddNumberToObject(obj, "aircraft_minute", dsp->reception.aircraft);
     if (dsp->mean_us) cJSON_AddNumberToObject(obj, "meter_us", dsp->shadow_us);
     else cJSON_AddNullToObject(obj, "meter_us");
 }
@@ -233,6 +251,7 @@ cJSON *diagnostics(void)
     if (dsp.mean_us) cJSON_AddNumberToObject(decoder, "mean_us", dsp.mean_us);
     else cJSON_AddNullToObject(decoder, "mean_us");
     cJSON_AddNumberToObject(decoder, "peak_us", dsp.peak_us);
+    report_traffic(decoder, &dsp.reception);
     report_shadow(decoder, &dsp, rx.gain_known);
     if (!report_options(decoder)) {
         cJSON_Delete(doc);

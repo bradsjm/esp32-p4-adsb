@@ -207,6 +207,10 @@ Select **Save**. The receiver saves the destination and forwarding state for the
 3. Open **Diagnostics → Beast output**. Check **Records sent** twice while messages arrive. The count should increase.
 4. Open the Ultrafeeder map. Look for fresh aircraft updates. Not every Mode S message contains a position. If you have other inputs, map activity alone does not verify this P4.
 
+Overview counts an aircraft after two valid DF17 messages from its address in the same minute of decoded samples. Gain changes do not restart the count or the message rates. The receiver excludes settling samples. A stream restart or sample loss starts a new window.
+
+Message history records the Beast state at the end of each interval. The CSV `feed` column uses 1 for connected, 2 for disabled and 3 for enabled but disconnected. Older records use 0 when there was no connection and the setting was unknown. Only 3 marks a disconnection on the chart.
+
 ### Troubleshooting
 
 | Symptom | What to check |

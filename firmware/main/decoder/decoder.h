@@ -29,10 +29,12 @@ typedef struct {
     unsigned shadow_us;
     // Zero intervals means no current recommendation.
     shadow_t shadow;
+    // Publish Overview traffic even while gain advice is unavailable.
+    reception_t reception;
 } decoder_stats_t;
 
 // Fence stale blocks and optionally reset the policy on a new mode or attachment.
-void decoder_ladder(const int *steps, unsigned count, int current, bool observe, bool reset);
+void decoder_ladder(const int *steps, unsigned count, int current, bool observe, bool reset, bool loss);
 // Initialize once before USB delivery starts.
 void decoder_start(void);
 // Invalidate overlap and in-flight work without discarding boot totals.

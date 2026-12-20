@@ -36,7 +36,7 @@ function plot(rows:(Sample|null)[]){
   const peak=Math.max(...values),width=720/rows.length;
   // Distinguish unavailable records from services sampled without a connection.
   const bands=[['No reading',rates.map(n=>n===null)],['Network offline',rows.map(r=>!!r&&!r.wifi)],
-    ['Beast off or offline',rows.map(r=>!!r&&!r.feed)],['Restart',rows.map(r=>!!r&&r.uptime_s===r.interval_s)]] as const;
+    ['Beast disconnected',rows.map(r=>r?.feed===3)],['Restart',rows.map(r=>!!r&&r.uptime_s===r.interval_s)]] as const;
   // Coalesce adjacent marks into readable sequence ranges for nonvisual use.
   const oldest=rows.find(r=>r!==null)!;
   // Derive the first sequence even if the oldest requested slot is missing.
@@ -78,12 +78,13 @@ function plot(rows:(Sample|null)[]){
 function record(r:Sample){
     // Group faults rather than logging every frame or USB transfer.
     const events=[r.interval_s===r.uptime_s&&('Restart: '+(services[r.restart]||'reset code '+r.reset)),
-      services[r.health],r.radio===1&&'No SDR',!r.wifi&&'Network offline',!r.feed&&'Beast off or offline',
+      services[r.health],r.radio===1&&'No SDR',!r.wifi&&'Network offline',r.feed===3&&'Beast disconnected',
       r.wifi_disconnects&&r.wifi_disconnects+' link disconnects',r.usb_disconnects&&r.usb_disconnects+' USB disconnects',
       r.usb_errors&&r.usb_errors+' USB errors',r.overruns&&r.overruns+' overruns',r.gaps&&r.gaps+' gaps',
       r.dropped&&r.dropped+' dropped blocks',r.gain_faults&&r.gain_faults+' gain faults'].filter(Boolean);
     return <div key={r.seq}><strong>#{r.seq} · {stamp(r)}</strong>
-      <p>{r.interval_s} s · {r.frames} frames · {r.sent} sent · {r.lost} lost</p>
+      <p>{r.interval_s} s · {r.frames} frames{(r.feed===1||r.feed===3||r.sent>0||r.lost>0)&&
+        <> · {r.sent} sent · {r.lost} lost</>}{r.feed===0&&' · Beast setting unknown'}{r.feed===2&&' · Beast disabled'}</p>
       {events.length>0&&<p>{events.join(' · ')}</p>}</div>;
 }
 

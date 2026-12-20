@@ -57,6 +57,13 @@ export interface Info {
       blocks:number; dropped:number; queue_peak:number; frames:number; df17_18:number;
       // Wait for the first 256 blocks before reporting a mean.
       mean_us:number|null; peak_us:number;
+      // Keep traffic across gain changes until a sample loss or a new stream.
+      traffic?:{
+        // Rate denominators exclude settling time.
+        seconds:number; messages_s:number; positions_s:number;
+        // Omit during startup and report null if the address table filled.
+        aircraft_minute?:number|null;
+      };
       // A gap invalidates the last estimate.
       shadow?:{
         // The recommendation never changes the actual tuner setting.

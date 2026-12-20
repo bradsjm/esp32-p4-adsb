@@ -357,6 +357,7 @@ feed_stats_t feed_snapshot(void)
 {
     // Load each atomic total and sum the same loss boundaries as feed_report.
     return (feed_stats_t){
+        .enabled = enabled,
         .connections = connections,
         .sent = sent,
         .lost = unavailable + expired + overflow + retired + unsent,

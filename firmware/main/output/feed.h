@@ -16,6 +16,8 @@ void feed_active(void);
 void feed_submit(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal, unsigned generation);
 // Hold cumulative forwarding totals for periodic history deltas.
 typedef struct {
+    // Sample the live setting independently of the saved boot setting.
+    bool enabled;
     // Count completed TCP connections since boot.
     uint32_t connections;
     // Count complete records accepted by the socket since boot.

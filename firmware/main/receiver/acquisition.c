@@ -118,15 +118,15 @@ static void invalidate(void)
 }
 
 // Fence samples without restarting the controller after a gain change.
-static void segment(bool reset)
+static void segment(bool reset, bool loss)
 {
-    decoder_ladder(ladder, ladder_count, target_gain(), status.shadow_enabled, reset);
+    decoder_ladder(ladder, ladder_count, target_gain(), status.shadow_enabled, reset, loss);
 }
 
 // Reserve one serial before releasing the lock to publish a live write.
 static void adjust(int64_t now, bool reset)
 {
-    segment(reset);
+    segment(reset, false);
     if ((unsigned)target_gain() == status.gain_tenth_db) return;
     interrupted = now;
     // Reserve zero for unconfirmed startup even at serial exhaustion.
@@ -190,7 +190,7 @@ static bool account(const esp_rtl_sdr_iq_block_t *block, const esp_rtl_sdr_sampl
             samples.pairs = m->sample_count;
             samples.guard = 0;
             samples.guard_limit = 12;
-            segment(false);
+            segment(false, false);
         } else if (samples.epoch != m->epoch || (m->flags & ESP_RTL_SDR_ACQ_UNKNOWN_LOSS) ||
             samples.index + missing != m->sample_index || m->known_lost_samples != missing ||
             !!(m->flags & ESP_RTL_SDR_ACQ_KNOWN_LOSS) != !!missing) {
@@ -201,7 +201,7 @@ static bool account(const esp_rtl_sdr_iq_block_t *block, const esp_rtl_sdr_sampl
             if (missing) {
                 status.gaps++;
                 samples.guard = 0;
-                segment(false);
+                segment(false, true);
             }
             samples.pairs += BLOCK_BYTES / 2;
         }
@@ -517,7 +517,7 @@ static void begin_stream(unsigned epoch, uint32_t caps)
     status.automatic = (automatic_gain_t){.target = effective_gain(GAIN_START)};
     // Apply the same step that subsequent IQ labels must confirm.
     const int applied = target_gain();
-    segment(true);
+    segment(true, true);
     status.automatic_available = decoder_snapshot().available && ladder_count > 1;
     samples.started = cutoff;
     samples.serial = 1;

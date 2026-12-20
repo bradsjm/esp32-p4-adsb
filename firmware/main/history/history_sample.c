@@ -48,7 +48,9 @@ void history_sample(history_row_t *row)
     row->radio = (uint32_t)health.radio;
     row->health = (uint32_t)health.reason;
     row->wifi = wifi;
-    row->feed = feed_session() != 0;
+    // Preserve 1 for connected and reserve legacy 0 for an unknown enable setting.
+    enum { CONNECTED = 1, DISABLED = 2, DISCONNECTED = 3 };
+    row->feed = !tx.enabled ? DISABLED : feed_session() ? CONNECTED : DISCONNECTED;
     // Store the signed dBm value in the unsigned row field.
     row->rssi_dbm = (uint32_t)rssi;
     // Copy the live receiver and decoder readings without differencing.

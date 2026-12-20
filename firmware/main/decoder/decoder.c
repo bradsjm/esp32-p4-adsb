@@ -42,6 +42,15 @@ static unsigned timed;
 static bool observe;
 // Do not publish observations from queued items preceding a known drop.
 static uint64_t resume_at;
+// Defer worker-owned traffic cleanup until the next eligible transfer.
+static bool clear_traffic;
+
+// Invalidate the published window immediately under the decoder lock.
+static void reset_traffic(void)
+{
+    stats.reception = (reception_t){0};
+    clear_traffic = true;
+}
 
 // Discard complete and partial timing windows when the stream or meter workload changes.
 static void reset_timing(void)
@@ -51,13 +60,14 @@ static void reset_timing(void)
     sum_us = meter_us = 0;
 }
 
-void decoder_ladder(const int *steps, unsigned count, int current, bool shadow, bool reset)
+void decoder_ladder(const int *steps, unsigned count, int current, bool shadow, bool reset, bool loss)
 {
     portENTER_CRITICAL(&decoder_lock);
     // Retire stale work without changing the Beast connection or sample clock.
     cursor.epoch++;
     stats.shadow.intervals = 0;
     resume_at = 0;
+    if (loss || observe != shadow) reset_traffic();
     if (observe != shadow) reset_timing();
     observe = shadow;
     memcpy(ladder, steps, count * sizeof(*steps));
@@ -75,6 +85,7 @@ void decoder_reset(void)
     cursor.epoch++;
     cursor.first = 0;
     stats.active = false;
+    reset_traffic();
     reset_timing();
     progress_bus.current_decode = false;
     stats.shadow.intervals = 0;
@@ -109,6 +120,7 @@ void decoder_submit(decoder_stamp_t stamp, const uint8_t *data)
         stats.dropped++;
         if (stamp.epoch == cursor.epoch) {
             stats.shadow.intervals = 0;
+            reset_traffic();
             resume_at = stamp.first + BLOCK_BYTES / 2;
         }
         outstanding--;
@@ -187,13 +199,16 @@ static void process(const transfer_t *item)
     // Discard retired items before doing expensive work.
     bool current = item->stamp.epoch == cursor.epoch;
     measuring = observe;
+    // Do not consume a pending reset on a queued block preceding a drop.
+    const bool restart_traffic = current && clear_traffic && item->stamp.first >= resume_at;
+    if (restart_traffic) clear_traffic = false;
     portEXIT_CRITICAL(&decoder_lock);
     if (!current) return;
     // Bind a single mask to the entire block, including retained preambles.
     modes_options_t mask = decoder_options_requested();
     // Keep the gain meter running across option changes on a continuous stream.
     bool gap = epoch != item->stamp.epoch || decoder.received != item->stamp.first;
-    if (gap) shadow_reset();
+    if (gap || restart_traffic) shadow_reset(restart_traffic || epoch == item->stamp.epoch);
     first_pair = item->stamp.first;
     if (gap || mask != decoder.mask) {
         modes_reset(&decoder);
@@ -217,6 +232,10 @@ static void process(const transfer_t *item)
     shadow_t result;
     // Publish at most one half-second observation per block.
     const bool ready = measuring && shadow_block(item->iq, &result);
+    // Count decoded blocks even if a gain write interrupts the signal window.
+    reception_t reception;
+    // Publish traffic independently from recommendations.
+    const bool traffic_ready = measuring && reception_block(&reception);
     // Compare combined processing with the 3413 microsecond delivery interval.
     const int64_t end = esp_timer_get_time();
     // Include preemption during either stage.
@@ -231,6 +250,7 @@ static void process(const transfer_t *item)
         stats.df17_18 += broadcasts;
         decoder_options_commit_block(&decoder, broadcasts, end);
         if (elapsed > stats.peak_us) stats.peak_us = elapsed;
+        if (traffic_ready && item->stamp.first >= resume_at) stats.reception = reception;
         if (ready && item->stamp.first >= resume_at) {
             // Only a complete observation in the current epoch can advance readsb's timers.
             result.target = gain_decide(&policy, result.counts, ladder, step_count, applied, end, &result.reason);

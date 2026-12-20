@@ -11,12 +11,14 @@ typedef struct {
     unsigned blocks;
 } traffic_t;
 
-// Measure disjoint minutes of continuous samples, independent of HTTP polling.
+// Measure accepted samples across gain changes without mixing signal levels.
 typedef struct {
-    // Count repeat DF17 addresses and broadcasts near the local noise estimate.
-    unsigned aircraft, low_margin;
-    // Reject incomplete diversity comparisons instead of using a capped count.
-    bool overflow;
+    // Sum messages and airborne positions over up to twenty sample intervals.
+    unsigned blocks, messages, positions;
+    // Count repeat DF17 addresses in the last complete minute.
+    unsigned aircraft;
+    // Distinguish a quiet minute from startup and an exhausted address table.
+    bool complete, overflow;
 } reception_t;
 
 // Report the first whole observation at or beyond one minute.
@@ -30,8 +32,8 @@ typedef struct {
     int target;
     // Count all clipped pairs and DF17 position broadcasts in completed intervals since reset.
     uint64_t clipped_total, positions_total;
-    // Publish the last full minute until the next one completes.
-    reception_t minute;
+    // Compare signal levels only within a single gain setting.
+    unsigned low_margin_minute;
     // Explain the most recent decision.
     gain_reason_t reason;
     // Retain the latest half-second measurements.
@@ -44,5 +46,7 @@ typedef struct {
 void shadow_frame(const uint8_t *msg, uint8_t signal, unsigned length, uint64_t offset);
 // Consume one transfer after its frame callbacks and publish only complete observations.
 bool shadow_block(const uint8_t *iq, shadow_t *out);
-// Discard unfinished measurements on a stream or gain boundary.
-void shadow_reset(void);
+// Advance the Overview clock independently of gain observations.
+bool reception_block(reception_t *out);
+// Reset signal measurements on every boundary and traffic only on loss or restart.
+void shadow_reset(bool reset_traffic);

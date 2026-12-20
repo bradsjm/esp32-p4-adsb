@@ -41,12 +41,12 @@ function Service({to,icon,name,value}:{to:string;icon:string;name:string;value:s
 // Lead with observed traffic, not since-boot totals or experimental candidates.
 function Overview({d}:{d:Info}){
   // Show a missing observation differently from a quiet interval.
-  const rx=d.receiver,dsp=rx.decoder,s=dsp.shadow,b=d.beast;
+  const rx=d.receiver,dsp=rx.decoder,s=dsp.traffic,b=d.beast;
   return <><section><div class="pair"><h2>Reception now</h2><span>{states[rx.state]}</span></div>
     {s?<><div class="stats live"><div>Messages<b>{s.messages_s.toFixed(1)} <small>/s</small></b>Mode S</div>
       <div>Positions<b>{s.positions_s.toFixed(1)} <small>/s</small></b>DF17 airborne</div>
-      <div>Aircraft<b>{s.aircraft_minute??'N/A'}</b>Last full minute</div></div>
-      <small>Rates cover {s.seconds.toFixed(1)} seconds. Aircraft count requires at least two messages per aircraft.</small></>:
+      <div>Aircraft<b>{s.aircraft_minute===undefined?'…':s.aircraft_minute??'N/A'}</b>Last full minute</div></div>
+      <small>Rates cover {s.seconds.toFixed(1)} seconds. {s.aircraft_minute===undefined?'Counting aircraft for the first minute of samples.':s.aircraft_minute===null?'Too many aircraft addresses to count reliably.':'Aircraft need two DF17 messages in the same minute.'}</small></>:
       <p>{!rx.shadow_enabled?'Enable monitoring in Receiver for live rates.':'Waiting for continuous samples.'}</p>}
   </section>
   {d.history&&<History log={d.history}/>}
