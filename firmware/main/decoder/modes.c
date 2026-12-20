@@ -11,6 +11,8 @@
 #ifdef CONFIG_IDF_TARGET_ESP32P4
 // Convert blocks of 16 CU8 pairs into mirrored magnitudes using ESP32-P4 PIE 128-bit SIMD.
 extern void modes_mag_pie(const uint8_t *iq, uint8_t *out, unsigned blocks16);
+// Fast-forward pulse_floor() scanning 8 offsets at a time using ESP32-P4 PIE 128-bit SIMD.
+extern const uint8_t *modes_scan_pie(const uint8_t *p, const uint8_t *end);
 #endif
 
 // Convert one CU8 pair to an approximate magnitude using branchless scalar integer math.
@@ -513,9 +515,21 @@ static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned mini
     const uint8_t *p = m;
     // Include the final possible complete frame.
     const uint8_t *const end = m + (available - minimum);
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+    // Force scalar evaluation through the current 8-offset PIE hit window before re-entering SIMD.
+    const uint8_t *scan_until = m;
+#endif
     while (p <= end) {
         // Zero denotes rejection; a valid floor is encoded one higher.
         if (legacy_on) legacy(s, p, start + (size_t)(p - m));
+#ifdef CONFIG_IDF_TARGET_ESP32P4
+        // Skip empty 8-offset noise windows in PIE when Mode A/C is disabled.
+        if (!legacy_on && p >= scan_until && ((uintptr_t)p & 15u) == 0u && p + 15 <= end) {
+            p = modes_scan_pie(p, end);
+            scan_until = p + 8;
+            if (p > end) break;
+        }
+#endif
         // Evaluate Mode S independently of any legacy candidate.
         const unsigned level = pulse_floor(p);
         if (level) {
