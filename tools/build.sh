@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Select one board profile. The default preserves the existing C5 build.
-board=${1:-c5}
+board=${1-c5}
 if [[ $# -gt 1 || ($board != c5 && $board != c6 && $board != eth) ]]; then
   echo "Usage: $0 [c5|c6|eth]" >&2
   exit 1
