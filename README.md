@@ -270,9 +270,9 @@ Before adding GitHub Pages, test a disposable HTTPS or localhost page on the sam
 
 ## Decoder performance
 
-At 2.4 million sample pairs per second, the receiver gets a 16 KiB block every 3,413 µs. Core 1 uses ESP32-P4 vector instructions to convert magnitudes, scan for preambles and count clipped samples. Core 0 handles USB, networking and the web interface.
+At 2.4 million sample pairs per second, the receiver gets a 16 KiB block every 3,413 µs. Core 1 uses ESP32-P4 vector instructions to convert magnitudes, scan for preambles, count clipped samples and sum gain-measurement windows. Core 0 handles USB, networking and the web interface.
 
-In a 400 MHz benchmark before the readsb gain update with decoder mask 51 and automatic gain, processing took an average of 613 µs of CPU time per block (18% of the interval), including 139 µs for gain measurement. The receiver reported no dropped blocks, gaps or overruns. Live elapsed times also include time when the decoder waits for the CPU.
+In a live 400 MHz run with decoder mask 51 and readsb automatic gain (over 108,000 blocks), processing averaged 720 µs of elapsed time per block (21% of the interval), including 244 µs for gain measurement. The receiver reported no dropped blocks, gaps, USB errors or overruns and a peak queue depth of 2. Live elapsed times include time when the decoder waits for the CPU.
 
 ## Source layout
 
