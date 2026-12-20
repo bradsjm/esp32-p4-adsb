@@ -1,3 +1,4 @@
+import {useLayoutEffect,useRef} from 'preact/hooks';
 import {saveSettings,type Info} from '../api';
 import {useSettings} from './Settings';
 
@@ -21,8 +22,8 @@ export function Receiver({rx,saved,locked}:{rx:Info['receiver'];saved:Info['save
   const listed=rx.gains_tenth_db.includes(v.gain_tenth_db);
   // Recommendations require continuous monitored samples.
   const s=rx.decoder.shadow,step=s?.recommended_tenth_db,auto=rx.automatic;
-  // Compare three mutually exclusive strength buckets over the same interval.
-  const total=s?s.weak+s.medium+s.strong:0;
+  // An unconfirmed gain during streaming is a transition, not a disconnected tuner.
+  const adjusting=rx.state==='streaming'&&rx.gain_tenth_db===null;
   return <>
     <form onSubmit={e=>{e.preventDefault();void form.save(()=>saveSettings('/api/gain',v,d=>{
       // A configuration can be saved while the radio is still starting.
@@ -30,7 +31,7 @@ export function Receiver({rx,saved,locked}:{rx:Info['receiver'];saved:Info['save
       return r.requested_tenth_db===v.gain_tenth_db&&r.shadow_enabled===v.shadow_enabled&&
         r.automatic_enabled===v.automatic_enabled&&matches(v,d.saved_gain);
     }))}}><fieldset disabled={form.disabled}>
-      <div class="pair"><h2>Receiver gain</h2><strong>{db(rx.gain_tenth_db)}</strong></div>
+      <div class="pair"><h2>Receiver gain</h2><strong>{adjusting?'Adjusting…':db(rx.gain_tenth_db)}</strong></div>
       {!rx.automatic_enabled&&rx.shadow_enabled&&<div class="advice pair">
         {!s?'Waiting for continuous samples.':<><div><strong>{reasons[s.reason]}</strong>
           {step!=null&&<p>Recommended gain: {db(step)}</p>}</div>
@@ -54,15 +55,73 @@ export function Receiver({rx,saved,locked}:{rx:Info['receiver'];saved:Info['save
       {!v.automatic_enabled&&!listed&&rx.gains_tenth_db.length>0&&<p>The tuner uses the nearest available gain.</p>}
       {form.actions}
     </fieldset></form>
-    {auto&&<section><h2>Automatic gain</h2><Rows values={{'Target gain':db(auto.target_tenth_db),'Last change':auto.last_reason==='hold'?'None':auto.last_reason,Increases:auto.increases,Decreases:auto.decreases,'Last interruption':auto.last_pause_ms?auto.last_pause_ms+' ms':null}}/></section>}
-    {s&&<section><div class="pair"><h2>Message strength</h2><small>Last {s.seconds.toFixed(1)} s</small></div>
-      {([['Weak',s.weak],['Moderate',s.medium],['Strong',s.strong]] as const).map(([name,n])=><div class="bucket" key={name}>
-        <span>{name}</span><span class="bar"><i style={{width:(total?100*n/total:0)+'%'}}/></span><strong>{n.toLocaleString()}{total?' · '+Math.round(100*n/total)+'%':''}</strong></div>)}
-      <div class="stats"><div>Noise floor<b>{s.noise_dbfs.toFixed(1)} <small>dBFS</small></b></div><div>Clipped pairs<b>{s.clip_ppm.toFixed(1)} <small>ppm</small></b></div><div>Loud windows<b>{s.loud_windows}</b></div></div>
-      <details><summary>Measurement details</summary><p>Weak: at most −25 dBFS. Strong: at least −3 dBFS.</p>
-      <Rows values={{'Meter time per block':s.meter_us===null?null:s.meter_us+' µs','Low-margin DF17 messages last full minute':s.low_margin_minute??null,
-        ...(!auto&&{'Raise / hold / lower':s.up+' / '+(s.intervals-s.up-s.down)+' / '+s.down})}}/></details></section>}
+    {auto&&<AutomaticGain steps={rx.gains_tenth_db} auto={auto}/>}
+    {rx.shadow_enabled&&<Strength key={rx.streams} rx={rx}/>}
   </>;
+}
+
+// Plot numeric targets against the attached tuner's scale, not the AGC sentinel.
+function AutomaticGain({steps,auto}:{steps:number[];auto:NonNullable<Info['receiver']['automatic']>}){
+  // The reported manual steps are positive and sorted, even when automatic mode can reach zero.
+  const max=steps[steps.length-1];
+  // A tuner in AGC mode has no fixed decibel target.
+  const target=auto.target_tenth_db;
+  // Keep a missing ladder or a nonnumeric target off the scale.
+  const position=max&&target>=0&&target<=max?100*target/max:null;
+  return <section class="gain-chart">
+    <h2>Automatic gain</h2>
+    <div class="pair metric"><span>Target gain</span><strong>{db(target)}</strong></div>
+    <div class="gain-scale" aria-hidden="true">
+      {position!==null&&<i style={{width:position+'%'}}/>}
+      {steps.map(step=><span key={step} class={position!==null&&step<=target?'filled':''} style={{left:100*step/max+'%'}}/>)}
+      {position!==null&&<b style={{left:position+'%'}}/>}
+    </div>
+    <div class="pair"><small>0 dB</small><small>{db(max??null)}</small></div>
+    <div class="pair metric"><span>Increases <strong>{auto.increases}</strong></span><span>Decreases <strong>{auto.decreases}</strong></span></div>
+    <div class="bar" aria-hidden="true">
+      {auto.increases>0&&<i style={{flex:auto.increases}}/>}
+      {auto.decreases>0&&<i class="decreases" style={{flex:auto.decreases}}/>}
+    </div>
+    <div class="gain-last">
+      <div><small>Last change</small><strong>{auto.last_reason==='hold'?'None':reasons[auto.last_reason]}</strong></div>
+      <div><small>Last interruption</small><strong>{auto.last_pause_ms?auto.last_pause_ms+' ms':'Unavailable'}</strong></div>
+    </div>
+  </section>;
+}
+
+// Retain only display data from this stream. Advice always uses the current poll.
+function Strength({rx}:{rx:Info['receiver']}){
+  // Keep an incomplete measurement separate from a valid count of zero.
+  const active=rx.state==='streaming'&&rx.decoder.active,live=rx.decoder.shadow;
+  // The parent remounts this panel on each new stream or when monitoring resumes.
+  const previous=useRef<typeof live>(null);
+  useLayoutEffect(()=>{
+    if(!active||live)previous.current=active?live:null;
+  },[live,active]);
+  // Never reuse a reading while the receiver or decoder is stopped.
+  const s=active?live??previous.current:null;
+  // Label retained data separately from the current observation window.
+  const period=s?(live?'Last '+s.seconds.toFixed(1)+' s':'Previous reading'):
+    rx.state==='streaming'&&rx.decoder.available?'Measuring…':'Unavailable';
+  // Compare three mutually exclusive strength buckets over the same interval.
+  const total=s?s.weak+s.medium+s.strong:0;
+  return <section class="strength"><div class="pair"><h2>Message strength</h2>
+    <small>{period}</small></div>
+    {([['Weak',s?.weak],['Moderate',s?.medium],['Strong',s?.strong]] as const).map(([name,n])=>{
+      // Use an empty track until the first complete interval.
+      const share=total&&n!==undefined?100*n/total:0;
+      return <div class="bucket" key={name}><span>{name}</span><span class="bar"><i style={{width:share+'%'}}/></span>
+        <strong>{n===undefined?'…':n.toLocaleString()+(total?' · '+Math.round(share)+'%':'')}</strong></div>;
+    })}
+    <div class="stats">
+      <div>Noise floor<b>{s?.noise_dbfs.toFixed(1)??'…'} <small>dBFS</small></b></div>
+      <div>Clipped pairs<b>{s?.clip_ppm.toFixed(1)??'…'} <small>ppm</small></b></div>
+      <div>Loud windows<b>{s?.loud_windows??'…'}</b></div>
+    </div>
+    <details><summary>Measurement details</summary><p>Weak: at most −25 dBFS. Strong: at least −3 dBFS.</p>
+      <Rows values={{'Meter time per block':s?.meter_us==null?null:s.meter_us+' µs','Low-margin DF17 messages last full minute':s?.low_margin_minute??null,
+        ...(!rx.automatic&&{'Raise / hold / lower':s?s.up+' / '+(s.intervals-s.up-s.down)+' / '+s.down:null})}}/></details>
+  </section>;
 }
 
 // Render labeled readings without treating unavailable values as zero.

@@ -34,12 +34,22 @@ static decoder_stats_t stats;
 static gain_policy_t policy;
 // Snapshot the active gain table before releasing the acquisition lock.
 static int ladder[33], step_count, applied;
-// Exclude old samples whenever the gain or attachment changes.
-static bool restart;
+// Accumulate elapsed decoder and meter time under the publication lock.
+static uint64_t sum_us, meter_us;
+// Count accepted blocks across gain adjustments, even during rapid changes.
+static unsigned timed;
 // Snapshot the mode under the same lock as the attachment fence.
 static bool observe;
 // Do not publish observations from queued items preceding a known drop.
 static uint64_t resume_at;
+
+// Discard complete and partial timing windows when the stream or meter workload changes.
+static void reset_timing(void)
+{
+    stats.mean_us = stats.shadow_us = 0;
+    timed = 0;
+    sum_us = meter_us = 0;
+}
 
 void decoder_ladder(const int *steps, unsigned count, int current, bool shadow, bool reset)
 {
@@ -48,13 +58,12 @@ void decoder_ladder(const int *steps, unsigned count, int current, bool shadow, 
     cursor.epoch++;
     stats.shadow.intervals = 0;
     resume_at = 0;
+    if (observe != shadow) reset_timing();
     observe = shadow;
-    stats.mean_us = stats.shadow_us = 0;
     memcpy(ladder, steps, count * sizeof(*steps));
     step_count = count;
     applied = current;
     if (reset) policy = (gain_policy_t){.startup = 8};
-    restart = true;
     portEXIT_CRITICAL(&decoder_lock);
 }
 
@@ -66,6 +75,7 @@ void decoder_reset(void)
     cursor.epoch++;
     cursor.first = 0;
     stats.active = false;
+    reset_timing();
     progress_bus.current_decode = false;
     stats.shadow.intervals = 0;
     resume_at = 0;
@@ -173,27 +183,16 @@ static void process(const transfer_t *item)
 {
     // Match overlap to the last processed stream, not the latest arrival.
     static uint32_t epoch;
-    // Accumulate elapsed time for 256 published blocks at a time.
-    static uint64_t sum_us, meter_us;
-    // Do not mix timing data from two gains or modes.
-    static unsigned timed;
     portENTER_CRITICAL(&decoder_lock);
     // Discard retired items before doing expensive work.
     bool current = item->stamp.epoch == cursor.epoch;
-    // Consume the new attachment marker only for a current transfer.
-    bool fresh = current && restart;
     measuring = observe;
-    if (fresh) restart = false;
     portEXIT_CRITICAL(&decoder_lock);
     if (!current) return;
-    if (fresh) {
-        timed = 0;
-        sum_us = meter_us = 0;
-    }
     // Bind a single mask to the entire block, including retained preambles.
     modes_options_t mask = decoder_options_requested();
     // Keep the gain meter running across option changes on a continuous stream.
-    bool gap = fresh || epoch != item->stamp.epoch || decoder.received != item->stamp.first;
+    bool gap = epoch != item->stamp.epoch || decoder.received != item->stamp.first;
     if (gap) shadow_reset();
     first_pair = item->stamp.first;
     if (gap || mask != decoder.mask) {

@@ -40,7 +40,7 @@ export function Advanced({decoder,options:o,locked}:Props){
   // Separate experimental candidates from accepted broadcasts.
   const w=o[period];
   // A block contains 8192 pairs at 2.4 million pairs per second.
-  const budget=decoder.mean_us===null?null:decoder.mean_us*100/3413.33;
+  const budget=ready&&decoder.mean_us!==null?decoder.mean_us*100/3413.33:null;
   // Compare the selected mask with both copies of the configuration.
   const {value:mask,edit,disabled,actions,save}=useSettings(o.requested,o.requested===o.saved,locked||!decoder.available);
   // Preserve the protocol bit order when folding experimental options.
@@ -67,9 +67,11 @@ export function Advanced({decoder,options:o,locked}:Props){
       {(period==='session'||o.elapsed_s<(period==='m15'?900:3600))&&<p>Session: {Math.floor(o.elapsed_s/60)} min {o.elapsed_s%60} s</p>}
       <div class="pair metric"><strong>{w.stock_es.toLocaleString()} normal</strong><strong class="ok">{w.extra_es.toLocaleString()} extra{gain(w.extra_es,w.stock_es)}</strong></div>
       <div class="bar">{w.stock_es>0&&<i style={{flex:w.stock_es}}/>}{w.extra_es>0&&<i class="extra" style={{flex:w.extra_es}}/>}</div>
-      {budget!==null&&<><div class="pair metric"><span>Mean processing time per block</span><strong>{budget.toFixed(1)}% of budget</strong></div>
-        <div class="bar"><i class="budget" style={{width:Math.min(100,budget)+'%'}}/></div><p>{decoder.mean_us} of 3,413 µs</p></>}
     </>:<p role="status">{pending?'Waiting for samples to activate the selection.':waiting?'Waiting for receiver.':'Collecting data…'}</p>}
+    <div class="pair metric timing"><span>Mean processing time per block</span>
+      <strong>{budget!==null?budget.toFixed(1)+'% of budget':waiting?'Unavailable':'Measuring…'}</strong></div>
+    <div class="bar"><i class="budget" style={{width:Math.min(100,budget??0)+'%'}}/></div>
+    <p>{budget===null?'Block interval: 3,413 µs':decoder.mean_us+' of 3,413 µs'}</p>
   </section>
   <form onSubmit={e=>{e.preventDefault();void save(()=>saveSettings('/api/decoder',{mask},d=>{
     // Counts remain hidden until the worker acknowledges the verified request.
