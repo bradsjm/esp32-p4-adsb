@@ -461,27 +461,29 @@ static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned mini
     const uint64_t start = s->next;
     // The second copy covers reads that cross the ring boundary.
     const uint8_t *m = s->magnitude + (start & 511);
+    // Walk a direct sample pointer and end bound to avoid recomputing m + i each iteration.
+    const uint8_t *p = m;
     // Include the final possible complete frame.
-    unsigned i = 0;
-    while (i <= available - minimum) {
+    const uint8_t *const end = m + (available - minimum);
+    while (p <= end) {
         // Zero denotes rejection; a valid floor is encoded one higher.
-        if (legacy_on) legacy(s, m + i, start + i);
+        if (legacy_on) legacy(s, p, start + (size_t)(p - m));
         // Evaluate Mode S independently of any legacy candidate.
-        const unsigned level = pulse_floor(m + i);
+        const unsigned level = pulse_floor(p);
         if (level) {
 #ifdef ADSB_PROFILE
             // Count each pulse-floor pass that reaches candidate decode.
             s->credits.floor_passes++;
 #endif
-            s->next = start + i;
+            s->next = start + (size_t)(p - m);
             if (repair_on) flush_repair(s);
-            if (stock) candidate_stock(s, m + i, level - 1, emit);
-            else candidate_enabled(s, m + i, level - 1, emit, mask);
-            i = s->next - start;
+            if (stock) candidate_stock(s, p, level - 1, emit);
+            else candidate_enabled(s, p, level - 1, emit, mask);
+            p = m + (s->next - start);
         }
-        i++;
+        p++;
     }
-    s->next = start + i;
+    s->next = start + (size_t)(p - m);
     if (repair_on) flush_repair(s);
 }
 
@@ -498,14 +500,18 @@ static inline __attribute__((always_inline)) void feed(modes_t *s, const uint8_t
         if (room > pairs) room = pairs;
         // Mirror magnitudes for a contiguous scan across ring wrap.
         uint8_t *out = s->magnitude + (s->received & 511);
-        // Approximate magnitude by max plus three eighths of min.
+        // Approximate magnitude by max plus three eighths of min without data-dependent branches.
         #pragma GCC unroll 4
         for (unsigned j = 0; j < room; j++, iq += 2) {
             // Center both unsigned components before rectification.
-            const int x = abs(iq[0] - 128), y = abs(iq[1] - 128);
-            // Select the larger component without changing the integer rounding.
-            const int high = x > y ? x : y, low = x > y ? y : x;
-            out[j] = out[j + 512] = high + (3 * low >> 3);
+            const int x = abs((int)iq[0] - 128), y = abs((int)iq[1] - 128);
+            // Compute min and max branchlessly so random I/Q noise never mispredicts.
+            const int diff = x - y;
+            // Sign mask is -1 when x < y and 0 when x >= y.
+            const int select = diff & (diff >> 31);
+            // Select the larger and smaller components with identical integer rounding.
+            const int high = x - select, low = y + select;
+            out[j] = out[j + 512] = (uint8_t)(high + ((3 * low) >> 3));
         }
         s->received += room;
         pairs -= room;

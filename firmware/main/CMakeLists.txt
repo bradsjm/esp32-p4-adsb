@@ -13,3 +13,6 @@ idf_component_register(
 
 # Tag each IDF backtrace with its CPU without replacing the panic handler.
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panic_print_backtrace")
+
+# Optimize the per-sample demodulation and gain-metering loops more aggressively than global -O2.
+set_source_files_properties("decoder/modes.c" "receiver/autogain.c" PROPERTIES COMPILE_OPTIONS "-O3")
