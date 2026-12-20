@@ -45,8 +45,10 @@ void adaptive_step(adaptive_t *a, reception_t sample, int lower, int higher)
     // Require two minutes of low noise without severe overload before raising gain.
     const bool quiet = sample.quiet >= 114 && !sample.clipping && !sample.severe && sample.pressure <= 6;
     a->quiet = quiet ? a->quiet + 1 : 0;
-    if (pressure && lower >= 338 && lower < a->stable) a->target = lower;
-    else if (a->quiet >= 2 && higher <= 402 && higher > a->stable) a->target = higher;
+    // Compare adjacent supported steps only. Larger increases need more quiet minutes.
+    const unsigned quiet_minutes = higher - a->stable > 30 ? 4 : 2;
+    if (pressure && lower > 0 && lower < a->stable) a->target = lower;
+    else if (a->quiet >= quiet_minutes && higher > a->stable) a->target = higher;
     if (a->target == a->stable) return;
     a->quiet = 0;
     a->baseline = sample;

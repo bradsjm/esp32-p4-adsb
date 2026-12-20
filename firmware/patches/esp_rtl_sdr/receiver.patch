@@ -1,5 +1,5 @@
 diff --git a/include/esp_rtl_sdr.h b/include/esp_rtl_sdr.h
-index b30de70ea2f26829d4aa0bd061672875839ef6ca..a1aacebc23c2bbe0e51e109407b40fd3b9b6c0b3 100644
+index b30de70ea2f26829d4aa0bd061672875839ef6ca..d38bb2b75d7ae234fecd03fc1739ca292770952e 100644
 --- a/include/esp_rtl_sdr.h
 +++ b/include/esp_rtl_sdr.h
 @@ -472,6 +472,7 @@ typedef struct {
@@ -10,8 +10,17 @@ index b30de70ea2f26829d4aa0bd061672875839ef6ca..a1aacebc23c2bbe0e51e109407b40fd3
  } esp_rtl_sdr_iq_block_t;
 
  /** IQ / capture flags (bitmask). Host-time alignment only — not RF coherence. */
+@@ -713,4 +714,8 @@ typedef struct {
+      * Shorter thresholds do not authorize cancellation. Stop/recovery have separate policies. */
+     uint32_t retune_drain_grace_ms;
++    /** Opt into qualified live gain writes. Other configurations drain the FIFO. */
++    bool allow_live_gain;
++    /** Explicitly program digital AGC off with the first isolated gain unless requested on. */
++    bool disable_rtl_agc_on_first_gain;
+ } esp_rtl_sdr_config_t;
+
 diff --git a/src/esp_rtl_sdr.cpp b/src/esp_rtl_sdr.cpp
-index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..dbd3c92cb825e417fe401c74dd2592b48783c483 100644
+index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..bd6387aade62a8d816b4a1933fd21202aa34d0e6 100644
 --- a/src/esp_rtl_sdr.cpp
 +++ b/src/esp_rtl_sdr.cpp
 @@ -323,6 +323,8 @@ struct IqSlot {
@@ -252,12 +261,14 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..dbd3c92cb825e417fe401c74dd2592b4
              handle->stream_start_ms = started_ms;
          }
          handle->progress.reset(started_ms);
-@@ -7153,6 +7185,56 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+@@ -7153,6 +7185,58 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
      const auto live_batch = [&] {
          return h->streaming && !h->device_gone && !h->destroying && h->control_mailbox.current(batch);
      };
-+    // Only an isolated V3 manual-to-manual write may overlap bulk submissions.
-+    if (h->gain_serial && batch.mask == rtl_control::bit(rtl_control::Kind::Gain) && h->profile == RtlProfileId::BlogV3 &&
++    // Qualify the measured live transport separately from the application's gain policy.
++    const bool live_supported = h->profile == RtlProfileId::BlogV3 && h->bulk_len == 16384 &&
++        h->bulk_num == 4 && configTICK_RATE_HZ >= 1000;
++    if (h->cfg.allow_live_gain && live_supported && h->gain_serial && batch.mask == rtl_control::bit(rtl_control::Kind::Gain) &&
 +        h->frequency_hz == 1090000000 && h->sample_rate_sps == 2400000 && h->acquisition &&
 +        h->cfg.delivery_mode == ESP_RTL_SDR_DELIVERY_CALLBACK && h->control_configuration_certain &&
 +        h->gain_mode == ESP_RTL_SDR_GAIN_MODE_MANUAL && !h->pause_resubmit && live_batch()) {
@@ -309,13 +320,14 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..dbd3c92cb825e417fe401c74dd2592b4
      if (!bulk_pause_and_drain(h)) {
          // No flag restoration: only unconsumed, unsuperseded revisions survive.
          (void)h->control_mailbox.finish(batch, 0);
-@@ -7168,7 +7250,12 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+@@ -7168,7 +7252,13 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
          return ESP_RTL_SDR_ERR_NOT_STREAMING;
      }
 
 -    esp_err_t err = apply_captured_sideband(h, batch, batch.mask, h->frequency_hz, live_batch);
-+    // Apply AGC-off and manual gain in one drained startup transaction for any profile.
-+    const bool startup = !h->gain_serial &&
++    // Do not override an independent RTL AGC request or assume support on every tuner.
++    const bool startup = h->cfg.disable_rtl_agc_on_first_gain && !h->rtl_agc_want &&
++        (h->device_caps & ESP_RTL_SDR_CAP_RTL_AGC) && !h->gain_serial &&
 +        batch.mask == rtl_control::bit(rtl_control::Kind::Gain);
 +    esp_err_t err = startup ? apply_rtl_agc_records(h, false) : ESP_OK;
 +    if (err == ESP_OK && live_batch())
@@ -323,7 +335,7 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..dbd3c92cb825e417fe401c74dd2592b4
 
      if (!live_batch() && err == ESP_OK) err = ESP_RTL_SDR_ERR_USB;
      if (err == ESP_OK) {
-@@ -7179,6 +7266,12 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+@@ -7179,6 +7269,12 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
      if (!acquisition_epoch(h, err == ESP_OK ? ESP_RTL_SDR_ACQ_CONTROL : ESP_RTL_SDR_ACQ_CONTROL_FAILED,
                        err == ESP_OK && h->control_configuration_certain.load()) && err == ESP_OK)
          err = ESP_RTL_SDR_ERR_FAULT;
@@ -336,3 +348,98 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..dbd3c92cb825e417fe401c74dd2592b4
      if (live_batch() && h->state != ESP_RTL_SDR_STATE_FAULT) {
          const esp_err_t resumed = bulk_resume(h);
          if (resumed != ESP_OK && err == ESP_OK) err = resumed;
+diff --git a/tests/host/control_close_harness.cpp.in b/tests/host/control_close_harness.cpp.in
+index 69bcf185a533b5ff7e95c0886f112ca92238b548..6b08e52d2050c15ef782694d59eb9e125b4adb8b 100644
+--- a/tests/host/control_close_harness.cpp.in
++++ b/tests/host/control_close_harness.cpp.in
+@@ -1,3 +1,6 @@
++// Exercise extracted control waits, including the live path's deadline arithmetic.
++// Without algorithm the extracted worker cannot compile in isolation.
++#include <algorithm>
+ #include "esp_rtl_sdr.h"
+ #include <atomic>
+ #include <cstdio>
+diff --git a/tests/host/sideband_worker_harness.cpp.in b/tests/host/sideband_worker_harness.cpp.in
+index 0970fb4052f4299c53d747cdd21e906d5bb3e069..abb4e4f18de33e676fe01adf2e2210d168dcd030 100644
+--- a/tests/host/sideband_worker_harness.cpp.in
++++ b/tests/host/sideband_worker_harness.cpp.in
+@@ -1,3 +1,8 @@
++// Exercise the actual sideband worker: a gain must not silently change RTL AGC
++// or bypass the drain without opt-in. Mailbox tests do not run the USB worker.
++#include "gain_r820t2.hpp"
++#include "measured_gain_bias_v4.hpp"
++#include "transfers_blog_v3.hpp"
+ #include "rtl_control_mailbox.hpp"
+ #include "rtl_metrics_guard.hpp"
+ #include <atomic>
+@@ -18,7 +23,9 @@ using namespace rtl_control;
+ constexpr auto F=Kind::Frequency,R=Kind::Rate,G=Kind::Gain,M=Kind::GainMode,B=Kind::Bias,A=Kind::RtlAgc,W=Kind::Bandwidth;
+ struct esp_rtl_sdr_retune_timing_t { int64_t apply_started_us{},transfers_drained_us{},tuner_done_us{},frontend_done_us{},fifo_done_us{},resume_requested_us{}; bool combined_bandwidth{}; };
+ struct MeasuredTunerBandwidthPlan {};
+-enum class RtlProfileId { Other,E4000 };
++constexpr int ESP_RTL_SDR_CAP_RTL_AGC=2, ESP_RTL_SDR_DELIVERY_CALLBACK=1;
++constexpr int ESP_RTL_SDR_TRANSPORT_FAULT_COMPLETION=1, configTICK_RATE_HZ=1000;
++enum class RtlProfileId { Other,E4000,BlogV3 };
+ struct esp_rtl_sdr_handle {
+     Mailbox<std::mutex> control_mailbox;
+     std::atomic<bool> streaming{true},device_gone{false},ep0_sideband_busy{false},ep_stall_recover{false},retune_busy{false};
+@@ -34,13 +41,17 @@ struct esp_rtl_sdr_handle {
+     bool frontend_applied_valid=true,bandwidth_applied_valid=false,bias_tee_want=false,rtl_agc_want=false,tuner_auto_applied=false;
+     std::atomic<int32_t> freq_correction_ppm{0};
+     std::atomic<uint32_t> hf_direct_min_hz{0},hf_direct_requested_min_hz{0};
++    uint32_t bulk_len=16384,bulk_num=4,gain_serial=0,tuner_reg_known=0;
++    uint8_t tuner_reg_val[32]{},tuner_reg05_low_bits=0,tuner_reg07=0;
++    bool gain_writing=false;
+     int gain_tenth_db=0;
+     esp_rtl_sdr_gain_mode_t gain_mode=ESP_RTL_SDR_GAIN_MODE_MANUAL;
+     RtlProfileId profile=RtlProfileId::Other;
+     struct Acq { bool configuration_certain=true; } *acquisition=nullptr;
+     std::mutex metrics_mux;
+     struct { uint32_t frequency_hz{},sample_rate_sps{}; } metrics;
+-    struct { uint32_t retune_drain_grace_ms=800; int delivery_mode=0; esp_rtl_sdr_event_cb_t event_cb=nullptr; void* event_ctx=nullptr; } cfg;
++    struct { bool allow_live_gain=false,disable_rtl_agc_on_first_gain=false;
++        uint32_t retune_drain_grace_ms=800; int delivery_mode=0; esp_rtl_sdr_event_cb_t event_cb=nullptr; void* event_ctx=nullptr; } cfg;
+ };
+ static int drains,tunes,rates,resumes,gains,autos,biases,agcs,widths,failed_epochs,offs;
+ static bool drain_ok=true,fail_bias=false,fail_off=false,fail_width=false;
+@@ -92,7 +103,9 @@ static int xSemaphoreTake(void*,int){return 0;}
+ static void run_cleanup_best_effort(esp_rtl_sdr_handle*,bool keep){++cleanups;cleanup_kept_bias=keep;}
+ static int usb_host_interface_release(void*,void*,int){return ESP_OK;}
+ static const char* esp_err_to_name(int e){return esp_rtl_sdr_err_to_name(e);}
+-static void free_bulk_pool(esp_rtl_sdr_handle*){}
++static int records;
++static int run_record(esp_rtl_sdr_handle*,const RtlControlRecord&,bool,int64_t){++records;return ESP_OK;}
++static void bulk_stream_fault(esp_rtl_sdr_handle*,int,const char*,int){CHECK(false);}
+ #define RTL_LOGW(...) ignore(__VA_ARGS__)
+ #define RTL_LOGE(...) ignore(__VA_ARGS__)
+ // ACTUAL_CONTROL_WORKERS
+@@ -206,5 +219,29 @@ int main(){
+     drain_hook=[](esp_rtl_sdr_handle*x){x->device_gone=true;};
+     CHECK(apply_pending_sideband_ep0(&rec)==ESP_RTL_SDR_ERR_NOT_STREAMING && !rec.ep0_sideband_busy && rec.rtl_agc_want);
+     drain_hook=nullptr;drain_ok=true;
++    // Exercise the same manual request on each side of the transport gate.
++    for (int scenario=0;scenario<4;++scenario) {
++        esp_rtl_sdr_handle radio;
++        esp_rtl_sdr_handle::Acq acquisition;
++        CHECK(radio.control_mailbox.open());
++        radio.acquisition=&acquisition;
++        radio.frequency_hz=1090000000;
++        radio.profile=scenario==3 ? RtlProfileId::E4000 : RtlProfileId::BlogV3;
++        radio.cfg.delivery_mode=ESP_RTL_SDR_DELIVERY_CALLBACK;
++        radio.cfg.allow_live_gain=scenario!=0;
++        radio.cfg.disable_rtl_agc_on_first_gain=scenario!=0;
++        radio.device_caps|=ESP_RTL_SDR_CAP_RTL_AGC;
++        radio.rtl_agc_want=scenario==2;
++        const int before=drains, prior=agcs, transfers=records;
++        publish(&radio,G,340);
++        CHECK(apply_pending_sideband_ep0(&radio)==ESP_OK && drains==before+1);
++        CHECK(agcs==prior+(scenario==1 || scenario==3));
++        CHECK(radio.gain_serial==1);
++        publish(&radio,G,290);
++        CHECK(apply_pending_sideband_ep0(&radio)==ESP_OK && radio.gain_serial==2);
++        const bool live=scenario==1 || scenario==2;
++        CHECK(drains==before+(live?1:2) && records==transfers+(live?5:0));
++        CHECK(radio.gain_tenth_db==(live?297:290) && !radio.gain_writing);
++    }
+     std::printf("sideband and stop actual workers PASS drains=%d tunes=%d rates=%d resumes=%d gains=%d autos=%d biases=%d agcs=%d widths=%d failed_epochs=%d\n",drains,tunes,rates,resumes,gains,autos,biases,agcs,widths,failed_epochs);
+ }

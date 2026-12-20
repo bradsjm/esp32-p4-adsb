@@ -176,15 +176,10 @@ cJSON *diagnostics(void)
     optional(receiver, "profile", rx.profile ? rx.profile : "");
     cJSON_AddNumberToObject(receiver, "frequency_hz", RX_HZ);
     cJSON_AddNumberToObject(receiver, "target_sps", RX_SPS);
-    // Prefer the attached profile's selectable steps when a ladder is stored.
-    int attached[32];
-    // Count the attached steps available for the gain selector.
-    const unsigned attached_count = acquisition_gains(attached, 32);
-    // Fall back to the R820/V4-family steps before any attachment.
-    const int *gains = attached_count ? attached : receiver_gains;
-    // Bound the fallback list to its static size.
-    const unsigned gains_count = attached_count ? attached_count : sizeof(receiver_gains) / sizeof(receiver_gains[0]);
-    // Never send a receiver snapshot without its supported gain steps.
+    // Publish an empty list until the attached tuner reports its gain steps.
+    int gains[32];
+    // Copy under the admission lock before allocating the JSON array.
+    const unsigned gains_count = acquisition_gains(gains, sizeof(gains) / sizeof(gains[0]));
     if (!cJSON_AddItemToObjectCS(receiver, "gains_tenth_db", cJSON_CreateIntArray(gains, gains_count))) {
         cJSON_Delete(doc);
         return NULL;

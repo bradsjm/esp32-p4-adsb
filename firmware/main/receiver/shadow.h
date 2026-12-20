@@ -32,6 +32,8 @@ enum { RECEPTION_INTERVALS = 120 };
 typedef struct {
     // Count continuous observations and decisions relative to fixed gain.
     unsigned intervals, up, down;
+    // Count consecutive half-seconds of sustained converter overload.
+    unsigned overload;
     // Count all clipped pairs and DF17 position broadcasts in completed intervals since reset.
     uint64_t clipped_total, positions_total;
     // Publish the last full minute until the next one completes.

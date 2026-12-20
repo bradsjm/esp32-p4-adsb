@@ -1,4 +1,3 @@
-import {useRef} from 'preact/hooks';
 import {saveSettings,type Info} from '../api';
 import {useSettings} from './Settings';
 
@@ -18,8 +17,8 @@ export function Receiver({rx,saved,locked}:{rx:Info['receiver'];saved:Info['save
   const form=useSettings(current,matches(current,saved),locked);
   // Read all fields from the same draft during submission.
   const v=form.value;
-  // Keep the last manual choice separate from the mandatory automatic starting step.
-  const fixedStep=useRef(current.gain_tenth_db);
+  // A saved preference can belong to another tuner or precede attachment.
+  const listed=rx.gains_tenth_db.includes(v.gain_tenth_db);
   // Recommendations require continuous monitored samples.
   const s=rx.decoder.shadow,step=s?.recommended_tenth_db,auto=rx.automatic;
   // Compare three mutually exclusive strength buckets over the same interval.
@@ -40,19 +39,19 @@ export function Receiver({rx,saved,locked}:{rx:Info['receiver'];saved:Info['save
               onClick={()=>form.edit({gain_tenth_db:step,shadow_enabled:true,automatic_enabled:false})}>Select {db(step)}</button>}</>}
       </div>}
       <div class="fields"><label>Gain mode<select name="mode" value={v.automatic_enabled?'automatic':v.shadow_enabled?'shadow':'fixed'} onChange={e=>{
-        // Automatic operation starts at 36.4 dB with monitoring enabled.
+        // Retain the manual preference while automatic gain chooses its own starting step.
         const mode=e.currentTarget.value;
-        if(!v.automatic_enabled)fixedStep.current=v.gain_tenth_db;
-        form.edit({gain_tenth_db:mode==='automatic'?364:fixedStep.current,shadow_enabled:mode!=='fixed',automatic_enabled:mode==='automatic'});
+        form.edit({...v,shadow_enabled:mode!=='fixed',automatic_enabled:mode==='automatic'});
       }}><option value="shadow">Fixed with monitoring</option><option value="fixed">Fixed</option>
         <option value="automatic" disabled={!rx.automatic_enabled&&!rx.automatic_available}>Automatic</option>
       </select></label>
-      {!v.automatic_enabled&&<label>Fixed gain<select name="gain" value={v.gain_tenth_db} onChange={e=>form.edit({...v,gain_tenth_db:Number(e.currentTarget.value)})}>
+      {!v.automatic_enabled&&<label>Fixed gain<select name="gain" disabled={!rx.gains_tenth_db.length} value={v.gain_tenth_db} onChange={e=>form.edit({...v,gain_tenth_db:Number(e.currentTarget.value)})}>
+        {!listed&&<option value={v.gain_tenth_db} disabled>{db(v.gain_tenth_db)} (requested)</option>}
         {rx.gains_tenth_db.map(g=><option key={g} value={g}>{db(g)}</option>)}
       </select></label>}</div>
       {!v.shadow_enabled&&<p>Fixed mode disables signal measurements and live message rates.</p>}
       {!rx.automatic_available&&!rx.automatic_enabled&&<p>Automatic gain requires a supported tuner and an active decoder.</p>}
-      {v.automatic_enabled&&<p>Automatic gain starts at 36.4 dB and adjusts between 33.8 and 40.2 dB.</p>}
+      {!v.automatic_enabled&&!listed&&rx.gains_tenth_db.length>0&&<p>The tuner uses the nearest available gain.</p>}
       {form.actions}
     </fieldset></form>
     {auto&&<section><h2>Automatic gain</h2><Rows values={{Phase:auto.phase,'Stable gain':db(auto.stable_tenth_db),'Target gain':db(auto.target_tenth_db),Trials:auto.trials,Reversions:auto.reversions,'Last interruption':auto.last_pause_ms?auto.last_pause_ms+' ms':null}}/></section>}

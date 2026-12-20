@@ -19,7 +19,9 @@ The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver rec
 | Nooelec NESDR SMArt V5 | R820 family | `nooelec_smart_v5_r820t2` |
 | Nooelec XTR | Elonics E4000 | `e4000_experimental` |
 
-The driver selects the profile from the USB descriptors. You do not select a dongle in this receiver. A dongle that matches none of these profiles does not receive aircraft here. On the Blog V3, a gain change keeps the stream running. On the other dongles, a gain change pauses reception briefly and then resumes.
+The driver selects the profile from the USB descriptors. You do not select a dongle in this receiver. A dongle that matches none of these profiles does not receive aircraft here. The Blog V3 can change gain while streaming. The other profiles pause reception briefly, reset the sample buffer and resume. The receiver excludes settling samples and includes the interruption in the trial time.
+
+The **Receiver** page lists the attached tuner's positive gain steps. Fixed mode uses the nearest available step to the saved request. Fixed with monitoring also reports signal measurements and a suggested step. Automatic mode starts near 36.4 dB and tests adjacent steps on any profile with at least two usable steps and an active decoder. It keeps the manual preference for later use. A sustained severe overload can lower gain before a full minute of messages is available.
 
 **The P4 opens the connection.** Enter the Ultrafeeder host's IPv4 address on the P4. You do not need a USB receiver on the Ultrafeeder host or a connector that polls the P4. Port `30004` is a Beast input. Port `30005` is an output.
 

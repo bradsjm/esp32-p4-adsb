@@ -43,9 +43,7 @@ typedef struct {
     esp_err_t gain_error;
 } acquisition_t;
 
-// List the positive R820/V4-family steps up to the 402 boot gain, in tenths of a dB.
-extern const int receiver_gains[22];
-// Copy the attached profile's selectable steps into the caller buffer.
+// Copy only selectable steps reported by the attached tuner.
 unsigned acquisition_gains(int *out, unsigned max_count);
 // Restore the boot preference before web and receiver tasks start.
 void acquisition_restore(void);

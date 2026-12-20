@@ -67,6 +67,9 @@ bool shadow_block(const uint8_t *iq, shadow_t *out)
     observation.clipped_total += observation.counts.clipped;
     observation.positions_total += pending.positions;
     observation.reason = gain_decide(&policy, observation.counts);
+    // Require severe signals and at least 1% clipped pairs in each interval.
+    observation.overload = observation.reason == GAIN_SEVERE && observation.counts.clipped >= 12001
+        ? observation.overload + 1 : 0;
     // Compare amplitude scales exactly: 65535 / 255 = 257. Six times the median is +15.6 dB.
     for (unsigned i = 0; i < 256; i++) {
         if (257 * i <= 6u * observation.counts.median) minute.low_margin += amplitudes[i];
