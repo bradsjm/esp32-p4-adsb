@@ -98,7 +98,7 @@ breakout, before the RTL-SDR Blog V3 can connect.
 
 | Board | Transport hardware | Flash | USB host connector | Profile | State |
 |---|---|---|---|---|---|
-| ESP32-P4-NANO-WIFI6-DB | ESP32-C5-MINI-1U, RJ45 also fitted | 32 MB | USB-A | `c5` | **Supported** (current hardware) |
+| ESP32-P4-NANO-WIFI6-DB | ESP32-C5-MINI-1U, RJ45 also fitted | 16 MB | USB-A | `c5` | **Supported** (current hardware) |
 | ESP32-P4-WIFI6-DB | ESP32-C5 module | 32 MB | MX1.25 breakout, no USB-A | `c5` | Experimental |
 | ESP32-P4-NANO | ESP32-C6-MINI-1, RJ45 fitted | 16 MB | USB-A | `c6` | Experimental |
 | ESP32-P4-WIFI6 | ESP32-C6-MINI-1 | 32 MB | MX1.25 breakout, no USB-A | `c6` | Experimental |
