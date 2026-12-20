@@ -1,0 +1,49 @@
+name: Prepare firmware draft
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
+      - run: python3 tools/release.py "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware
+          if-no-files-found: error
+          path: firmware/build/release/
+  draft:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: firmware
+      - run: sha256sum --strict -c SHA256SUMS.txt
+      - name: Create a new draft without replacing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"; then
+            echo 'Release already exists.' >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "ADS-B receiver $GITHUB_REF_NAME" \
+            --notes 'Waveshare ESP32-P4-NANO-WIFI6-DB only (16 MB, C5, ESP-Hosted 2.12.9).
+          Verify downloads against SHA256SUMS.txt. Follow the README for backup, full erase and wired installation with -install.bin. For an existing receiver, upload only -ota.bin in Firmware. Download adsb-p4-source.tar.gz for the project and component sources.
+          Maintainers: verify source and licenses, restore the backup, test installation, reception, updates and rollback before manual publication.' \
+            adsb-p4-nano-wifi6-db-install.bin adsb-p4-nano-wifi6-db-ota.bin adsb-p4-source.tar.gz SHA256SUMS.txt

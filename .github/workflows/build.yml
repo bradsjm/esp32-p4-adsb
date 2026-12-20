@@ -1,0 +1,34 @@
+name: Validate firmware
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [c5, c6, eth]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
+      - name: Build board profile
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          if [[ $BOARD == c5 ]]; then
+            version=$(awk -F '"' '/^set\(PROJECT_VER / {print $2}' firmware/CMakeLists.txt)
+            python3 tools/release.py "v$version"
+          else
+            ./tools/build.sh "$BOARD"
+          fi
