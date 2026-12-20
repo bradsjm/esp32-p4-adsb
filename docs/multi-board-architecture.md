@@ -94,7 +94,7 @@ The USB columns list only the documented OTG host connector. Type-C
 ports serve power and programming on every board (UART bridge or
 native USB device). Do not use a Type-C port as the dongle host path.
 A board needs a USB-A port, or an adapter cable for the MX1.25 4-pin
-breakout, before the RTL-SDR Blog V3 can connect.
+breakout, before an RTL-SDR dongle can connect.
 
 | Board | Transport hardware | Flash | USB host connector | Profile | State |
 |---|---|---|---|---|---|

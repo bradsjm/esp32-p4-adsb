@@ -1,11 +1,25 @@
 # ADS-B receiver for Ultrafeeder
 
-Use a Waveshare ESP32-P4-NANO-WIFI6-DB and an RTL-SDR Blog V3 to receive aircraft broadcasts at 1090 MHz. The P4 decodes the radio signal and sends Mode S and ADS-B messages over Wi-Fi. [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) runs on a separate host and displays aircraft on its map.
+Use a Waveshare ESP32-P4-NANO-WIFI6-DB and a supported RTL-SDR dongle to receive aircraft broadcasts at 1090 MHz. The P4 decodes the radio signal and sends Mode S and ADS-B messages over Wi-Fi. [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) runs on a separate host and displays aircraft on its map.
 
 ```text
-1090 MHz antenna → RTL-SDR Blog V3 → P4 USB-A → Wi-Fi → Ultrafeeder
+1090 MHz antenna → supported RTL-SDR dongle → P4 USB-A → Wi-Fi → Ultrafeeder
                                              Beast over TCP → port 30004
 ```
+
+### Supported RTL-SDR dongles
+
+The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver recognizes the device profiles in its [PROFILES.md](https://github.com/hardcoreerik/esp-rtl-sdr/blob/master/docs/PROFILES.md). This receiver recognizes each profile and streams at 1090 MHz from it. Upstream implements each profile. Reception on this receiver is verified with the Blog V3. Reception with the other dongles on this receiver remains unverified:
+
+| Dongle | Tuner | Driver profile |
+| --- | --- | --- |
+| RTL-SDR Blog V3, V3c | R820T2 or R860 | `blog_v3_r820t2` |
+| RTL-SDR Blog V4 | R828D | `blog_v4_r828d` |
+| RTL-SDR Blog V4 Lite | R828S | `blog_v4l_r828s` |
+| Nooelec NESDR SMArt V5 | R820 family | `nooelec_smart_v5_r820t2` |
+| Nooelec XTR | Elonics E4000 | `e4000_experimental` |
+
+The driver selects the profile from the USB descriptors. You do not select a dongle in this receiver. A dongle that matches none of these profiles does not receive aircraft here. On the Blog V3, a gain change keeps the stream running. On the other dongles, a gain change pauses reception briefly and then resumes.
 
 **The P4 opens the connection.** Enter the Ultrafeeder host's IPv4 address on the P4. You do not need a USB receiver on the Ultrafeeder host or a connector that polls the P4. Port `30004` is a Beast input. Port `30005` is an output.
 
@@ -93,7 +107,7 @@ Replace `<profile-build-dir>` with `build` for C5, `build-c6` for C6 (experiment
 
 The generated `flash_args` specifies the bootloader, partition table, initial OTA data and application. Check the offsets against `flasher_args.json` from the same build. Do not reuse offsets from the factory firmware.
 
-Connect the antenna to the Blog V3 and plug the dongle into the board's USB-A port. Restart the P4 if it does not start automatically. You can configure Wi-Fi without the dongle, but you need it to receive aircraft.
+Connect the antenna to the dongle and plug the dongle into the board's USB-A port. Restart the P4 if it does not start automatically. You can configure Wi-Fi without the dongle, but you need it to receive aircraft.
 
 ## 3. Connect the receiver to the network
 
@@ -130,7 +144,7 @@ Select **Save**. The receiver saves the destination and forwarding state for the
 
 ## 5. Verify reception from antenna to map
 
-1. On the P4, open **Receiver**. Check that the USB device is attached and the profile identifies the Blog V3. Leave gain and decoder settings at their defaults for the first check.
+1. On the P4, open **Receiver**. Check that the USB device is attached and the profile identifies your dongle in [Supported RTL-SDR dongles](#supported-rtl-sdr-dongles). Leave gain and decoder settings at their defaults for the first check.
 2. Open **Overview**. With nearby traffic, **Messages** should rise above zero. **Beast output** shows the destination address and port when connected.
 3. Open **Diagnostics → Beast output**. Check **Records sent** twice while messages arrive. The count should increase.
 4. Open the Ultrafeeder map. Look for fresh aircraft updates. Not every Mode S message contains a position. If you have other inputs, map activity alone does not verify this P4.

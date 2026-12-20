@@ -31,6 +31,8 @@ function memory(n:number|null){return n===null?'Unavailable':Math.round(n/1024).
 // Describe receiver availability separately from WiFi health.
 const states={waiting:'Waiting for RTL-SDR',starting:'Starting',streaming:'Streaming',stopping:'Stopping',
   retrying:'Retrying',unsupported:'Unsupported device',paused:'Paused',disabled:'Disabled'};
+// Name each driver device profile for the radio details panel.
+const profiles:Record<string,string>={blog_v4_r828d:'Blog V4 (R828D)',blog_v4l_r828s:'Blog V4 Lite (R828S)',blog_v3_r820t2:'Blog V3 (R820T2)',nooelec_smart_v5_r820t2:'Nooelec NESDR SMArt V5 (R820 family)',e4000_experimental:'Nooelec XTR (E4000)'};
 
 // Link each reading to the control or diagnostic that explains it.
 function Service({to,icon,name,value}:{to:string;icon:string;name:string;value:string}){
@@ -95,7 +97,7 @@ function Dashboard({live}:{live:Info}){
     <div hidden={current!=='Receiver'}>
       <Receiver rx={rx} saved={d.saved_gain} locked={locked}/>
         <details class="panel"><summary>Radio details <small>{states[rx.state]}</small></summary>
-          <Rows values={{'USB device':rx.present?'Attached':'Not detected',Profile:rx.profile==='blog_v3_r820t2'?'Blog V3 (R820T2)':rx.profile,
+          <Rows values={{'USB device':rx.present?'Attached':'Not detected',Profile:profiles[rx.profile??'']??rx.profile,
             Frequency:rx.frequency_hz/1e6+' MHz','Sample rate':rx.measured_sps.toLocaleString()+' pairs/s','Target rate':rx.target_sps.toLocaleString()+' pairs/s'}}/></details>
     </div>
     <div hidden={current!=='Decoder'}><Advanced decoder={dsp} options={dsp.options} locked={locked}/></div>

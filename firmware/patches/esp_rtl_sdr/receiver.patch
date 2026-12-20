@@ -314,8 +314,8 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..dbd3c92cb825e417fe401c74dd2592b4
      }
 
 -    esp_err_t err = apply_captured_sideband(h, batch, batch.mask, h->frequency_hz, live_batch);
-+    // Apply AGC-off and manual gain in one drained startup transaction.
-+    const bool startup = !h->gain_serial && h->profile == RtlProfileId::BlogV3 &&
++    // Apply AGC-off and manual gain in one drained startup transaction for any profile.
++    const bool startup = !h->gain_serial &&
 +        batch.mask == rtl_control::bit(rtl_control::Kind::Gain);
 +    esp_err_t err = startup ? apply_rtl_agc_records(h, false) : ESP_OK;
 +    if (err == ESP_OK && live_batch())
@@ -323,14 +323,15 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..dbd3c92cb825e417fe401c74dd2592b4
 
      if (!live_batch() && err == ESP_OK) err = ESP_RTL_SDR_ERR_USB;
      if (err == ESP_OK) {
-@@ -7179,6 +7266,11 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+@@ -7179,6 +7266,12 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
      if (!acquisition_epoch(h, err == ESP_OK ? ESP_RTL_SDR_ACQ_CONTROL : ESP_RTL_SDR_ACQ_CONTROL_FAILED,
                        err == ESP_OK && h->control_configuration_certain.load()) && err == ESP_OK)
          err = ESP_RTL_SDR_ERR_FAULT;
-+    if (startup && err == ESP_OK && live_batch() && h->control_configuration_certain) {
-+        // Publish only after control, FIFO reset and metadata all succeeded.
++    if (err == ESP_OK && live_batch() && h->control_configuration_certain &&
++        (batch.mask & rtl_control::bit(rtl_control::Kind::Gain))) {
++        // Publish each committed manual gain only after control, FIFO reset and metadata succeeded.
 +        RtlMetricsGuard guard(h->metrics_mux);
-+        h->gain_serial = 1;
++        ++h->gain_serial;
 +    }
      if (live_batch() && h->state != ESP_RTL_SDR_STATE_FAULT) {
          const esp_err_t resumed = bulk_resume(h);

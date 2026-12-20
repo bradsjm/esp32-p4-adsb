@@ -149,7 +149,7 @@ static esp_err_t gain_settings(httpd_req_t *req, cJSON *doc)
     if (!cJSON_IsBool(persist)) return reject(req, 400, "Use true or false for persist.");
     // A successful response confirms the request, not the subsequent stream start.
     const esp_err_t err = acquisition_configure(gain->valueint, cJSON_IsTrue(shadow), cJSON_IsTrue(automatic));
-    if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Wait for the tuner to settle. Automatic gain requires an active V3 decoder.");
+    if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Wait for the tuner to settle. Automatic gain requires a supported tuner and an active decoder.");
     if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Select a listed tuner gain.");
     if (cJSON_IsTrue(persist) && acquisition_save())
         return reject(req, 500, "Gain applied. Could not verify the startup setting. Save again before restarting.");

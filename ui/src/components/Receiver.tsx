@@ -51,7 +51,7 @@ export function Receiver({rx,saved,locked}:{rx:Info['receiver'];saved:Info['save
         {rx.gains_tenth_db.map(g=><option key={g} value={g}>{db(g)}</option>)}
       </select></label>}</div>
       {!v.shadow_enabled&&<p>Fixed mode disables signal measurements and live message rates.</p>}
-      {!rx.automatic_available&&!rx.automatic_enabled&&<p>Automatic gain requires a connected Blog V3 and an active decoder.</p>}
+      {!rx.automatic_available&&!rx.automatic_enabled&&<p>Automatic gain requires a supported tuner and an active decoder.</p>}
       {v.automatic_enabled&&<p>Automatic gain starts at 36.4 dB and adjusts between 33.8 and 40.2 dB.</p>}
       {form.actions}
     </fieldset></form>
