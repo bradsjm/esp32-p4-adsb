@@ -119,7 +119,7 @@ function App(){
   const setup=!d.configured||!!d.stage;
   if(frozen.value&&(setup||frozen.value.boot_id!==d.boot_id))frozen.value=null;
   return <><a class="skip" href="#content" onClick={e=>{e.preventDefault();document.querySelector('h1')?.focus()}}>Skip to content</a>
-    <header><Icon i={activity}/><div><strong>{d.name}</strong><p>{d.hostname}.local</p></div>
+    <header><span class="logo"><Icon i={radio}/></span><div><strong>{d.name}</strong><p>{d.hostname}.local</p></div>
       {!setup&&<button class="pause" disabled={busy.value&&!frozen.value} onClick={()=>frozen.value=frozen.value?null:d}>{!frozen.value&&<Icon i={pause}/>}{frozen.value?'Resume readings':'Pause readings'}</button>}
     </header>
     {!setup&&<nav aria-label="Receiver pages">{Object.entries(views).map(([name,icon])=><a key={name} href={'#/'+name.toLowerCase()} aria-current={view.value===name?'page':undefined}><Icon i={icon}/>{name}</a>)}</nav>}
