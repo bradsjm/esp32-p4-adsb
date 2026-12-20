@@ -1,6 +1,3 @@
-/*
- * SPDX-FileCopyrightText: 2026 Jonathan Bradshaw
- */
 /**
  * Captive DNS server of the setup hotspot: answers every A query from the hotspot subnet with the hotspot IP.
  * Owner: core. Contract: network.h. The manager task in pd_net.c starts it when the hotspot runs and

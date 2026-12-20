@@ -1,6 +1,3 @@
-/*
- * SPDX-FileCopyrightText: 2026 Jonathan Bradshaw
- */
 #pragma once
 
 #include <stdbool.h>

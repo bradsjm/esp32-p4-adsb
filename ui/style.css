@@ -1,6 +1,3 @@
-/*
- * SPDX-FileCopyrightText: 2026 Jonathan Bradshaw
- */
 /* Tokens. Each color is light-dark(<light>, <dark>); shadows put light-dark() on the color only. */
 :root{color-scheme:light dark;
  --canvas:light-dark(#EFF1F4,#0D0F12);--panel:light-dark(#FFFFFF,#16191E);--fill:light-dark(#F3F5F8,#25282D);--fill-2:light-dark(#EBEEF2,#2D3137);
