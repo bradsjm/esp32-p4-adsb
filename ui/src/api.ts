@@ -84,9 +84,11 @@ export interface Info {
     // Separate malformed input from driver faults.
     short_blocks:number; invalid_blocks:number; usb_errors:number; overruns:number;
   };
-  name:string; hostname:string; ssid:string; hotspot:string; ap:boolean;
+  name:string; hostname:string; saved_hostname:string; ssid:string; hotspot:string; ap:boolean;
+  transport:'wifi'|'ethernet'; link:boolean;
   configured:boolean; stage:number; ip:string|null; error:string|null;
-  c5:string|null; channel:number|null; rssi:number|null; uptime_s:number;
+  c5:string|null; coprocessor_target:string|null; coprocessor_version:string|null;
+  channel:number|null; rssi:number|null; uptime_s:number;
   heap_free:number; heap_min:number; heap_largest:number; psram_free:number; psram_total:number;
   revision:number; cpu_mhz:number; reset_reason:number; flash:number|null; mac:string|null;
   version:string; build:string; idf:string; running:string; previous:string|null;
@@ -145,13 +147,14 @@ export type DecoderOptions={
   m15:DecoderWindow;h1:DecoderWindow;session:DecoderWindow;
 };
 // Save one complete configuration and verify both the request and its durable copy.
-export async function saveSettings(path:string,settings:object,verified:(info:Info)=>boolean){
+// The persist flag is optional because the Ethernet identity endpoint rejects it.
+export async function saveSettings(path:string,settings:object,verified:(info:Info)=>boolean,persist=true){
   if(busy.value||offline.value)throw Error('Wait for the receiver and try again.');
   busy.value=true;
   revision++;
   notice.value='';
   try{
-    await api(path,JSON.stringify({...settings,persist:true}));
+    await api(path,JSON.stringify(persist?{...settings,persist:true}:settings));
     // Worker activation may lag behind acceptance until samples arrive.
     const next=await api<Info>('/api/info');
     device.value=next;

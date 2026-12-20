@@ -25,5 +25,5 @@ while (( SECONDS < end )); do
     info | jq -er --arg sha "$sha" --arg old "$slot" 'select(.running != $old and .elf_sha256 == $sha and .valid and (.trial == false)) | "Confirmed \(.version) on \(.running)"'
     exit 0
 done
-echo 'Trial not confirmed. Check the running slot and WiFi connection.' >&2
+echo 'Trial not confirmed. Check the running slot and network connection.' >&2
 exit 1

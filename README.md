@@ -3,7 +3,7 @@
 Use a Waveshare ESP32-P4-NANO-WIFI6-DB and an RTL-SDR Blog V3 to receive aircraft broadcasts at 1090 MHz. The P4 decodes the radio signal and sends Mode S and ADS-B messages over Wi-Fi. [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) runs on a separate host and displays aircraft on its map.
 
 ```text
-1090 MHz antenna → RTL-SDR Blog V3 → P4 USB-A → 5 GHz Wi-Fi → Ultrafeeder
+1090 MHz antenna → RTL-SDR Blog V3 → P4 USB-A → Wi-Fi → Ultrafeeder
                                              Beast over TCP → port 30004
 ```
 
@@ -13,7 +13,7 @@ If the receiver already runs this firmware, skip [first installation](#2-install
 
 ## 1. Prepare Ultrafeeder
 
-Use a stable LAN address for the Docker host. A DHCP reservation works well. This guide uses `192.168.1.50` as an example. Replace it with your host's address throughout. The receiver must be able to reach that address from its **5 GHz Wi-Fi** network.
+Use a stable LAN address for the Docker host. A DHCP reservation works well. This guide uses `192.168.1.50` as an example. Replace it with your host's address throughout. The receiver must be able to reach that address from its **Wi-Fi** network. The radio joins 2.4 GHz or 5 GHz automatically.
 
 ### Existing Ultrafeeder installation
 
@@ -69,14 +69,16 @@ Open `http://192.168.1.50:8080/` or your existing map URL. The map can be empty 
 Install Git, Bash, Bun, Node.js 22.12 or later and Docker. Start Docker. From the root of this repository, run:
 
 ```sh
-./tools/build.sh
+./tools/build.sh          # C5 boards: firmware/build/adsb_p4.bin
+./tools/build.sh c6       # Experimental C6 boards: firmware/build-c6/adsb_p4_ev_c6.bin
+./tools/build.sh eth      # Experimental Ethernet boards: firmware/build-eth/adsb_p4_eth.bin
 ```
 
-The script checks the RTL-SDR driver, builds the web interface and embeds it in the ESP-IDF 5.5.4 application. The build produces `firmware/build/adsb_p4.bin` and the files for wired installation. It does not flash the board or update the C5 Wi-Fi firmware.
+The script checks the RTL-SDR driver, builds the web interface and embeds it in the ESP-IDF 5.5.4 application. It does not flash the board or update coprocessor firmware. Only the C5 build on the ESP32-P4-NANO-WIFI6-DB is supported. The C6 and Ethernet builds are experimental and have no hardware test evidence. See [docs/multi-board-architecture.md](docs/multi-board-architecture.md) for the board matrix and limits.
 
 ### First wired installation
 
-**Do not write `adsb_p4.bin` alone to a factory board.** The factory partition layout differs from this firmware's two application slots. Verify the board revision, 16 MiB flash and ESP-Hosted C5 firmware 2.12.9 before you continue.
+**Do not write `adsb_p4.bin` alone to a factory board.** The factory partition layout differs from this firmware's two application slots. Always write the complete manifest from one profile build. Never mix files from different builds, and never install a different profile's image over the air. Verify the board revision, flash size and ESP-Hosted slave firmware 2.12.9 before you continue.
 
 1. Connect the P4 to your computer with a USB data cable. Identify the P4 serial port.
 2. Back up the entire flash and verify that you can restore it. Stop if you cannot verify the backup.
@@ -97,11 +99,11 @@ Connect the antenna to the Blog V3 and plug the dongle into the board's USB-A po
 1. Join the receiver's `ADSB-P4-XXXX` hotspot with the default password `987654321`. Stay connected even if your phone reports no internet access.
 2. Open <http://192.168.254.1/> if the setup page does not appear.
 3. Enter a device name and a hostname, for example `adsb-p4`. Select **Next**.
-4. Select your **5 GHz** network, enter its password and select **Connect**. The setup hotspot can appear on 2.4 GHz, but the receiver needs 5 GHz for normal operation.
+4. Select your **Wi-Fi** network, enter its password and select **Connect**. The receiver joins 2.4 GHz or 5 GHz automatically. C6 boards have 2.4 GHz only, so a 5 GHz-only network cannot join there. After the station connects, the setup hotspot may move to the station channel or disappear.
 5. Join the selected network on your phone or computer. Open `http://adsb-p4.local/` using the hostname you chose. If `.local` does not resolve, use the receiver's address from your router's DHCP leases.
 6. Select **Confirm network** within **three minutes**. Otherwise the receiver restores the previous settings.
 
-If the receiver cannot join the network, try the setup hotspot again after 30 seconds. Check the network name, password and 5 GHz coverage.
+If the receiver cannot join the network, try the setup hotspot again after 30 seconds. Check the network name and password. On C6 builds, use a 2.4 GHz network.
 
 ## 4. Send messages to Ultrafeeder
 
@@ -126,7 +128,7 @@ Select **Save**. The receiver saves the destination and forwarding state for the
 
 | Symptom | What to check |
 | --- | --- |
-| No 5 GHz networks appear | Check coverage at the antenna site. A 2.4 GHz-only network cannot complete setup. |
+| No networks appear | Check coverage at the antenna site. Enter the name manually for a hidden network. On C6 builds, only 2.4 GHz networks can join. |
 | **Waiting for samples** | Check the USB-A connection, dongle profile and receiver power before changing Docker settings. |
 | Messages stay at zero | Check the antenna, cable and local traffic. A TCP connection cannot supply missing radio data. |
 | **Connecting…** or **Waiting for a connection** | Verify the Docker host IP, published TCP port and firewall. Guest Wi-Fi isolation can block access to LAN devices. |
@@ -142,7 +144,7 @@ Use over-the-air (OTA) updates only after the wired installation with the two-sl
 ./tools/ota.sh HOST
 ```
 
-The script uploads `firmware/build/adsb_p4.bin` and confirms the trial image after the receiver reports the expected image in the new slot and signals readiness. After the restart, check that **Records sent** increases again.
+The script uploads `firmware/build/adsb_p4.bin` by default and confirms the trial image after the receiver reports the expected image in the new slot and signals readiness. For an experimental profile, pass its image explicitly, for example `./tools/ota.sh HOST firmware/build-c6/adsb_p4_ev_c6.bin`. Upload only an image built for the same profile as the running firmware. The receiver rejects other images before it touches flash. After the restart, check that **Records sent** increases again.
 
 ## ESP32-P4 hardware optimizations
 

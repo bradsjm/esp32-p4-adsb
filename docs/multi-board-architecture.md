@@ -244,12 +244,13 @@ Resulting behavior:
 - With no cable or no DHCP server, start the receiver and management
   services without blocking. Report offline and keep retrying through
   the driver.
-- Implement `network_stage()`, `network_join()`, and
-  `network_confirm()` with narrowed Ethernet semantics, so `web.c`
-  keeps one settings flow. Stage validates an identity candidate and
-  rejects Wi-Fi credentials. Join schedules no radio change. Confirm
-  persists the candidate when the request arrives from the current
-  Ethernet address. Apply the hostname on restart.
+- Save identity in one request through `network_save_identity()`
+  (`network/network_eth.h`). Accept exactly one `name` and one
+  `hostname`. Reject credentials, `confirm`, `persist`, duplicates,
+  or extra fields. Confirm from the current verified Ethernet address
+  and persist before the response. Apply the hostname on restart.
+  Do not publish a stage, schedule a reconnect, or keep a pending
+  transaction. `web.c` branches on transport for this endpoint.
 - In recovery mode, use the same Ethernet backend. Without DHCP,
   network recovery is unavailable. Document a DHCP-capable maintenance
   network and wired USB recovery. Do not add static addressing or a
@@ -341,6 +342,25 @@ Known unverified items at design time:
 Promote a configuration from experimental to supported only after
 Step 6 passes on that board revision. Record the board revision, the
 build profile, and the measurements in the release notes.
+
+Software verification record (no device attached):
+
+- All three profiles build in alternating order. Descriptors,
+  manifests, generated pins, and partition offsets match each
+  profile. The C5 artifact path is unchanged.
+- A host harness against the production OTA code rejects mismatched
+  project names before acquisition pause, flash begin, write, boot
+  selection, rollback pause, or slot invalidation.
+- A host harness against the production network code accepts a
+  2.4 GHz association, preserves the saved record after an expired
+  failed join, persists only on confirmation from the new address,
+  and revokes the lease immediately on link loss.
+- Isolated Chromium checks with mocked responses cover the Wi-Fi
+  setup flows and the Ethernet identity flow.
+
+Physical qualification remains pending for every configuration,
+including the new behavior on the current board. No board was
+accessed during software verification.
 
 ## 11. Non-goals and rejected alternatives
 

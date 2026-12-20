@@ -125,6 +125,9 @@ cJSON *diagnostics(const char *path)
     if (!doc) return NULL;
     cJSON_AddStringToObject(doc, "name", net.name);
     cJSON_AddStringToObject(doc, "hostname", net.hostname);
+    cJSON_AddStringToObject(doc, "saved_hostname", net.saved_hostname);
+    cJSON_AddStringToObject(doc, "transport", net.transport);
+    cJSON_AddBoolToObject(doc, "link", net.link);
     cJSON_AddStringToObject(doc, "ssid", net.ssid);
     cJSON_AddStringToObject(doc, "hotspot", net.hotspot);
     cJSON_AddBoolToObject(doc, "ap", net.ap);
@@ -132,7 +135,10 @@ cJSON *diagnostics(const char *path)
     cJSON_AddNumberToObject(doc, "stage", net.stage);
     optional(doc, "ip", net.ip);
     optional(doc, "error", net.error);
-    optional(doc, "c5", net.c5);
+    // The radio target exists only on Wi-Fi builds. The legacy field stays C5-only.
+    optional(doc, "coprocessor_target", net.coprocessor_target);
+    optional(doc, "coprocessor_version", net.c5);
+    optional(doc, "c5", strcmp(net.coprocessor_target, "esp32c5") ? "" : net.c5);
     cJSON_AddNumberToObject(doc, "station_disconnects", net.disconnects);
     cJSON_AddNumberToObject(doc, "station_last_reason", net.reason);
     cJSON_AddNumberToObject(doc, "lease_generation", net.generation);

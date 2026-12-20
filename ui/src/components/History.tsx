@@ -17,7 +17,7 @@ const states:Record<string,string>={
   limit:'The log reached its sequence limit. Archive ADSB.HST and restart with a new file.'
 };
 // Match the service codes in firmware/main/system/health.h.
-const services=['','USB capture','Decoder','Beast sender','WiFi manager','HTTP service','USB disabled','Unsupported SDR','Manual'];
+const services=['','USB capture','Decoder','Beast sender','Network manager','HTTP service','USB disabled','Unsupported SDR','Manual'];
 
 // Keep one horizontal slot per recorded interval, even when a row is damaged.
 type Sample=Record<string,number>;
@@ -35,7 +35,7 @@ function plot(rows:(Sample|null)[]){
   // Scale bars from zero to the highest observed rate.
   const peak=Math.max(...values),width=720/rows.length;
   // Distinguish unavailable records from services sampled without a connection.
-  const bands=[['No reading',rates.map(n=>n===null)],['WiFi offline',rows.map(r=>!!r&&!r.wifi)],
+  const bands=[['No reading',rates.map(n=>n===null)],['Network offline',rows.map(r=>!!r&&!r.wifi)],
     ['Beast off or offline',rows.map(r=>!!r&&!r.feed)],['Restart',rows.map(r=>!!r&&r.uptime_s===r.interval_s)]] as const;
   // Coalesce adjacent marks into readable sequence ranges for nonvisual use.
   const oldest=rows.find(r=>r!==null)!;
@@ -78,8 +78,8 @@ function plot(rows:(Sample|null)[]){
 function record(r:Sample){
     // Group faults rather than logging every frame or USB transfer.
     const events=[r.interval_s===r.uptime_s&&('Restart: '+(services[r.restart]||'reset code '+r.reset)),
-      services[r.health],r.radio===1&&'No SDR',!r.wifi&&'WiFi offline',!r.feed&&'Beast off or offline',
-      r.wifi_disconnects&&r.wifi_disconnects+' WiFi disconnects',r.usb_disconnects&&r.usb_disconnects+' USB disconnects',
+      services[r.health],r.radio===1&&'No SDR',!r.wifi&&'Network offline',!r.feed&&'Beast off or offline',
+      r.wifi_disconnects&&r.wifi_disconnects+' link disconnects',r.usb_disconnects&&r.usb_disconnects+' USB disconnects',
       r.usb_errors&&r.usb_errors+' USB errors',r.overruns&&r.overruns+' overruns',r.gaps&&r.gaps+' gaps',
       r.dropped&&r.dropped+' dropped blocks',r.gain_faults&&r.gain_faults+' gain faults'].filter(Boolean);
     return <div key={r.seq}><strong>#{r.seq} · {stamp(r)}</strong>

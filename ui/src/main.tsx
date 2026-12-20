@@ -1,7 +1,7 @@
 import {render} from 'preact';
 import {signal} from '@preact/signals';
 import {device,offline,notice,poll,busy,type Info} from './api';
-import {SetupWizard,Beast} from './components/SetupWizard';
+import {SetupWizard,Beast,EthernetIdentity} from './components/SetupWizard';
 import {Advanced} from './components/Advanced';
 import {Receiver,Rows,db} from './components/Receiver';
 import {History,Storage} from './components/History';
@@ -23,7 +23,7 @@ window.addEventListener('hashchange',()=>{
 // Separate local receiver health from WiFi availability.
 const conditions={starting:'Starting',waiting:'Waiting for RTL-SDR',running:'Running',degraded:'Degraded',recovering:'Recovering',recovery:'Recovery mode'};
 // Translate service codes into short labels.
-const causes:Record<string,string>={acquisition:'USB capture',decoder:'Decoder',sender:'Beast sender',network:'WiFi manager',http:'HTTP service',usb_disabled:'USB disabled',unsupported:'Unsupported SDR',manual:'Manual'};
+const causes:Record<string,string>={acquisition:'USB capture',decoder:'Decoder',sender:'Beast sender',network:'Network manager',http:'HTTP service',usb_disabled:'USB disabled',unsupported:'Unsupported SDR',manual:'Manual'};
 // Leave unseen events blank.
 function age(seconds:number|null){return seconds===null?null:seconds+' s ago'}
 // Format byte counts without implying unavailable hardware has zero capacity.
@@ -52,7 +52,9 @@ function Overview({d}:{d:Info}){
     {rx&&<Service name="Receiver" to="receiver" icon={radio} value={rx.measured_sps.toLocaleString()+' pairs/s · '+db(rx.gain_tenth_db)}/>}
     {dsp&&<Service name="Decoder" to="decoder" icon={cpu} value={!dsp.available?'Unavailable':dsp.active?'Decoding':'Waiting for samples'}/>}
     {b&&<Service name="Beast output" to="network" icon={send} value={!b.available?'Unavailable':!b.enabled?'Off':b.connected?b.host+':'+b.port:!dsp?.active?'Waiting for samples':'Connecting…'}/>}
-    <Service name="WiFi" to="network" icon={wifi} value={d.ip?d.ssid+' · '+d.ip:'Reconnecting…'}/>
+    {d.transport==='ethernet'
+      ?<Service name="Ethernet" to="network" icon={wifi} value={d.ip??'Waiting for address…'}/>
+      :<Service name="WiFi" to="network" icon={wifi} value={d.ip?d.ssid+' · '+d.ip:'Reconnecting…'}/>}
   </section></>;
 }
 
@@ -64,7 +66,7 @@ function Diagnostics({d,live}:{d:Info;live:Info}){
     <div class="stats"><div>Beast connections<b>{feed?.connections??'N/A'}</b></div><div>Records lost<b>{feed?.lost.toLocaleString()??'N/A'}</b></div><div>Dropped blocks<b>{dsp?.dropped.toLocaleString()??'N/A'}</b></div></div>
     {h&&<details><summary>Health and restarts</summary><Rows values={{'Receiver state':conditions[h.state],...(h.reason&&{'Affected service':causes[h.reason]}),
       'Last restart':h.last_restart_reason?causes[h.last_restart_reason]:null,'Last sample':age(h.sample_age_s),'Last decoded block':age(h.decode_age_s),
-      'Last Beast send':age(h.send_age_s),'Consecutive failures':h.failure_streak,'Automatic restarts':h.automatic_restarts,'WiFi disconnects':d.station_disconnects??null}}/></details>}
+      'Last Beast send':age(h.send_age_s),'Consecutive failures':h.failure_streak,'Automatic restarts':h.automatic_restarts,'Link disconnects':d.station_disconnects??null}}/></details>}
     {rx&&<details><summary>USB capture</summary><Rows values={{Streams:rx.streams,Disconnects:rx.disconnects,Retries:rx.retries,'Sequence gaps':rx.gaps,
         'Short blocks':rx.short_blocks,'Invalid blocks':rx.invalid_blocks,'USB errors':rx.usb_errors,
         Overruns:rx.overruns,'Last error code':rx.last_error}}/></details>}
@@ -73,7 +75,7 @@ function Diagnostics({d,live}:{d:Info;live:Info}){
     {feed&&<details><summary>Beast output</summary><Rows values={{'TCP attempts':feed.attempts,'Records sent':feed.sent.toLocaleString(),
       'Records queued now':feed.queued,'Peak records queued':feed.peak}}/></details>}
   </section>
-  <details class="panel"><summary>Device and memory</summary><Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz','C5 firmware':d.c5,'Station MAC':d.mac,'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'ELF SHA-256':d.elf_sha256}}/>
+  <details class="panel"><summary>Device and memory</summary><Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz',...(d.transport==='ethernet'?{'Ethernet MAC':d.mac}:{'Coprocessor firmware':d.coprocessor_version,'Station MAC':d.mac}),'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'ELF SHA-256':d.elf_sha256}}/>
       <Rows values={{'Free internal memory':memory(d.heap_free),'Minimum free':memory(d.heap_min),'Largest block':memory(d.heap_largest),'Free PSRAM':memory(d.psram_free),'Total PSRAM':memory(d.psram_total),Flash:memory(d.flash)}}/></details>
   {live.history&&<Storage log={live.history}/>}
   <Restart info={live}/></>;
@@ -100,9 +102,13 @@ function Dashboard({live}:{live:Info}){
     <div hidden={current!=='Decoder'}>{dsp?.options?<Advanced decoder={dsp} options={dsp.options} locked={locked}/>:<p>This firmware does not support decoder settings.</p>}</div>
     <div hidden={current!=='Network'}>
       {d.beast&&<Beast feed={d.beast} locked={locked}/>}
-      <section><h2>WiFi</h2><Rows values={{'5 GHz network':d.ssid,Channel:d.channel,Signal:d.rssi===null?null:d.rssi+' dBm','IP address':d.ip}}/>
-        <details><summary>WiFi and device name</summary><p>Changing either name reconnects WiFi.</p>
-          <SetupWizard info={live} finish={home} paused={!!frozen.value}/></details></section>
+      {d.transport==='ethernet'
+        ?<section><h2>Ethernet</h2><Rows values={{Link:d.link?'Connected':'No cable','IP address':d.ip,Hostname:d.hostname}}/>
+          <details><summary>Device name</summary>
+            <EthernetIdentity info={live} locked={locked||!!frozen.value}/></details></section>
+        :<section><h2>Wi-Fi</h2><Rows values={{'Wi-Fi network':d.ssid,Channel:d.channel,Signal:d.rssi===null?null:d.rssi+' dBm','IP address':d.ip}}/>
+          <details><summary>Wi-Fi and device name</summary><p>Changing either name reconnects Wi-Fi.</p>
+            <SetupWizard info={live} finish={home} paused={!!frozen.value}/></details></section>}
     </div>
     {current==='Diagnostics'&&<Diagnostics d={d} live={live}/>}
     {current==='Firmware'&&<FirmwareUpdate info={live}/>}

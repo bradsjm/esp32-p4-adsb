@@ -22,6 +22,7 @@ export function SetupWizard({info,finish,paused}:{info:Info;finish:()=>void;paus
   if(info.stage)return <section><h2>Finish setup</h2><p>{info.ssid} · {info.ip||'Waiting for an address…'}</p>
     <p>Confirm within three minutes to keep these settings.</p>
     <button class="primary" disabled={!info.ip||busy.value} onClick={confirm}>Confirm network</button></section>;
+  if(info.transport==='ethernet')return <EthernetIdentity info={info} locked={!!paused||info.trial}/>;
   return <form onSubmit={async e=>{
     e.preventDefault();
     if(!joining){setWifi(true);return}
@@ -37,9 +38,26 @@ export function SetupWizard({info,finish,paused}:{info:Info;finish:()=>void;paus
       <label>Device name<input name="name" required maxLength={31} defaultValue={info.name}/></label>
       <label>Hostname<input name="hostname" required pattern="[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?" maxLength={31} value={host} onInput={e=>setHost(e.currentTarget.value)}/></label>
     </div>
-    {joining&&<>{!info.configured&&<h2>WiFi</h2>}<WifiPicker initial={info.ssid}/>
+    {joining&&<>{!info.configured&&<h2>Wi-Fi</h2>}<WifiPicker initial={info.ssid}/>
       <p>The connection may close. Join the selected network and open <a href={'http://'+host+'.local/'}>{host}.local</a> within three minutes. If the receiver cannot connect, rejoin {info.hotspot} after 30 seconds.</p></>}
     <footer>{wifi&&<button type="button" onClick={()=>setWifi(false)}>Back</button>}<button class="primary">{joining?'Connect':'Next'}</button></footer>
+  </fieldset></form>;
+}
+
+// Save the device label and hostname over Ethernet in one request.
+export function EthernetIdentity({info,locked}:{info:Info;locked:boolean}){
+  // Edit the persisted values. The active hostname changes only on restart.
+  const current={name:info.name,hostname:info.saved_hostname};
+  const form=useSettings(current,true,locked);
+  const v=form.value;
+  return <form onSubmit={e=>{e.preventDefault();
+    void form.save(()=>saveSettings('/api/settings',{name:v.name,hostname:v.hostname},
+      d=>d.name===v.name&&d.saved_hostname===v.hostname,false));
+  }}><fieldset disabled={form.disabled}>
+    <label>Device name<input required maxLength={31} value={v.name} onInput={e=>form.edit({...v,name:e.currentTarget.value})}/></label>
+    <label>Hostname<input required pattern="[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?" maxLength={31} value={v.hostname} onInput={e=>form.edit({...v,hostname:e.currentTarget.value})}/></label>
+    {info.saved_hostname!==info.hostname&&<p>The saved hostname applies after restart.</p>}
+    {form.actions}
   </fieldset></form>;
 }
 
