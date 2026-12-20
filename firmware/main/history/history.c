@@ -113,7 +113,7 @@ void history_report(cJSON *doc)
 {
     // Recovery intentionally runs without the receiver or SD worker.
     if (boot_recovery()) return;
-    // Keep history optional for clients of older builds.
+    // Publish card status even when recording is unavailable.
     cJSON *out = cJSON_AddObjectToObject(doc, "history");
     if (!out) return;
     portENTER_CRITICAL(&lock);

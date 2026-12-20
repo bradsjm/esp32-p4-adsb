@@ -275,10 +275,9 @@ empty SSID or a missing coprocessor version.
 
 - Wi-Fi builds: `coprocessor_target` from the build-time slave target
   string, nullable `coprocessor_version` from the reported slave
-  firmware, legacy `c5` string on C5 and null on C6, plus channel and
-  RSSI when associated.
+  firmware, plus channel and RSSI when associated.
 - Ethernet builds: Ethernet MAC, link state, hostname, and address.
-  Null coprocessor fields, `c5`, channel, and RSSI. `ap` false and
+  Null coprocessor fields, channel, and RSSI. `ap` false and
   `stage` zero. Do not report Ethernet disconnects as Wi-Fi reason
   codes.
 - Scan rows carry numeric `channel`. The picker shows the observed

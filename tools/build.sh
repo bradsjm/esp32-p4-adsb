@@ -16,7 +16,7 @@ mkdir -p "firmware/$build_dir"
 # Keep the qualified USB driver local to this build, with the qualified V3 live tuner path.
 revision=f24844cf579fab1b74137edc80901f1c502cc478
 driver=firmware/components/esp_rtl_sdr
-# Apply the four driver patches in order before checking older builds.
+# Apply the four driver patches in order.
 patch_dir="$PWD/firmware/patches/esp_rtl_sdr"
 patches=("$patch_dir/0001-live-gain.patch" "$patch_dir/0002-continuous-gain.patch"
          "$patch_dir/0003-live-stream.patch" "$patch_dir/0004-recovery.patch")

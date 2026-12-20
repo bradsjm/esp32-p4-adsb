@@ -117,12 +117,11 @@ static esp_err_t beast_settings(httpd_req_t *req, cJSON *doc)
         return reject(req, 400, "Check the IPv4 address and forwarding setting.");
     next.port = port->valueint;
     next.enabled = cJSON_IsTrue(enable);
-    // Publish only validated settings.
-    // Older clients saved the endpoint but never authorized automatic startup.
+    // Require an explicit choice between temporary and saved settings.
     const cJSON *persist = cJSON_GetObjectItemCaseSensitive(doc, "persist");
-    if (persist && !cJSON_IsBool(persist)) return reject(req, 400, "Use true or false for persist.");
-    esp_err_t err = feed_configure(&next, !persist ? FEED_LEGACY :
-        cJSON_IsTrue(persist) ? FEED_PERSIST : FEED_TEMPORARY);
+    if (!cJSON_IsBool(persist)) return reject(req, 400, "Use true or false for persist.");
+    // Apply the endpoint only after validating the full request.
+    esp_err_t err = feed_configure(&next, cJSON_IsTrue(persist));
     if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Enter the server’s IPv4 address.");
     if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Beast forwarding is unavailable.");
     if (err) return reject(req, 500, "Could not save Beast settings. Check forwarding before restarting.");
@@ -130,7 +129,7 @@ static esp_err_t beast_settings(httpd_req_t *req, cJSON *doc)
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
-// Keep older clients in fixed mode unless they explicitly request automatic tuning.
+// Validate the requested gain mode before changing the tuner.
 static esp_err_t gain_settings(httpd_req_t *req, cJSON *doc)
 {
     if (boot_recovery() || network_status().stage) return reject(req, 409, "Finish network setup first.");
@@ -138,14 +137,14 @@ static esp_err_t gain_settings(httpd_req_t *req, cJSON *doc)
     const cJSON *gain = cJSON_GetObjectItemCaseSensitive(doc, "gain_tenth_db");
     // Never infer a mode from a missing field.
     const cJSON *shadow = cJSON_GetObjectItemCaseSensitive(doc, "shadow_enabled");
-    // The optional flag preserves fixed mode for older clients.
+    // Select automatic tuning independently of monitoring.
     const cJSON *automatic = cJSON_GetObjectItemCaseSensitive(doc, "automatic_enabled");
     if (!cJSON_IsNumber(gain) || gain->valuedouble != gain->valueint || !cJSON_IsBool(shadow) ||
-        (automatic && !cJSON_IsBool(automatic)))
+        !cJSON_IsBool(automatic))
         return reject(req, 400, "Select a fixed gain and measurement mode.");
     // Save only on an explicit request from the dashboard or API.
     const cJSON *persist = cJSON_GetObjectItemCaseSensitive(doc, "persist");
-    if (persist && !cJSON_IsBool(persist)) return reject(req, 400, "Use true or false for persist.");
+    if (!cJSON_IsBool(persist)) return reject(req, 400, "Use true or false for persist.");
     // A successful response confirms the request, not the subsequent stream start.
     const esp_err_t err = acquisition_configure(gain->valueint, cJSON_IsTrue(shadow), cJSON_IsTrue(automatic));
     if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Wait for the tuner to settle. Automatic gain requires an active V3 decoder.");

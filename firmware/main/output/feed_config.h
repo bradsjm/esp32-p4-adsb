@@ -19,5 +19,5 @@ typedef struct {
 esp_err_t feed_config_load(feed_config_t *out);
 // Validate temporary and saved endpoints identically.
 bool feed_config_valid(const feed_config_t *cfg);
-// Save the legacy endpoint and grant or revoke permission to resume.
-esp_err_t feed_config_save(const feed_config_t *cfg, bool resume);
+// Save the endpoint and grant or revoke permission to resume.
+esp_err_t feed_config_save(const feed_config_t *cfg);

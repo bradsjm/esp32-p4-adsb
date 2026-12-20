@@ -4,10 +4,8 @@
 
 // Load the destination and start the sole socket owner.
 void feed_start(void);
-// Keep the original endpoint-only API distinct from temporary and persistent changes.
-typedef enum { FEED_LEGACY, FEED_TEMPORARY, FEED_PERSIST } feed_save_t;
 // Publish the endpoint after any requested storage operation.
-esp_err_t feed_configure(const feed_config_t *next, feed_save_t save);
+esp_err_t feed_configure(const feed_config_t *next, bool persist);
 // Retire a sample clock before the decoder accepts more work.
 void feed_reset(void);
 // Stamp samples with the connected socket or zero during outages.

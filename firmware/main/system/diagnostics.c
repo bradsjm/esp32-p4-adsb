@@ -135,10 +135,9 @@ cJSON *diagnostics(const char *path)
     cJSON_AddNumberToObject(doc, "stage", net.stage);
     optional(doc, "ip", net.ip);
     optional(doc, "error", net.error);
-    // The radio target exists only on Wi-Fi builds. The legacy field stays C5-only.
+    // The radio target exists only on Wi-Fi builds.
     optional(doc, "coprocessor_target", net.coprocessor_target);
     optional(doc, "coprocessor_version", net.c5);
-    optional(doc, "c5", strcmp(net.coprocessor_target, "esp32c5") ? "" : net.c5);
     cJSON_AddNumberToObject(doc, "station_disconnects", net.disconnects);
     cJSON_AddNumberToObject(doc, "station_last_reason", net.reason);
     cJSON_AddNumberToObject(doc, "lease_generation", net.generation);
@@ -179,8 +178,12 @@ cJSON *diagnostics(const char *path)
     optional(receiver, "profile", rx.profile ? rx.profile : "");
     cJSON_AddNumberToObject(receiver, "frequency_hz", RX_HZ);
     cJSON_AddNumberToObject(receiver, "target_sps", RX_SPS);
-    cJSON_AddItemToObject(receiver, "gains_tenth_db", cJSON_CreateIntArray(receiver_gains,
-        sizeof(receiver_gains) / sizeof(receiver_gains[0])));
+    // Never send a receiver snapshot without its supported gain steps.
+    if (!cJSON_AddItemToObjectCS(receiver, "gains_tenth_db", cJSON_CreateIntArray(receiver_gains,
+            sizeof(receiver_gains) / sizeof(receiver_gains[0])))) {
+        cJSON_Delete(doc);
+        return NULL;
+    }
     cJSON_AddNumberToObject(receiver, "requested_tenth_db", rx.requested_tenth_db);
     cJSON_AddBoolToObject(receiver, "shadow_enabled", rx.shadow_enabled);
     cJSON_AddBoolToObject(receiver, "automatic_enabled", rx.automatic_enabled);

@@ -17,7 +17,7 @@ const choices=[
 // Accept only a decoder with an available settings report.
 type Props={
   // Read processing and loss information from the same poll.
-  decoder:NonNullable<NonNullable<Info['receiver']>['decoder']>;
+  decoder:Info['receiver']['decoder'];
   // Keep drafts independent of the active values.
   options:DecoderOptions;
   // Block submissions during trial and recovery.
@@ -73,8 +73,8 @@ export function Advanced({decoder,options:o,locked}:Props){
   </section>
   <form onSubmit={e=>{e.preventDefault();void save(()=>saveSettings('/api/decoder',{mask},d=>{
     // Counts remain hidden until the worker acknowledges the verified request.
-    const next=d.receiver?.decoder?.options;
-    return next?.requested===mask&&next.saved===mask;
+    const next=d.receiver.decoder.options;
+    return next.requested===mask&&next.saved===mask;
   }))}}><fieldset disabled={disabled}>
     <div class="pair"><h2>Decoder options</h2><button type="button" onClick={()=>edit(0)} disabled={!mask}>Turn all off</button></div>
     {group(0)}

@@ -10,7 +10,7 @@
 // Default TCP port used while no endpoint has been saved.
 #define FEED_CONFIG_DEFAULT_PORT 30004
 
-// Preserve the legacy endpoint format so rollback can still load the address.
+// Store the endpoint independently of startup permission.
 typedef struct {
     // Canonical dotted-decimal IPv4 address, zero-filled after its terminator.
     char host[16];
@@ -74,9 +74,9 @@ esp_err_t feed_config_load(feed_config_t *out)
     err = nvs_get_blob(h, FEED_CONFIG_NVS_KEY, &stored, &size);
     // A missing, mismatched or unreadable grant never enables forwarding.
     stored_endpoint_t grant = {0};
-    // Read the grant independently of the legacy endpoint size.
+    // Read the grant independently of the endpoint size.
     size_t length = sizeof(grant);
-    // A missing grant is a normal legacy configuration. Other read errors are unknown.
+    // Disabled forwarding has no grant. Other read errors are unknown.
     const esp_err_t permission = !err ? nvs_get_blob(h, FEED_START_KEY, &grant, &length) : ESP_ERR_NVS_NOT_FOUND;
     nvs_close(h);
     if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
@@ -103,7 +103,7 @@ bool feed_config_valid(const feed_config_t *cfg)
     return cfg && endpoint_valid(cfg->host, sizeof(cfg->host), cfg->port, cfg->enabled);
 }
 
-esp_err_t feed_config_save(const feed_config_t *cfg, bool resume)
+esp_err_t feed_config_save(const feed_config_t *cfg)
 {
     if (!feed_config_valid(cfg)) return ESP_ERR_INVALID_ARG;
     // Build a zeroed record so only the endpoint reaches NVS.
@@ -120,7 +120,7 @@ esp_err_t feed_config_save(const feed_config_t *cfg, bool resume)
     else if (!err) err = nvs_commit(h);
     if (!err) err = nvs_set_blob(h, FEED_CONFIG_NVS_KEY, &stored, sizeof(stored));
     if (!err) err = nvs_commit(h);
-    if (!err && resume && cfg->enabled) {
+    if (!err && cfg->enabled) {
         err = nvs_set_blob(h, FEED_START_KEY, &stored, sizeof(stored));
         if (!err) err = nvs_commit(h);
     }

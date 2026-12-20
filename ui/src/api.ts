@@ -2,13 +2,13 @@ import {signal} from '@preact/signals';
 
 // Shape of GET /api/info. Nullable measurements are unavailable.
 export interface Info {
-  // Older builds and recovery omit SD history.
+  // Recovery omits SD history.
   history?:{state:string; first:number; last:number; invalid:number};
   // Identify restarts independently of the firmware version.
   boot_id?:number;
   // Count station disconnects separately from TCP retries.
   station_disconnects?:number;
-  // Older firmware omits the supervisor report.
+  // Report supervisor state when the snapshot is available.
   health?:{
     // Describe the local pipeline independently of WiFi availability.
     state:'starting'|'waiting'|'running'|'degraded'|'recovering'|'recovery';
@@ -19,12 +19,12 @@ export interface Info {
     // Leave unseen events blank.
     sample_age_s:number|null; decode_age_s:number|null; send_age_s:number|null;
   };
-  // Missing fields identify older firmware. Null indicates an unknown startup state.
-  saved_gain?:{gain_tenth_db:number;shadow_enabled:boolean;automatic_enabled:boolean}|null;
-  // Older firmware has no outbound Beast client.
+  // Null indicates an unknown startup state.
+  saved_gain:{gain_tenth_db:number;shadow_enabled:boolean;automatic_enabled:boolean}|null;
+  // Report the outbound Beast client when available.
   beast?:{
     // Keep startup permission bound to the saved address and port.
-    saved?:{host:string;port:number;enabled:boolean}|null;
+    saved:{host:string;port:number;enabled:boolean}|null;
     // Current destination and requested forwarding state.
     host:string; port:number; enabled:boolean;
     // Separate local availability from a live socket.
@@ -32,14 +32,14 @@ export interface Info {
     // Count records, connection attempts and queue occupancy since boot.
     sent:number; lost:number; attempts:number; connections:number; queued:number; peak:number;
   };
-  // Management-only firmware has no receiver snapshot.
-  receiver?:{
-    // Boot-only control fields are absent on earlier firmware.
-    // Earlier receivers only support the two initial trial settings.
-    gains_tenth_db?:number[];
-    requested_tenth_db?:number; shadow_enabled?:boolean;
-    // The adaptive controller is absent on previous releases.
-    automatic_enabled?:boolean; automatic_available?:boolean;
+  // Report receiver state even when the radio is absent.
+  receiver:{
+    // List supported tuner steps in tenths of a decibel.
+    gains_tenth_db:number[];
+    // Separate the requested gain and monitoring mode from live readings.
+    requested_tenth_db:number; shadow_enabled:boolean;
+    // Distinguish the selected mode from hardware availability.
+    automatic_enabled:boolean; automatic_available:boolean;
     // Report controller activity only while automatic mode is selected.
     automatic?:{
       // Compare the accepted gain with the current trial.
@@ -47,17 +47,17 @@ export interface Info {
       // Count changes since enabling automatic mode.
       trials:number; reversions:number; last_pause_ms:number;
     };
-    // Earlier firmware reports acquisition only.
-    decoder?:{
-      // Optional for devices running firmware without Advanced settings.
-      options?:DecoderOptions;
+    // Include decoder statistics in the receiver snapshot.
+    decoder:{
+      // Track requested, saved and active settings.
+      options:DecoderOptions;
       // Activity requires processed samples, not a validated frame.
       available:boolean; active:boolean;
       // Count work and messages since boot.
       blocks:number; dropped:number; queue_peak:number; frames:number; df17_18:number;
       // Wait for the first 256 blocks before reporting a mean.
       mean_us:number|null; peak_us:number;
-      // Older builds omit shadow mode. A gap invalidates the last estimate.
+      // A gap invalidates the last estimate.
       shadow?:{
         // The recommendation never changes the actual tuner setting.
         recommended_tenth_db:number|null; reason:'hold'|'quiet'|'noisy'|'loud'|'severe';
@@ -87,7 +87,7 @@ export interface Info {
   name:string; hostname:string; saved_hostname:string; ssid:string; hotspot:string; ap:boolean;
   transport:'wifi'|'ethernet'; link:boolean;
   configured:boolean; stage:number; ip:string|null; error:string|null;
-  c5:string|null; coprocessor_target:string|null; coprocessor_version:string|null;
+  coprocessor_target:string|null; coprocessor_version:string|null;
   channel:number|null; rssi:number|null; uptime_s:number;
   heap_free:number; heap_min:number; heap_largest:number; psram_free:number; psram_total:number;
   revision:number; cpu_mhz:number; reset_reason:number; flash:number|null; mac:string|null;

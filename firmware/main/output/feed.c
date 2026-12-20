@@ -319,19 +319,17 @@ static void sender(void *arg)
 }
 
 // Persist before making a new destination visible to the socket owner.
-esp_err_t feed_configure(const feed_config_t *next, feed_save_t save)
+esp_err_t feed_configure(const feed_config_t *next, bool persist)
 {
     if (!available) return ESP_ERR_INVALID_STATE;
     if (!feed_config_valid(next)) return ESP_ERR_INVALID_ARG;
-    // Keep temporary changes out of NVS and never grant startup to a legacy request.
+    // Keep temporary changes out of NVS.
     esp_err_t err = ESP_OK;
-    if (save != FEED_TEMPORARY) {
-        err = feed_config_save(next, save == FEED_PERSIST);
+    if (persist) {
+        err = feed_config_save(next);
         saved_known = !err;
-        if (!err) {
-            saved = *next;
-            saved.enabled = save == FEED_PERSIST && next->enabled;
-        } else if (next->enabled) return err;
+        if (!err) saved = *next;
+        else if (next->enabled) return err;
     }
     // Stop the live stream on a valid disable request even if the save failed.
     portENTER_CRITICAL(&lock);

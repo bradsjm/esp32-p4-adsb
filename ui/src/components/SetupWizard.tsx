@@ -67,7 +67,7 @@ export function Beast({feed,locked}:{feed:NonNullable<Info['beast']>;locked:bool
   const current={host:feed.host,port:String(feed.port),enabled:feed.enabled};
   // Keep edits to the port as text until native numeric validation passes.
   const form=useSettings(current,feed.saved?.host===feed.host&&feed.saved.port===feed.port&&feed.saved.enabled===feed.enabled,
-    locked||!feed.available||feed.saved===undefined);
+    locked||!feed.available);
   // Preserve incomplete input across polls and route changes.
   const v=form.value;
   // Identify connection issues separately from configuration errors.
@@ -91,7 +91,6 @@ export function Beast({feed,locked}:{feed:NonNullable<Info['beast']>;locked:bool
     }));
   }}><fieldset disabled={form.disabled}>
     <div class="pair"><h2>Beast output</h2>{status&&<span>{status}</span>}</div>
-    {feed.saved===undefined&&<p>Update the firmware to save Beast settings.</p>}
     <div class="fields"><label>Server IPv4 address<input name="host" inputMode="decimal" aria-invalid={checked&&!valid} aria-describedby={checked&&!valid?'host-error':undefined} onBlur={()=>check(true)}
       value={v.host} onInput={e=>form.edit({...v,host:e.currentTarget.value.trim()})}/>
       {checked&&!valid&&<small id="host-error" role="alert">Enter the server's IPv4 address without leading zeros.</small>}</label>

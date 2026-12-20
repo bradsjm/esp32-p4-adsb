@@ -39,19 +39,19 @@ function Service({to,icon,name,value}:{to:string;icon:string;name:string;value:s
 // Lead with observed traffic, not since-boot totals or experimental candidates.
 function Overview({d}:{d:Info}){
   // Show a missing observation differently from a quiet interval.
-  const rx=d.receiver,dsp=rx?.decoder,s=dsp?.shadow,b=d.beast;
-  return <><section><div class="pair"><h2>Reception now</h2>{rx&&<span>{states[rx.state]}</span>}</div>
+  const rx=d.receiver,dsp=rx.decoder,s=dsp.shadow,b=d.beast;
+  return <><section><div class="pair"><h2>Reception now</h2><span>{states[rx.state]}</span></div>
     {s?<><div class="stats live"><div>Messages<b>{s.messages_s.toFixed(1)} <small>/s</small></b>Mode S</div>
       <div>Positions<b>{s.positions_s.toFixed(1)} <small>/s</small></b>DF17 airborne</div>
       <div>Aircraft<b>{s.aircraft_minute??'N/A'}</b>Last full minute</div></div>
       <small>Rates cover {s.seconds.toFixed(1)} seconds. Aircraft count requires at least two messages per aircraft.</small></>:
-      <p>{!rx?'Receiver data unavailable.':!rx.shadow_enabled?'Enable monitoring in Receiver for live rates.':'Waiting for continuous samples.'}</p>}
+      <p>{!rx.shadow_enabled?'Enable monitoring in Receiver for live rates.':'Waiting for continuous samples.'}</p>}
   </section>
   {d.history&&<History log={d.history}/>}
   <section><h2>Services</h2>
-    {rx&&<Service name="Receiver" to="receiver" icon={radio} value={rx.measured_sps.toLocaleString()+' pairs/s · '+db(rx.gain_tenth_db)}/>}
-    {dsp&&<Service name="Decoder" to="decoder" icon={cpu} value={!dsp.available?'Unavailable':dsp.active?'Decoding':'Waiting for samples'}/>}
-    {b&&<Service name="Beast output" to="network" icon={send} value={!b.available?'Unavailable':!b.enabled?'Off':b.connected?b.host+':'+b.port:!dsp?.active?'Waiting for samples':'Connecting…'}/>}
+    <Service name="Receiver" to="receiver" icon={radio} value={rx.measured_sps.toLocaleString()+' pairs/s · '+db(rx.gain_tenth_db)}/>
+    <Service name="Decoder" to="decoder" icon={cpu} value={!dsp.available?'Unavailable':dsp.active?'Decoding':'Waiting for samples'}/>
+    {b&&<Service name="Beast output" to="network" icon={send} value={!b.available?'Unavailable':!b.enabled?'Off':b.connected?b.host+':'+b.port:!dsp.active?'Waiting for samples':'Connecting…'}/>}
     {d.transport==='ethernet'
       ?<Service name="Ethernet" to="network" icon={wifi} value={d.ip??'Waiting for address…'}/>
       :<Service name="WiFi" to="network" icon={wifi} value={d.ip?d.ssid+' · '+d.ip:'Reconnecting…'}/>}
@@ -60,18 +60,18 @@ function Overview({d}:{d:Info}){
 
 // Separate interval history and service health from cumulative fault counts.
 function Diagnostics({d,live}:{d:Info;live:Info}){
-  // A management-only rollback can omit any hardware service.
-  const h=d.health,rx=d.receiver,dsp=rx?.decoder,feed=d.beast;
+  // Read counters from one diagnostics snapshot.
+  const h=d.health,rx=d.receiver,dsp=rx.decoder,feed=d.beast;
   return <><section><div class="pair"><h2>Since restart</h2><span>{Math.floor(d.uptime_s/3600)} h {Math.floor(d.uptime_s/60)%60} min</span></div>
-    <div class="stats"><div>Beast connections<b>{feed?.connections??'N/A'}</b></div><div>Records lost<b>{feed?.lost.toLocaleString()??'N/A'}</b></div><div>Dropped blocks<b>{dsp?.dropped.toLocaleString()??'N/A'}</b></div></div>
+    <div class="stats"><div>Beast connections<b>{feed?.connections??'N/A'}</b></div><div>Records lost<b>{feed?.lost.toLocaleString()??'N/A'}</b></div><div>Dropped blocks<b>{dsp.dropped.toLocaleString()}</b></div></div>
     {h&&<details><summary>Health and restarts</summary><Rows values={{'Receiver state':conditions[h.state],...(h.reason&&{'Affected service':causes[h.reason]}),
       'Last restart':h.last_restart_reason?causes[h.last_restart_reason]:null,'Last sample':age(h.sample_age_s),'Last decoded block':age(h.decode_age_s),
       'Last Beast send':age(h.send_age_s),'Consecutive failures':h.failure_streak,'Automatic restarts':h.automatic_restarts,'Link disconnects':d.station_disconnects??null}}/></details>}
-    {rx&&<details><summary>USB capture</summary><Rows values={{Streams:rx.streams,Disconnects:rx.disconnects,Retries:rx.retries,'Sequence gaps':rx.gaps,
+    <details><summary>USB capture</summary><Rows values={{Streams:rx.streams,Disconnects:rx.disconnects,Retries:rx.retries,'Sequence gaps':rx.gaps,
         'Short blocks':rx.short_blocks,'Invalid blocks':rx.invalid_blocks,'USB errors':rx.usb_errors,
-        Overruns:rx.overruns,'Last error code':rx.last_error}}/></details>}
-    {dsp&&<details><summary>Decoder</summary><Rows values={{'DF17/18 frames':dsp.df17_18.toLocaleString(),'Mode S frames':dsp.frames.toLocaleString(),
-      'Decoded blocks':dsp.blocks.toLocaleString(),'Peak queue depth':dsp.queue_peak,'Mean per block':dsp.mean_us===null?null:dsp.mean_us+' µs','Peak per block':dsp.blocks?dsp.peak_us+' µs':null}}/></details>}
+        Overruns:rx.overruns,'Last error code':rx.last_error}}/></details>
+    <details><summary>Decoder</summary><Rows values={{'DF17/18 frames':dsp.df17_18.toLocaleString(),'Mode S frames':dsp.frames.toLocaleString(),
+      'Decoded blocks':dsp.blocks.toLocaleString(),'Peak queue depth':dsp.queue_peak,'Mean per block':dsp.mean_us===null?null:dsp.mean_us+' µs','Peak per block':dsp.blocks?dsp.peak_us+' µs':null}}/></details>
     {feed&&<details><summary>Beast output</summary><Rows values={{'TCP attempts':feed.attempts,'Records sent':feed.sent.toLocaleString(),
       'Records queued now':feed.queued,'Peak records queued':feed.peak}}/></details>}
   </section>
@@ -84,7 +84,7 @@ function Diagnostics({d,live}:{d:Info;live:Info}){
 // Preserve setting drafts across routes. Remount them on device reboot or setup.
 function Dashboard({live}:{live:Info}){
   // Freeze displayed readings only. Always enforce current firmware locks.
-  const d=frozen.value??live,rx=d.receiver,dsp=rx?.decoder,h=d.health;
+  const d=frozen.value??live,rx=d.receiver,dsp=rx.decoder,h=d.health;
   // Paused readings cannot be used to overwrite newer settings.
   const locked=live.trial||live.health?.state==='recovery'||!!frozen.value;
   // Keep controls mounted while switching views, without fetching hidden history.
@@ -93,13 +93,12 @@ function Dashboard({live}:{live:Info}){
     {h&&h.state!=='running'&&current!=='Diagnostics'&&<a class="warning" href="#/diagnostics">{conditions[h.state]}{h.reason?' · '+causes[h.reason]:''}</a>}
     {current==='Overview'&&<Overview d={d}/>}
     <div hidden={current!=='Receiver'}>
-      {rx?<>{rx.requested_tenth_db!==undefined&&<Receiver rx={rx} saved={d.saved_gain} locked={locked}/>}
+      <Receiver rx={rx} saved={d.saved_gain} locked={locked}/>
         <details class="panel"><summary>Radio details <small>{states[rx.state]}</small></summary>
           <Rows values={{'USB device':rx.present?'Attached':'Not detected',Profile:rx.profile==='blog_v3_r820t2'?'Blog V3 (R820T2)':rx.profile,
-            Frequency:rx.frequency_hz/1e6+' MHz','Sample rate':rx.measured_sps.toLocaleString()+' pairs/s','Target rate':rx.target_sps.toLocaleString()+' pairs/s'}}/></details></>:
-        <p>This firmware does not report receiver data.</p>}
+            Frequency:rx.frequency_hz/1e6+' MHz','Sample rate':rx.measured_sps.toLocaleString()+' pairs/s','Target rate':rx.target_sps.toLocaleString()+' pairs/s'}}/></details>
     </div>
-    <div hidden={current!=='Decoder'}>{dsp?.options?<Advanced decoder={dsp} options={dsp.options} locked={locked}/>:<p>This firmware does not support decoder settings.</p>}</div>
+    <div hidden={current!=='Decoder'}><Advanced decoder={dsp} options={dsp.options} locked={locked}/></div>
     <div hidden={current!=='Network'}>
       {d.beast&&<Beast feed={d.beast} locked={locked}/>}
       {d.transport==='ethernet'
