@@ -1,4 +1,4 @@
-// Match the CSV header in firmware/main/history.c so field names stay unchanged.
+// Match the CSV header in firmware/main/history/history.c so field names stay unchanged.
 const header='seq,utc_s,boot_id,uptime_s,interval_s,reset,restart,radio,health,wifi,feed,rssi_dbm,gain_tenth_db,sps,mean_us,peak_us,blocks,frames,df17_18,dropped,gaps,usb_errors,overruns,usb_disconnects,wifi_disconnects,connections,sent,lost,gain_changes,gain_faults,heap_min';
 // Keep the firmware column order for positional parsing.
 const columns=header.split(',');

@@ -1,9 +1,15 @@
-idf_component_register(SRCS "app_main.c" "acquisition.c" "adaptive.c" "decoder.c" "decoder_options.c" "shadow.c" "../../components/autogain/autogain.c" "modes.c" "beast.c" "feed.c" "feed_config.c" "network.c" "settings.c" "pd_net_dns.c"
-                       "history.c" "history_disk.c" "history_sample.c"
-                       "web.c" "diagnostics.c" "ota.c" "boot_policy.c" "health.c" "crash.c"
-                       EMBED_FILES "/ui/index.html.gz"
-                       EMBED_TXTFILES "recovery.html"
-                       INCLUDE_DIRS "." "../../components/autogain")
+idf_component_register(
+    SRCS "app_main.c"
+        "receiver/acquisition.c" "receiver/adaptive.c" "receiver/shadow.c" "receiver/autogain.c"
+        "decoder/decoder.c" "decoder/decoder_options.c" "decoder/modes.c"
+        "output/beast.c" "output/feed.c" "output/feed_config.c"
+        "network/network.c" "network/pd_net_dns.c"
+        "history/history.c" "history/history_disk.c" "history/history_sample.c"
+        "web/web.c" "web/ota.c"
+        "system/settings.c" "system/diagnostics.c" "system/boot_policy.c" "system/health.c" "system/crash.c"
+    EMBED_FILES "/ui/index.html.gz"
+    EMBED_TXTFILES "web/recovery.html"
+    INCLUDE_DIRS "receiver" "decoder" "output" "network" "history" "web" "system")
 
 # Tag each IDF backtrace with its CPU without replacing the panic handler.
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panic_print_backtrace")

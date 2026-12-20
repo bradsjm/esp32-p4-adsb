@@ -11,6 +11,6 @@ if(ADSB_PROFILE)
     idf_component_get_property(kernel freertos COMPONENT_LIB)
     idf_component_get_property(app main COMPONENT_LIB)
     set_property(SOURCE "$ENV{IDF_PATH}/components/freertos/FreeRTOS-Kernel/tasks.c"
-        TARGET_DIRECTORY ${kernel} APPEND PROPERTY COMPILE_OPTIONS "-include${CMAKE_CURRENT_SOURCE_DIR}/main/profile.h")
+        TARGET_DIRECTORY ${kernel} APPEND PROPERTY COMPILE_OPTIONS "-include${CMAKE_CURRENT_SOURCE_DIR}/main/system/profile.h")
     target_compile_definitions(${app} PRIVATE ADSB_PROFILE=1)
 endif()

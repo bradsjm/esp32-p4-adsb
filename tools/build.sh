@@ -4,7 +4,10 @@ cd "$(dirname "$0")/.."
 # Keep the qualified USB driver local to this build, with the qualified V3 live tuner path.
 revision=f24844cf579fab1b74137edc80901f1c502cc478
 driver=firmware/components/esp_rtl_sdr
-patches=("$PWD/experiments/live-gain/v099.patch" "$PWD/components/autogain/continuous-v099.patch" "$PWD/firmware/live-stream.patch" "$PWD/firmware/recovery.patch")
+# Apply the four driver patches in order before checking older builds.
+patch_dir="$PWD/firmware/patches/esp_rtl_sdr"
+patches=("$patch_dir/0001-live-gain.patch" "$patch_dir/0002-continuous-gain.patch"
+         "$patch_dir/0003-live-stream.patch" "$patch_dir/0004-recovery.patch")
 if [[ ! -e $driver ]]; then
   mkdir -p firmware/components
   tmp=$(mktemp -d firmware/components/.rtl.XXXXXXXX)
@@ -31,7 +34,7 @@ if ! verify diff --quiet; then
   for patch in "${patches[@]:0:3}"; do GIT_INDEX_FILE="$index.old" git -C "$driver" apply --cached "$patch"; done
   if ! GIT_INDEX_FILE="$index.old" git -C "$driver" diff --quiet; then
     GIT_INDEX_FILE="$index.old" git -C "$driver" read-tree HEAD
-    GIT_INDEX_FILE="$index.old" git -C "$driver" apply --cached "$PWD/firmware/rtl2832.patch"
+    GIT_INDEX_FILE="$index.old" git -C "$driver" apply --cached "$patch_dir/legacy/rtl2832.patch"
     GIT_INDEX_FILE="$index.old" git -C "$driver" diff --quiet || { echo "Unexpected RTL-SDR checkout in $driver" >&2; exit 1; }
   fi
   verify checkout-index -f include/esp_rtl_sdr.h src/esp_rtl_sdr.cpp
@@ -41,4 +44,4 @@ rm -rf -- "$tmp"
 trap - EXIT
 (cd ui && bun install --frozen-lockfile && bun run build)
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e IDF_COMPONENT_CHECK_NEW_VERSION=0 -e IDF_TARGET=esp32p4 \
-  -v "$PWD/components/autogain:/components/autogain:ro" -v "$PWD/firmware:/project" -v "$PWD/ui/dist:/ui:ro" -w /project espressif/idf:v5.5.4 idf.py -DADSB_PROFILE="${ADSB_PROFILE:-OFF}" build
+  -v "$PWD/firmware:/project" -v "$PWD/ui/dist:/ui:ro" -w /project espressif/idf:v5.5.4 idf.py -DADSB_PROFILE="${ADSB_PROFILE:-OFF}" build

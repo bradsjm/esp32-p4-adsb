@@ -16,7 +16,7 @@ const states:Record<string,string>={
   write:'Recording stopped because the card did not save the record. Check the card and restart.',
   limit:'The log reached its sequence limit. Archive ADSB.HST and restart with a new file.'
 };
-// Match the service codes in firmware/main/health.h.
+// Match the service codes in firmware/main/system/health.h.
 const services=['','USB capture','Decoder','Beast sender','WiFi manager','HTTP service','USB disabled','Unsupported SDR','Manual'];
 
 // Keep one horizontal slot per recorded interval, even when a row is damaged.

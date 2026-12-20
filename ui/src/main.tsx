@@ -1,12 +1,12 @@
 import {render} from 'preact';
 import {signal} from '@preact/signals';
 import {device,offline,notice,poll,busy,type Info} from './api';
-import {SetupWizard,Beast} from './parts/SetupWizard';
-import {Advanced} from './parts/Advanced';
-import {Receiver,Rows,db} from './parts/Receiver';
-import {History,Storage} from './parts/History';
-import {FirmwareUpdate,Restart} from './parts/FirmwareUpdate';
-import {Icon} from './parts/Icon';
+import {SetupWizard,Beast} from './components/SetupWizard';
+import {Advanced} from './components/Advanced';
+import {Receiver,Rows,db} from './components/Receiver';
+import {History,Storage} from './components/History';
+import {FirmwareUpdate,Restart} from './components/FirmwareUpdate';
+import {Icon} from './components/Icon';
 import {activity,cpu,wifi,upload,radio,history,send,chev,pause} from './icons';
 import '../style.css';
 
