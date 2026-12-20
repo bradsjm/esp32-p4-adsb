@@ -84,15 +84,14 @@ static void identify(const settings_t *cfg)
     state.channel = 0;
 }
 
-// Restore setup access even when the proposed network uses a different band.
+// Restore setup access on the startup channel. Association may move the shared radio later.
 static esp_err_t setup_ap(void)
 {
     if (state.ap) return ESP_OK;
-    // Keep saved retries on 5 GHz even while the recovery hotspot runs.
-    hotspot.ap.channel = state.configured ? 36 : 1;
-    // First use can advertise on 2.4 GHz while scanning both bands.
-    esp_err_t err = esp_wifi_set_band_mode(state.configured ? WIFI_BAND_MODE_5G_ONLY : WIFI_BAND_MODE_AUTO);
-    if (!err) err = esp_wifi_set_mode(WIFI_MODE_APSTA);
+    // Request channel 1. APSTA may follow the station to another channel.
+    hotspot.ap.channel = 1;
+    // The station band stays automatic. Do not force a band here.
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
     if (!err) err = esp_wifi_set_config(WIFI_IF_AP, &hotspot);
     if (!err) {
         state.ap = true;
@@ -121,7 +120,10 @@ static esp_err_t connect_to(const settings_t *cfg)
     if (!err) err = esp_netif_set_hostname(sta, cfg->hostname);
     if (!err) err = mdns_hostname_set(cfg->hostname);
     if (!err) err = esp_wifi_start();
-    if (!err && *cfg->wifi_ssid) err = esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY);
+#if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+    // Select the band automatically, including the first setup session.
+    if (!err) err = esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
+#endif
     if (!err && *cfg->wifi_ssid) err = esp_wifi_connect();
     started = offline = esp_timer_get_time();
     retry_at = started + 1000000;
@@ -137,7 +139,7 @@ static bool refresh(void)
     // The station must have a usable DHCP lease on the requested SSID.
     esp_netif_ip_info_t address;
     if (!leased || esp_netif_get_ip_info(sta, &address) || !address.ip.addr ||
-        esp_wifi_sta_get_ap_info(&link) || link.primary <= 14 || strcmp((char *)link.ssid, state.ssid)) {
+        esp_wifi_sta_get_ap_info(&link) || strcmp((char *)link.ssid, state.ssid)) {
         state.channel = 0;
         state.ip[0] = 0;
         return false;
@@ -173,7 +175,7 @@ static void tick(int64_t now)
     verified = online && !state.stage ? token : 0;
     if (state.stage) {
         if (now < expires && (online || now - started < 30000000)) return;
-        strcpy(state.error, online ? "Confirmation expired. Previous settings restored." : "No 5 GHz connection. Check the network and password.");
+        strcpy(state.error, online ? "Confirmation expired. Previous settings restored." : "No connection. Check the network and password.");
         state.stage = 0;
         memset(&candidate, 0, sizeof(candidate));
         restoring = true;
@@ -187,10 +189,9 @@ static void tick(int64_t now)
             if (esp_wifi_set_mode(WIFI_MODE_STA)) { defer_mode(now); return; }
             pd_net_dns_stop();
             state.ap = false;
-            if (esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY)) {
-                restoring = true;
-                defer_mode(now);
-            } else { mode_retry = 0; mode_delay = 1; }
+            // The automatic band selection from connect_to() stays in effect.
+            mode_retry = 0;
+            mode_delay = 1;
         }
     } else {
         if ((reopen || (state.configured && offline && now - offline >= 60000000)) && !state.ap && now >= mode_retry) {

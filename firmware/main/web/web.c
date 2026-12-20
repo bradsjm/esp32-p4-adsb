@@ -66,14 +66,15 @@ static esp_err_t get(httpd_req_t *req)
     }
     // Match the Panda WiFi picker response.
     cJSON *doc = cJSON_CreateObject();
-    // Only list networks the 5 GHz station can join.
+    // List every visible network. The radio selects the band.
     cJSON *list = cJSON_AddArrayToObject(doc, "networks");
     // Preserve the signal order from the driver.
     for (unsigned i = 0; i < count; i++) {
-        if (records[i].primary <= 14 || !records[i].ssid[0]) continue;
+        if (!records[i].ssid[0]) continue;
         // One row per visible access point.
         cJSON *item = cJSON_CreateObject();
         cJSON_AddStringToObject(item, "ssid", (char *)records[i].ssid);
+        cJSON_AddNumberToObject(item, "channel", records[i].primary);
         cJSON_AddNumberToObject(item, "rssi", records[i].rssi);
         cJSON_AddBoolToObject(item, "secure", records[i].authmode != WIFI_AUTH_OPEN);
         cJSON_AddItemToArray(list, item);
