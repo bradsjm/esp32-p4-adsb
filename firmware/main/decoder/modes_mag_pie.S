@@ -14,6 +14,8 @@
     .byte 3
 
     .section .text.modes_mag_pie, "ax"
+    .option push
+    .option norvc
     .global modes_mag_pie
     .type modes_mag_pie, @function
     .balign 4
@@ -79,3 +81,4 @@ modes_mag_pie:
     esp.vst.128.ip  q2, a3, 16
     ret
     .size modes_mag_pie, .-modes_mag_pie
+    .option pop

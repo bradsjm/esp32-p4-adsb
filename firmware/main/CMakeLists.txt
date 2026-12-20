@@ -1,12 +1,19 @@
+set(MAIN_SRCS
+    "app_main.c"
+    "receiver/acquisition.c" "receiver/adaptive.c" "receiver/shadow.c" "receiver/autogain.c"
+    "decoder/decoder.c" "decoder/decoder_options.c" "decoder/modes.c"
+    "output/beast.c" "output/feed.c" "output/feed_config.c"
+    "network/network.c" "network/pd_net_dns.c"
+    "history/history.c" "history/history_disk.c" "history/history_sample.c"
+    "web/web.c" "web/ota.c"
+    "system/settings.c" "system/diagnostics.c" "system/boot_policy.c" "system/health.c" "system/crash.c")
+
+if(CONFIG_IDF_TARGET_ESP32P4)
+    list(APPEND MAIN_SRCS "decoder/modes_mag_pie.S")
+endif()
+
 idf_component_register(
-    SRCS "app_main.c"
-        "receiver/acquisition.c" "receiver/adaptive.c" "receiver/shadow.c" "receiver/autogain.c"
-        "decoder/decoder.c" "decoder/decoder_options.c" "decoder/modes.c" "decoder/modes_mag_pie.S"
-        "output/beast.c" "output/feed.c" "output/feed_config.c"
-        "network/network.c" "network/pd_net_dns.c"
-        "history/history.c" "history/history_disk.c" "history/history_sample.c"
-        "web/web.c" "web/ota.c"
-        "system/settings.c" "system/diagnostics.c" "system/boot_policy.c" "system/health.c" "system/crash.c"
+    SRCS ${MAIN_SRCS}
     EMBED_FILES "/ui/index.html.gz"
     EMBED_TXTFILES "web/recovery.html"
     INCLUDE_DIRS "receiver" "decoder" "output" "network" "history" "web" "system")
