@@ -9,7 +9,7 @@ set(MAIN_SRCS
     "system/settings.c" "system/diagnostics.c" "system/boot_policy.c" "system/health.c" "system/crash.c")
 
 if(CONFIG_IDF_TARGET_ESP32P4)
-    list(APPEND MAIN_SRCS "decoder/modes_mag_pie.S" "decoder/modes_scan_pie.S")
+    list(APPEND MAIN_SRCS "decoder/modes_mag_pie.S" "decoder/modes_scan_pie.S" "receiver/gain_clip_pie.S")
 endif()
 
 idf_component_register(
