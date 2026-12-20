@@ -192,6 +192,6 @@ Measured live on the ESP32-P4 at 400 MHz with `ADSB_PROFILE=ON` (decoder mask 51
 
 ## License
 
-This project is licensed under the GNU Affero General Public License version 3. See [LICENSE](LICENSE) for the full text.
+This project is licensed under the GNU Affero General Public License version 3, unless a file states different terms. See [LICENSE](LICENSE) for the full text. Five first-party files keep the terms in their SPDX headers, which state `GPL-3.0-or-later`: `firmware/main/output/feed_config.h`, `firmware/main/network/pd_net_dns.c`, `firmware/main/system/settings.h`, `ui/src/icons.ts` and `ui/src/components/Icon.tsx`.
 
 Third-party components keep their own licenses. See the license files in their directories, such as `firmware/components/esp_rtl_sdr/LICENSE` and the managed components under `firmware/managed_components/`.
