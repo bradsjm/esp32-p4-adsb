@@ -41,12 +41,8 @@ git -C "$driver" diff --cached --quiet
 verify read-tree HEAD
 for patch in "${patches[@]}"; do verify apply --cached "$patch"; done
 if ! verify diff --quiet; then
-  # Accept only the exact 0.9/0.10 baseline.
-  GIT_INDEX_FILE="$index.old" git -C "$driver" read-tree HEAD
-  for patch in "${patches[@]:0:3}"; do GIT_INDEX_FILE="$index.old" git -C "$driver" apply --cached "$patch"; done
-  GIT_INDEX_FILE="$index.old" git -C "$driver" diff --quiet || { echo "Unexpected RTL-SDR checkout in $driver" >&2; exit 1; }
-  verify checkout-index -f include/esp_rtl_sdr.h src/esp_rtl_sdr.cpp
-  verify diff --quiet
+  echo "Unexpected RTL-SDR checkout in $driver" >&2
+  exit 1
 fi
 rm -rf -- "$tmp"
 trap - EXIT
