@@ -1,5 +1,7 @@
 /components/esp_rtl_sdr/
 /build/
+/build-c6/
+/build-eth/
 /managed_components/
 /sdkconfig
 /sdkconfig.old

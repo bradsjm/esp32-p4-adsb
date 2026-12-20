@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Select one board profile. The default preserves the existing C5 build.
+board=${1:-c5}
+if [[ $# -gt 1 || ($board != c5 && $board != c6 && $board != eth) ]]; then
+  echo "Usage: $0 [c5|c6|eth]" >&2
+  exit 1
+fi
+case $board in
+  c5) build_dir=build ;;
+  c6) build_dir=build-c6 ;;
+  eth) build_dir=build-eth ;;
+esac
+mkdir -p "firmware/$build_dir"
 # Keep the qualified USB driver local to this build, with the qualified V3 live tuner path.
 revision=f24844cf579fab1b74137edc80901f1c502cc478
 driver=firmware/components/esp_rtl_sdr
@@ -44,4 +56,6 @@ rm -rf -- "$tmp"
 trap - EXIT
 (cd ui && bun install --frozen-lockfile && bun run build)
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e IDF_COMPONENT_CHECK_NEW_VERSION=0 -e IDF_TARGET=esp32p4 \
-  -v "$PWD/firmware:/project" -v "$PWD/ui/dist:/ui:ro" -w /project espressif/idf:v5.5.4 idf.py -DADSB_PROFILE="${ADSB_PROFILE:-OFF}" build
+  -e "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.$board" \
+  -v "$PWD/firmware:/project" -v "$PWD/ui/dist:/ui:ro" -w /project espressif/idf:v5.5.4 idf.py \
+  -B "$build_dir" -DADSB_BOARD="$board" -DSDKCONFIG="/project/$build_dir/sdkconfig" -DADSB_PROFILE="${ADSB_PROFILE:-OFF}" build

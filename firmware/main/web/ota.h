@@ -25,3 +25,5 @@ bool boot_update_begin(void);
 void boot_update_cancel(void);
 // Handle serialized upload, confirmation and manual fallback requests.
 esp_err_t ota_request(httpd_req_t *req);
+// Return true only for an exact match with the running project name.
+bool ota_same_project(const char *candidate);

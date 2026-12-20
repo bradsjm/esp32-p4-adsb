@@ -8,6 +8,18 @@
 #include "esp_timer.h"
 #include <string.h>
 
+// Return true only for an exact, terminated match with the running project.
+bool ota_same_project(const char *candidate)
+{
+    if (!candidate) return false;
+    // The running descriptor always carries a terminated project name.
+    const esp_app_desc_t *running = esp_app_get_description();
+    // Bound the comparison to the fixed descriptor width.
+    const size_t length = strlen(running->project_name);
+    return memchr(candidate, 0, sizeof(running->project_name)) &&
+        !memcmp(candidate, running->project_name, length + 1);
+}
+
 // Validate Panda's project, chip and revision constraints before touching flash.
 static bool compatible(const uint8_t *data, size_t length, size_t capacity, unsigned revision)
 {
@@ -22,7 +34,7 @@ static bool compatible(const uint8_t *data, size_t length, size_t capacity, unsi
         image->chip_id == CONFIG_IDF_FIRMWARE_CHIP_ID && image->min_chip_rev_full <= revision &&
         (!image->max_chip_rev_full || image->max_chip_rev_full == UINT16_MAX || revision <= image->max_chip_rev_full) &&
         segment->data_len >= sizeof(*desc) && segment->data_len <= length - 32 &&
-        desc->magic_word == ESP_APP_DESC_MAGIC_WORD && !strncmp(desc->project_name, "adsb_p4", sizeof(desc->project_name)) &&
+        desc->magic_word == ESP_APP_DESC_MAGIC_WORD && ota_same_project(desc->project_name) &&
         memchr(desc->version, 0, sizeof(desc->version)) && memchr(desc->date, 0, sizeof(desc->date)) &&
         memchr(desc->idf_ver, 0, sizeof(desc->idf_ver));
 }
@@ -119,7 +131,7 @@ esp_err_t ota_request(httpd_req_t *req)
 {
     // Require a saved working station for remote trials.
     network_t net = network_status();
-    if (!net.configured || net.stage || !net.ip[0]) return reject(req, 409, "Connect and confirm WiFi first.");
+    if (!net.configured || net.stage || !net.ip[0]) return reject(req, 409, "Connect and confirm the network first.");
     if (!strcmp(req->uri, "/api/ota/confirm")) {
         // Compare the entire ELF digest, not the version or build date.
         char expected[64], actual[65], local[16];
@@ -152,7 +164,7 @@ esp_err_t ota_request(httpd_req_t *req)
     // Manual rollback invalidates this build rather than starting a fresh trial.
     esp_app_desc_t previous;
     if (esp_ota_get_state_partition(other, &state) || state != ESP_OTA_IMG_VALID ||
-        esp_ota_get_partition_description(other, &previous) || strncmp(previous.project_name, "adsb_p4", sizeof(previous.project_name)) ||
+        esp_ota_get_partition_description(other, &previous) || !ota_same_project(previous.project_name) ||
         !esp_ota_check_rollback_is_possible()) return reject(req, 409, "No verified previous firmware.");
     if (!boot_update_begin()) return reject(req, 409, "Firmware change pending.");
     if (!acquisition_pause()) {

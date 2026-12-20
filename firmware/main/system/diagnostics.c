@@ -318,7 +318,7 @@ cJSON *diagnostics(const char *path)
     // Read the inactive version without changing boot selection.
     esp_app_desc_t previous;
     if (other && !esp_ota_get_state_partition(other, &status) && status == ESP_OTA_IMG_VALID &&
-        !esp_ota_get_partition_description(other, &previous) && !strcmp(previous.project_name, app->project_name))
+        !esp_ota_get_partition_description(other, &previous) && ota_same_project(previous.project_name))
         cJSON_AddStringToObject(doc, "previous", previous.version);
     else cJSON_AddNullToObject(doc, "previous");
     return doc;
