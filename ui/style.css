@@ -1,6 +1,5 @@
 /*
  * SPDX-FileCopyrightText: 2026 Jonathan Bradshaw
- * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 /* Tokens. Each color is light-dark(<light>, <dark>); shadows put light-dark() on the color only. */
 :root{color-scheme:light dark;

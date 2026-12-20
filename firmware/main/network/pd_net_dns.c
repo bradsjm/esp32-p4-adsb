@@ -1,6 +1,5 @@
 /*
  * SPDX-FileCopyrightText: 2026 Jonathan Bradshaw
- * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 /**
  * Captive DNS server of the setup hotspot: answers every A query from the hotspot subnet with the hotspot IP.

@@ -192,6 +192,6 @@ Measured live on the ESP32-P4 at 400 MHz with `ADSB_PROFILE=ON` (decoder mask 51
 
 ## License
 
-This project is licensed under the GNU Affero General Public License version 3. See [LICENSE](LICENSE) for the full text. First-party files with SPDX headers state `AGPL-3.0-or-later`; a file's SPDX header governs if it differs.
+This project is licensed under the GNU Affero General Public License version 3. See [LICENSE](LICENSE) for the full text.
 
 Third-party components keep their own licenses. See the license files in their directories, such as `firmware/components/esp_rtl_sdr/LICENSE` and the managed components under `firmware/managed_components/`. The Lucide icons embedded in `ui/src/icons.ts` keep their ISC terms, as stated in that file.

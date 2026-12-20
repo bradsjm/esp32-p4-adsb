@@ -1,5 +1,4 @@
 // SPDX-FileCopyrightText: 2026 Jonathan Bradshaw
-// SPDX-License-Identifier: AGPL-3.0-or-later
 /* One inlined sprite icon, drawn from the markup in icons.ts. */
 import type { JSX } from 'preact';
 
