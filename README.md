@@ -78,6 +78,60 @@ Open `http://192.168.1.50:8080/` or your existing map URL. The map can be empty 
 
 ## 2. Install the firmware
 
+Already running this firmware? [Update over the network](#update-a-working-receiver) instead of erasing the receiver.
+
+### Download firmware
+
+Open [GitHub Releases](https://github.com/bradsjm/esp32-p4-adsb/releases). If no matching release exists, [build from source](#build-on-your-computer). Download `SHA256SUMS.txt` and **one** file from the same release:
+
+| Purpose | File |
+| --- | --- |
+| First USB installation | `adsb-p4-nano-wifi6-db-install.bin` |
+| Firmware tab update | `adsb-p4-nano-wifi6-db-ota.bin` |
+
+Check the selected file in your download directory. For an update, replace `install` with `ota`. On macOS, use `shasum -a 256 -c -` instead of `sha256sum -c -`.
+
+```sh
+grep '  adsb-p4-nano-wifi6-db-install\.bin$' SHA256SUMS.txt | sha256sum -c -
+```
+
+Stop unless the selected filename shows `OK`. This check detects corruption, not replacement of both files.
+
+### First USB installation from a release
+
+Use only the **Waveshare ESP32-P4-NANO-WIFI6-DB** with a C5 running ESP-Hosted 2.12.9. Check the board markings and coprocessor firmware separately. The P4 chip ID does not identify the board. Disconnect the dongle. Connect the P4 with a USB data cable. Use [standalone esptool v5](https://github.com/espressif/esptool/releases) and replace `PORT` with the P4 serial port. Run each command separately. Stop on any error.
+
+```sh
+esptool --chip esp32p4 --port PORT flash-id
+esptool --chip esp32p4 --port PORT get-security-info
+```
+
+Require P4 revision 3.1 through 3.99 and 16 MB detected flash. Stop if secure boot, flash encryption or download restrictions are active or uncertain.
+
+Use a new, private directory for the backup. Protect it like a password. Copy the verified installation file there.
+
+```sh
+esptool --chip esp32p4 --port PORT read-flash 0 ALL factory.bin
+esptool --chip esp32p4 --port PORT verify-flash 0 factory.bin
+```
+
+**WARNING: Stop unless you have a verified 16 MiB backup and a proven way to restore it.** The next commands erase the factory application and all settings. Writing the merged image alone leaves old data in the second application slot. Recheck the board and port before erasing.
+
+```sh
+esptool --chip esp32p4 --port PORT erase-flash
+esptool --chip esp32p4 --port PORT write-flash 0 adsb-p4-nano-wifi6-db-install.bin
+esptool --chip esp32p4 --port PORT verify-flash 0 adsb-p4-nano-wifi6-db-install.bin
+```
+
+Restart the board. Attach the antenna and dongle, then [connect to Wi-Fi](#wi-fi-builds).
+
+**Recovery only:** To replace the installation and all current settings with the same board's verified backup, use:
+
+```sh
+esptool --chip esp32p4 --port PORT write-flash 0 factory.bin
+esptool --chip esp32p4 --port PORT verify-flash 0 factory.bin
+```
+
 ### Build on your computer
 
 Install Git, Bash, Bun, Node.js 22.12 or later and Docker. Start Docker. From the root of this repository, run:
@@ -90,7 +144,7 @@ Install Git, Bash, Bun, Node.js 22.12 or later and Docker. Start Docker. From th
 
 The script checks the RTL-SDR driver, builds the web interface and embeds it in the ESP-IDF 5.5.4 application. It does not flash the board or update coprocessor firmware. Only the C5 build on the ESP32-P4-NANO-WIFI6-DB is supported. The C6 and Ethernet builds are experimental and have no hardware test evidence. See [docs/multi-board-architecture.md](docs/multi-board-architecture.md) for the board matrix and limits.
 
-### First wired installation
+### First wired installation from a source build
 
 **Do not write `adsb_p4.bin` alone to a factory board.** The factory partition layout differs from this firmware's two application slots. Always write the complete manifest from one profile build. Never mix files from different builds, and never install a different profile's image over the air. Verify the board revision and flash size before you continue. Wi-Fi builds also require ESP-Hosted slave firmware 2.12.9.
 
@@ -163,13 +217,52 @@ For a bridge-networked service, run `docker compose port ultrafeeder 30004` in t
 
 ## Update a working receiver
 
-Use over-the-air (OTA) updates only after the wired installation with the two-slot layout. Build the new firmware first. Install `curl` and `jq` on the computer that will upload it. From the repository root, replace `HOST` with the **P4's** hostname or IP address, not the Ultrafeeder host.
+Use over-the-air (OTA) updates only after the wired installation with the two-slot layout.
+
+1. [Download and verify](#download-firmware) `adsb-p4-nano-wifi6-db-ota.bin` for the supported board. Never upload `-install.bin`.
+2. Open **Firmware** on the receiver. Select the verified file under **Application image (.bin)**.
+3. Select **Install firmware**. Keep the page open until the receiver confirms the update.
+4. Check the installed version and confirm that **Records sent** increases again.
+
+For a source build, select the same profile's application instead. To update from the command line, install `curl` and `jq`. From the repository root, replace `HOST` with the **P4's** hostname or IP address, not the Ultrafeeder host.
 
 ```sh
-./tools/ota.sh HOST
+./tools/ota.sh HOST path/to/verified-ota.bin
 ```
 
 The script uploads `firmware/build/adsb_p4.bin` by default and confirms the trial image after the receiver reports the expected image in the new slot and signals readiness. For an experimental profile, pass its image explicitly, for example `./tools/ota.sh HOST firmware/build-c6/adsb_p4_ev_c6.bin`. Upload only an image built for the same profile as the running firmware. The receiver rejects other images before it touches flash. After the restart, check that **Records sent** increases again.
+
+## Maintainer release checks
+
+### Automated checks
+
+Pull requests and pushes to `main` build all profiles. Only C5 produces a release package. From a clean checkout, use Python 3.10 or later and the source build prerequisites. Replace `v0.17.0` with `v` followed by `PROJECT_VER` from `firmware/CMakeLists.txt`.
+
+```sh
+python3 tools/release.py v0.17.0
+(cd firmware/build/release && sha256sum -c SHA256SUMS.txt)
+```
+
+A matching version tag triggers a **draft**, not publication. The workflow checks the application identity, flash layout and merged bytes. It does not verify hardware or distribution rights.
+
+### Before manual publication
+
+1. Download the draft assets. Verify all three hashes. Extract `adsb-p4-source.tar.gz`, not GitHub's automatic source archive.
+2. Follow `third-party/SOURCES.txt` to rebuild and compare the patched driver. Check the lockfiles, component sources, notices and redistribution rights. Resolve missing materials before publication. Confirm that the Firmware tab links to the source for that version.
+3. Obtain explicit approval for a spare 16 MB NANO-WIFI6-DB and each destructive test. Prove factory backup restoration and boot on that board.
+4. Start with a populated second slot. Follow the release USB procedure, including full erase. Read back slot 1 before OTA. Require exactly 6 MiB of `0xff`:
+
+   ```sh
+   esptool --chip esp32p4 --port PORT read-flash 0x830000 0x600000 slot1.bin
+   python3 -c 'from pathlib import Path; import sys; sys.exit(Path("slot1.bin").read_bytes() != b"\xff" * 0x600000)'
+   ```
+
+5. Check Wi-Fi setup, Blog V3 reception and Beast output. Test the draft OTA image from a previous valid build. Check the new slot and confirmation. On a separate trial, withhold confirmation and verify automatic rollback after the trial timeout.
+6. Withhold failed drafts. Restore the verified backup only with approval. After publication approval, publish only the tested draft bytes. Download them again and compare hashes with the tested files.
+
+### Qualify browser installation separately
+
+Before adding GitHub Pages, test a disposable HTTPS or localhost page on the same approved NANO board and USB bridge. Pin the ESP Web Tools version under test. Use one merged installation image at offset `0` for `ESP32-P4`. Set `new_install_improv_wait_time` to `0` and omit `new_install_prompt_erase`. Require a verified backup and explicit erase confirmation. Check cancellation, full erase with slot 1 readback, write, reset and setup in desktop Chrome or Edge. Do not offer browser installation unless these checks pass. A later Pages workflow must fetch the explicit published tag, verify the hashes and serve the same image without rebuilding.
 
 ## Decoder performance
 

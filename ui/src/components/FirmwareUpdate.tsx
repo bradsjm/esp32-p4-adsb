@@ -79,13 +79,15 @@ export function FirmwareUpdate({info}:{info:Info}){
   // Preserve trial, WiFi and operation locks for both firmware actions.
   const locked=busy.value||offline.value||!info.valid||!info.ip;
   return <><section><h2>Installed firmware</h2><p>{info.version} · {info.running} · {info.build}</p>
+    <p><a href={`https://github.com/bradsjm/esp32-p4-adsb/releases/download/v${encodeURIComponent(info.version)}/adsb-p4-source.tar.gz`}>Source code</a>
+      {' · '}<a href="https://github.com/bradsjm/esp32-p4-adsb">Repository for unpublished builds</a></p>
     {!info.valid&&!info.trial&&<p>Firmware not confirmed.</p>}</section>
     <form onSubmit={e=>{e.preventDefault();
       // Require a nonempty file before starting the upload.
       const file=new FormData(e.currentTarget).get('image');if(file instanceof File&&file.size)void change(info,file)}}>
       <fieldset disabled={locked}>
         <label>Application image (.bin)<input name="image" required type="file" accept=".bin"/></label>
-        <p>Keep this page open until the receiver confirms the update.</p>
+        <p>Use the OTA image for this board, not the USB installation image. Keep this page open until the receiver confirms the update.</p>
         <footer><button class="primary">Install firmware</button></footer>
         {progress.value!==null&&<progress aria-label="Upload" max={100} value={progress.value}/>}
       </fieldset>
