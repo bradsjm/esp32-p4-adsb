@@ -27,6 +27,14 @@ An experimental configuration becomes supported only after the
 qualification steps in Section 10 pass on that exact board revision.
 A build that compiles is not a supported configuration.
 
+Published wiring is not physical verification. The generated
+configuration must stay inside the ESP-IDF 5.5.4 ESP32-P4 revision
+range (3.1 to 3.99) until a board proves a wider range on hardware.
+A board with older silicon revision cannot use these images. Do not
+infer compatibility from flash capacity, a matching radio, or an
+RJ45 socket. Withhold installation claims for any unresolved board
+revision, slave version, SD power circuit, or USB power path.
+
 ## 2. Design rules
 
 1. Keep one source tree for all builds. Do not fork the application per
@@ -88,18 +96,18 @@ native USB device). Do not use a Type-C port as the dongle host path.
 A board needs a USB-A port, or an adapter cable for the MX1.25 4-pin
 breakout, before the RTL-SDR Blog V3 can connect.
 
-| Board | Transport hardware | USB host connector | Profile | State |
-|---|---|---|---|---|
-| ESP32-P4-NANO-WIFI6-DB | ESP32-C5-MINI-1U, RJ45 also fitted | USB-A | `c5` | **Supported** (current hardware) |
-| ESP32-P4-WIFI6-DB | ESP32-C5 module | MX1.25 breakout, no USB-A | `c5` | Experimental |
-| ESP32-P4-NANO | ESP32-C6-MINI-1, RJ45 fitted | USB-A | `c6` | Experimental |
-| ESP32-P4-WIFI6 | ESP32-C6-MINI-1 | MX1.25 breakout, no USB-A | `c6` | Experimental |
-| ESP32-P4-WIFI6-DEV-KIT | ESP32-C6, RJ45 fitted | USB-A behind a HOST jumper | `c6` | Experimental |
-| ESP32-P4-WIFI6-POE-ETH | ESP32-C6-MINI-1U-H8, RJ45 + PoE | USB-A | `c6` | Experimental |
-| ESP32-P4-Module-DEV-KIT | ESP32-C6 on P4-Module, RJ45 fitted | USB-A behind a HOST jumper | `c6` | Experimental |
-| ESP32-P4-ETH / POE-ETH | None, RJ45 + PoE header | MX1.25 breakout, no USB-A | `eth` | Experimental |
-| ESP32-P4-Core-DEV-KIT | None, no Ethernet | MX1.25 breakout | None | Not supported |
-| ESP32-P4-Pico | None, no Ethernet | 4-pin breakout | None | Not supported |
+| Board | Transport hardware | Flash | USB host connector | Profile | State |
+|---|---|---|---|---|---|
+| ESP32-P4-NANO-WIFI6-DB | ESP32-C5-MINI-1U, RJ45 also fitted | 32 MB | USB-A | `c5` | **Supported** (current hardware) |
+| ESP32-P4-WIFI6-DB | ESP32-C5 module | 32 MB | MX1.25 breakout, no USB-A | `c5` | Experimental |
+| ESP32-P4-NANO | ESP32-C6-MINI-1, RJ45 fitted | 16 MB | USB-A | `c6` | Experimental |
+| ESP32-P4-WIFI6 | ESP32-C6-MINI-1 | 32 MB | MX1.25 breakout, no USB-A | `c6` | Experimental |
+| ESP32-P4-WIFI6-DEV-KIT | ESP32-C6, RJ45 fitted | 16 MB | USB-A behind a HOST jumper | `c6` | Experimental |
+| ESP32-P4-WIFI6-POE-ETH | ESP32-C6-MINI-1U-H8, RJ45 + PoE | 32 MB | USB-A | `c6` | Experimental |
+| ESP32-P4-Module-DEV-KIT | ESP32-C6 on P4-Module, RJ45 fitted | 16 MB | USB-A behind a HOST jumper | `c6` | Experimental |
+| ESP32-P4-ETH / POE-ETH | None, RJ45 + PoE header | 32 MB | MX1.25 breakout, no USB-A | `eth` | Experimental |
+| ESP32-P4-Core-DEV-KIT | None, no Ethernet | 32 MB | MX1.25 breakout | None | Not supported |
+| ESP32-P4-Pico | None, no Ethernet | 32 MB | 4-pin breakout | None | Not supported |
 
 Group by coprocessor, not by board name. The ESP32-P4-NANO carries a
 C6. The ESP32-P4-NANO-WIFI6-DB carries a C5.
@@ -126,20 +134,22 @@ Confirm each assumed mapping against the schematic or BSP in Step 1.
 Do not reuse an image on a board until the relevant check passes.
 
 - **C5 and C6 Wi-Fi boards.** SDIO slot 1: CLK GPIO18, CMD GPIO19,
-  D0-D3 GPIO14-17, slave reset GPIO54. Verified on the current board
-  (generated `firmware/sdkconfig`) and in espp BSP tables for the
-  WIFI6-DEV-KIT and WIFI6-POE-ETH. Assumed for the NANO, WIFI6, and
-  Module-DEV-KIT from the standard Waveshare pattern. Confirm the data
-  pins and the reset GPIO per board. Other board selections
-  (ESP32-P4-C6 Core Board, ESP32-P4-EYE, custom wiring) need a separate
-  qualified profile with explicit pins.
+  D0-D3 GPIO14-17, slave reset GPIO54. Documented in board pin tables
+  for both DB boards and the Module-DEV-KIT and in espp BSP tables for
+  the WIFI6-DEV-KIT and WIFI6-POE-ETH. Matches the generated
+  `firmware/sdkconfig` on the current board. Assumed for the NANO and
+  WIFI6 until the exact schematic confirms the data pins and reset
+  GPIO. Other board selections (ESP32-P4-C6 Core Board, ESP32-P4-EYE,
+  custom wiring) need a separate qualified profile with explicit pins.
 - **Ethernet boards.** P4 internal EMAC with an IP101GRI RMII PHY:
   REF_CLK GPIO50, TX_EN GPIO49, TXD0/TXD1 GPIO34/GPIO35, CRS_DV GPIO28,
   RXD0/RXD1 GPIO29/GPIO30, MDC GPIO31, MDIO GPIO52, PHY_RST GPIO51.
   Verified in espp BSP tables for the ESP32-P4-ETH and the
   WIFI6-POE-ETH (identical mapping stated). The NANO-WIFI6-DB
-  documentation confirms the RMII GPIO ranges only. Assumed for the
-  NANO, WIFI6-DEV-KIT, and Module-DEV-KIT, which also fit an RJ45 jack.
+  documentation states the complete map, external 50 MHz clock, and
+  PHY address 1. Assumed for the NANO, WIFI6-DEV-KIT, and
+  Module-DEV-KIT, which also fit an RJ45 jack, until the exact
+  schematic confirms each pin.
   Confirm the full pin map, PHY address, reference clock direction,
   and reset sequence per board revision.
 - **TF card.** SDMMC slot 0 (CLK GPIO43, CMD GPIO44, D0-D3 GPIO39-42)
@@ -305,9 +315,9 @@ Experimental means all of the following:
 
 Known unverified items at design time:
 
-- C6 profile: exact board revisions, generated SDIO pins, factory
-  slave firmware versions, APSTA channel migration, scan duration on
-  2.4 GHz, and reconnect behavior.
+- C6 profile: exact board revisions, SDIO pins on the NANO and WIFI6,
+  factory slave firmware versions, APSTA channel migration, scan
+  duration on 2.4 GHz, and reconnect behavior.
 - Ethernet profile: PHY address and clock direction, link negotiation,
   DHCP behavior with no cable, SDMMC slot 0 teardown, and dongle power
   through the MX1.25 breakout on the ESP32-P4-ETH.
@@ -357,7 +367,9 @@ Rejected alternatives:
   multi-megabit throughput tests. This receiver needs Beast, UI, and
   OTA traffic only.
 - **One ESP32-P4-NANO-WIFI6-DB Ethernet exception (conditional).**
-  Board documentation confirms the RMII GPIO ranges on the current
-  board, but not the full pin map. No extra variation is needed if
-  Step 1 confirms the map: the same `eth` image then serves the board
-  after qualification, like every other dual-transport board.
+  Board documentation states the complete RMII map, external clock,
+  and PHY address 1 on the current board. No extra variation is
+  needed: the same `eth` image serves the board after qualification,
+  like every other dual-transport board, once its schematic confirms
+  the map. The maintainer owns this board, so Ethernet mode remains
+  experimental until physical qualification passes.
