@@ -83,18 +83,20 @@ bool network_healthy(void)
 network_t network_status(void)
 {
     xSemaphoreTake(network_lock, portMAX_DELAY);
-    // Keep the manager lock only for the copy.
+    // Capture the snapshot and its publication token in one locked section.
     network_t copy = network_state;
+    const unsigned published = network_published;
+    const unsigned generation = network_generation;
     xSemaphoreGive(network_lock);
     // Never pair a newer generation with the address from an older lease.
-    if (!copy.stage && network_published != network_generation) {
+    if (published != generation) {
         copy.ip[0] = 0;
         copy.channel = 0;
         copy.rssi = 0;
     }
     copy.disconnects = network_disconnects;
     copy.reason = network_disconnect_reason;
-    copy.generation = network_generation;
+    copy.generation = generation;
     return copy;
 }
 

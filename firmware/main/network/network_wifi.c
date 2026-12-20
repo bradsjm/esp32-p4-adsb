@@ -224,6 +224,8 @@ esp_err_t network_confirm(uint32_t id, const char *local)
         if (!err) {
             network_saved = candidate;
             network_state.configured = true;
+            // Publish the persisted hostname with the confirmed record.
+            strcpy(network_state.saved_hostname, candidate.hostname);
             network_state.stage = 0;
             memset(&candidate, 0, sizeof(candidate));
         }
