@@ -86,9 +86,13 @@ The script checks the RTL-SDR driver, builds the web interface and embeds it in 
 4. Use the ESP-IDF 5.5.4 `esptool.py` on the computer connected to the board. Replace `PORT` with the P4 serial port. Run the command from the selected profile's build directory so the paths in `flash_args` resolve. Use only files from that one directory: `firmware/build` for C5, `firmware/build-c6` for C6, or `firmware/build-eth` for Ethernet.
 
 ```sh
-cd firmware/build
+cd firmware/build        # C5 build directory
+cd firmware/build-c6     # C6 build directory (experimental)
+cd firmware/build-eth    # Ethernet build directory (experimental)
 esptool.py --chip esp32p4 --port PORT --baud 460800 write_flash @flash_args
 ```
+
+Run the `cd` for your profile only. The `flash_args` file must come from that same build.
 
 The generated `flash_args` specifies the bootloader, partition table, initial OTA data and application. Check the offsets against `flasher_args.json` from the same build. Do not reuse offsets from the factory firmware.
 
