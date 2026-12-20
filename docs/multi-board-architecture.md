@@ -176,13 +176,15 @@ app_main.c
   -> feed, boot supervisor, web           unchanged consumers
 ```
 
-Keep `network.h` transport-neutral for lifecycle and settings
-operations only: `network_start()`, `network_status()`,
-`network_lease()`, `network_healthy()`, `network_stage()`,
-`network_join()`, and `network_confirm()`. Move `network_scan()`, the
-captive-DNS declarations, and Wi-Fi record types into `network_wifi.h`.
-Select the backend source in `firmware/main/CMakeLists.txt` by profile.
-Caller trace: only `web.c` calls scan, stage, join, and confirm. The
+Keep `network.h` transport-neutral for the four shared lifecycle and
+status operations only: `network_start()`, `network_status()`,
+`network_lease()`, and `network_healthy()`. Declare Wi-Fi staging and
+scanning (`network_stage()`, `network_join()`, `network_confirm()`,
+`network_scan()`), the captive-DNS declarations, and Wi-Fi record
+types in `network_wifi.h`. Declare the Ethernet identity operation
+`network_save_identity()` in `network_eth.h`. Select the backend
+source in `firmware/main/CMakeLists.txt` by profile. Caller trace:
+only `web.c` calls scan, stage, join, confirm, and identity save. The
 feed, boot supervisor, history, diagnostics, and OTA use lease, health,
 and status only.
 

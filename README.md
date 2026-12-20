@@ -78,12 +78,12 @@ The script checks the RTL-SDR driver, builds the web interface and embeds it in 
 
 ### First wired installation
 
-**Do not write `adsb_p4.bin` alone to a factory board.** The factory partition layout differs from this firmware's two application slots. Always write the complete manifest from one profile build. Never mix files from different builds, and never install a different profile's image over the air. Verify the board revision, flash size and ESP-Hosted slave firmware 2.12.9 before you continue.
+**Do not write `adsb_p4.bin` alone to a factory board.** The factory partition layout differs from this firmware's two application slots. Always write the complete manifest from one profile build. Never mix files from different builds, and never install a different profile's image over the air. Verify the board revision and flash size before you continue. Wi-Fi builds also require ESP-Hosted slave firmware 2.12.9.
 
 1. Connect the P4 to your computer with a USB data cable. Identify the P4 serial port.
 2. Back up the entire flash and verify that you can restore it. Stop if you cannot verify the backup.
 3. For a factory conversion, start with clean nonvolatile settings and an empty second application slot. The normal flash command does not erase unused regions. **A full erase removes the factory application and all settings.** Only erase after you verify the backup and target device.
-4. Use the ESP-IDF 5.5.4 `esptool.py` on the computer connected to the board. Replace `PORT` with the P4 serial port. Run the command from `firmware/build` so the paths in `flash_args` resolve.
+4. Use the ESP-IDF 5.5.4 `esptool.py` on the computer connected to the board. Replace `PORT` with the P4 serial port. Run the command from the selected profile's build directory so the paths in `flash_args` resolve. Use only files from that one directory: `firmware/build` for C5, `firmware/build-c6` for C6, or `firmware/build-eth` for Ethernet.
 
 ```sh
 cd firmware/build
@@ -94,7 +94,17 @@ The generated `flash_args` specifies the bootloader, partition table, initial OT
 
 Connect the antenna to the Blog V3 and plug the dongle into the board's USB-A port. Restart the P4 if it does not start automatically. You can configure Wi-Fi without the dongle, but you need it to receive aircraft.
 
-## 3. Connect the receiver to Wi-Fi
+## 3. Connect the receiver to the network
+
+### Ethernet builds
+
+1. Connect an Ethernet cable between the board's RJ45 port and a network with a DHCP server.
+2. Find the receiver's address in the router's DHCP leases, or open `http://adsb-p4-XXXX.local/` where `XXXX` is the last four digits of the Ethernet MAC address. The serial log prints the assigned address.
+3. Open the web interface and select **Network → Device name** to change the device name or hostname. The name applies immediately. The hostname applies after you restart the receiver.
+
+Without DHCP the receiver still starts and receives aircraft. It has no network address until a lease arrives.
+
+### Wi-Fi builds
 
 1. Join the receiver's `ADSB-P4-XXXX` hotspot with the default password `987654321`. Stay connected even if your phone reports no internet access.
 2. Open <http://192.168.254.1/> if the setup page does not appear.
