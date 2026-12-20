@@ -116,7 +116,9 @@ The two not-supported boards have neither a coprocessor nor an Ethernet
 port. They have no LAN path for the web interface, Beast output, or OTA.
 Do not add a build for them.
 
-Board references: [WIFI6-DB](https://docs.waveshare.com/ESP32-P4-WIFI6-DB),
+Board references: [Core-DEV-KIT](https://docs.waveshare.com/ESP32-P4-Core-DEV-KIT),
+[Pico](https://docs.waveshare.com/ESP32-P4-Pico),
+[WIFI6-DB](https://docs.waveshare.com/ESP32-P4-WIFI6-DB),
 [NANO-WIFI6-DB](https://docs.waveshare.com/ESP32-P4-NANO-WIFI6-DB),
 [NANO](https://docs.waveshare.com/ESP32-P4-NANO),
 [WIFI6](https://docs.waveshare.com/ESP32-P4-WIFI6),
