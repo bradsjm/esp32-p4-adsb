@@ -27,8 +27,10 @@ static inline int modes_allowed(unsigned mask)
 typedef struct {
     // Count one successful path per preamble and identify its broadcast subset.
     uint32_t counts[8], es_counts[8];
+#ifdef ADSB_PROFILE
     // Count scan gates and candidate attempts in this block for the profile split.
     uint32_t floor_passes, preamble_tries, slice_tries, parity_tries;
+#endif
 } modes_counts_t;
 
 // Initialize the immutable repair lookup before starting the worker.
