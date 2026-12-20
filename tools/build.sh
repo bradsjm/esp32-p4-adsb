@@ -49,7 +49,15 @@ fi
 rm -rf -- "$tmp"
 trap - EXIT
 (cd ui && bun install --frozen-lockfile && bun run build)
+# Regenerate release settings from tracked defaults without replacing local settings.
+sdkconfig="$build_dir/sdkconfig"
+if [[ ${2-} == --release ]]; then
+  # Keep the generated configuration inside the Docker mount.
+  config_dir=$(mktemp -d "firmware/$build_dir/release-config.XXXXXXXX")
+  trap 'rm -rf -- "$config_dir"' EXIT
+  sdkconfig="${config_dir#firmware/}/sdkconfig"
+fi
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e IDF_COMPONENT_CHECK_NEW_VERSION=0 -e IDF_TARGET=esp32p4 \
   -e "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.$board" \
   -v "$PWD/firmware:/project" -v "$PWD/ui/dist:/ui:ro" -w /project espressif/idf:v5.5.4 idf.py \
-  -B "$build_dir" -DADSB_BOARD="$board" -DSDKCONFIG="/project/$build_dir/sdkconfig" "${actions[@]}"
+  -B "$build_dir" -DADSB_BOARD="$board" -DSDKCONFIG="/project/$sdkconfig" "${actions[@]}"
