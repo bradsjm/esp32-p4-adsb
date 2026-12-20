@@ -36,13 +36,14 @@ static int read_saved(void)
     nvs_handle_t handle;
     // No namespace is the first-boot default.
     esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
-    if (err == ESP_ERR_NVS_NOT_FOUND) return 0;
+    if (err == ESP_ERR_NVS_NOT_FOUND) return MODES_DEFAULT;
     if (err) return -1;
     // A single byte contains all eight options.
     uint8_t value = 0;
     err = nvs_get_u8(handle, "decoder_v1", &value);
     nvs_close(handle);
-    if (err == ESP_ERR_NVS_NOT_FOUND) return 0;
+    // A missing key uses the readsb-matching factory default.
+    if (err == ESP_ERR_NVS_NOT_FOUND) return MODES_DEFAULT;
     return !err && modes_allowed(value) ? value : -1;
 }
 

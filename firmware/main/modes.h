@@ -13,6 +13,10 @@ enum {
     MODES_ONE = 16, MODES_HEADER = 32, MODES_TWO = 64, MODES_AC = 128
 };
 
+// Match readsb defaults: known-aircraft memory, multi-phase demodulation, air-to-air replies, single-bit correction
+// and DF-type correction are on without flags. Weak starts, two-bit correction and Mode A/C stay opt-in.
+enum { MODES_DEFAULT = MODES_CACHE | MODES_RETRY | MODES_AIR | MODES_ONE | MODES_HEADER };
+
 // Reject unsupported masks before narrowing the JSON number.
 static inline int modes_allowed(unsigned mask)
 {
