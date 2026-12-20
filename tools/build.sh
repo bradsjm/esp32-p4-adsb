@@ -3,8 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Select one board profile. The default preserves the existing C5 build.
 board=${1-c5}
-if [[ $# -gt 1 || ($board != c5 && $board != c6 && $board != eth) ]]; then
-  echo "Usage: $0 [c5|c6|eth]" >&2
+# Merge only the supported board's release build.
+actions=(build)
+if [[ $# == 2 && $board == c5 && $2 == --release ]]; then
+  actions+=(merge-bin)
+elif [[ $# -gt 1 || ($board != c5 && $board != c6 && $board != eth) ]]; then
+  echo "Usage: $0 [c5 [--release]|c6|eth]" >&2
   exit 1
 fi
 case $board in
@@ -48,4 +52,4 @@ trap - EXIT
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e IDF_COMPONENT_CHECK_NEW_VERSION=0 -e IDF_TARGET=esp32p4 \
   -e "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.$board" \
   -v "$PWD/firmware:/project" -v "$PWD/ui/dist:/ui:ro" -w /project espressif/idf:v5.5.4 idf.py \
-  -B "$build_dir" -DADSB_BOARD="$board" -DSDKCONFIG="/project/$build_dir/sdkconfig" build
+  -B "$build_dir" -DADSB_BOARD="$board" -DSDKCONFIG="/project/$build_dir/sdkconfig" "${actions[@]}"
