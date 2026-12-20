@@ -19,7 +19,7 @@ The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver rec
 | Nooelec NESDR SMArt V5 | R820 family | `nooelec_smart_v5_r820t2` |
 | Nooelec XTR | Elonics E4000 | `e4000_experimental` |
 
-The driver selects the profile from the USB descriptors. You do not select a dongle in this receiver. A dongle that matches none of these profiles does not receive aircraft here. The Blog V3 can change gain while streaming. The other profiles pause reception briefly, reset the sample buffer and resume. The receiver excludes settling samples before measuring the new gain.
+The driver selects the profile from the USB descriptors. You do not select a dongle in this receiver. A dongle that matches none of these profiles does not receive aircraft here. The driver adjusts manual gain while streaming on the Blog V3, Nooelec SMART V5 and Blog V4L. It briefly pauses reception and resets the sample buffer for the first gain setting, changes to or from tuner AGC, and gain changes on other profiles. The receiver excludes settling samples before measuring the new gain.
 
 The **Receiver** page lists the attached tuner's positive gain steps. Fixed mode uses the nearest available step to the saved request. Fixed with monitoring also reports signal measurements and a suggested step. Automatic mode keeps the manual preference and starts at the step nearest 30 dB. It uses [readsb’s gain algorithm](https://github.com/wiedehopf/readsb/blob/e970d08b560a0d87dd515571865d07a401907f86/readsb.c#L853-L949). Every 19 buffers of 65,536 sample pairs (about 519 ms), it checks noise and loud signals. The first four observations use step multipliers of 8, 4, 2 and 1, even if some observations require no change. Message counts do not control gain.
 

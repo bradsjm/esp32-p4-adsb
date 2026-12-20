@@ -23,7 +23,7 @@ index b30de70ea2f26829d4aa0bd061672875839ef6ca..37b289913f96c7b362dc7c2c5b5030eb
 
  typedef struct {
 diff --git a/src/esp_rtl_sdr.cpp b/src/esp_rtl_sdr.cpp
-index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..1e478d266d8eb4d5cc611cc57ff6fc54104689da 100644
+index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..a9cc055f7ba701f78fdde13cf72b321291376232 100644
 --- a/src/esp_rtl_sdr.cpp
 +++ b/src/esp_rtl_sdr.cpp
 @@ -323,6 +323,10 @@ struct IqSlot {
@@ -272,9 +272,9 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..1e478d266d8eb4d5cc611cc57ff6fc54
      const auto live_batch = [&] {
          return h->streaming && !h->device_gone && !h->destroying && h->control_mailbox.current(batch);
      };
-+    // Qualify the measured live transport separately from the application's gain policy.
-+    const bool live_supported = h->profile == RtlProfileId::BlogV3 && h->bulk_len == 16384 &&
-+        h->bulk_num == 4 && configTICK_RATE_HZ >= 1000;
++    // At 1090 MHz all three profiles use the same manual gain bytes, including V4L input routing.
++    const bool live_supported = (h->profile == RtlProfileId::BlogV3 || h->profile == RtlProfileId::NooelecSmartV5 ||
++        h->profile == RtlProfileId::BlogV4L) && h->bulk_len == 16384 && h->bulk_num == 4 && configTICK_RATE_HZ >= 1000;
 +    if (h->cfg.allow_live_gain && live_supported && h->gain_serial && batch.mask == rtl_control::bit(rtl_control::Kind::Gain) &&
 +        h->frequency_hz == 1090000000 && h->sample_rate_sps == 2400000 && h->acquisition &&
 +        h->cfg.delivery_mode == ESP_RTL_SDR_DELIVERY_CALLBACK && h->control_configuration_certain &&
@@ -367,7 +367,7 @@ index 69bcf185a533b5ff7e95c0886f112ca92238b548..6b08e52d2050c15ef782694d59eb9e12
  #include <atomic>
  #include <cstdio>
 diff --git a/tests/host/sideband_worker_harness.cpp.in b/tests/host/sideband_worker_harness.cpp.in
-index 0970fb4052f4299c53d747cdd21e906d5bb3e069..020f16437f1f8640ac78c7421bef430d5bc9c1a2 100644
+index 0970fb4052f4299c53d747cdd21e906d5bb3e069..32fa3beec3de9150af83cf3e55b18be34205c745 100644
 --- a/tests/host/sideband_worker_harness.cpp.in
 +++ b/tests/host/sideband_worker_harness.cpp.in
 @@ -1,3 +1,9 @@
@@ -387,7 +387,7 @@ index 0970fb4052f4299c53d747cdd21e906d5bb3e069..020f16437f1f8640ac78c7421bef430d
 -enum class RtlProfileId { Other,E4000 };
 +constexpr int ESP_RTL_SDR_CAP_RTL_AGC=2, ESP_RTL_SDR_DELIVERY_CALLBACK=1;
 +constexpr int ESP_RTL_SDR_TRANSPORT_FAULT_COMPLETION=1, configTICK_RATE_HZ=1000;
-+enum class RtlProfileId { Other,E4000,BlogV3 };
++enum class RtlProfileId { Other,E4000,BlogV3,NooelecSmartV5,BlogV4L,BlogV4 };
  struct esp_rtl_sdr_handle {
      Mailbox<std::mutex> control_mailbox;
      std::atomic<bool> streaming{true},device_gone{false},ep0_sideband_busy{false},ep_stall_recover{false},retune_busy{false};
@@ -421,31 +421,35 @@ index 0970fb4052f4299c53d747cdd21e906d5bb3e069..020f16437f1f8640ac78c7421bef430d
  #define RTL_LOGW(...) ignore(__VA_ARGS__)
  #define RTL_LOGE(...) ignore(__VA_ARGS__)
  // ACTUAL_CONTROL_WORKERS
-@@ -206,5 +220,55 @@ int main(){
+@@ -206,5 +220,59 @@ int main(){
      drain_hook=[](esp_rtl_sdr_handle*x){x->device_gone=true;};
      CHECK(apply_pending_sideband_ep0(&rec)==ESP_RTL_SDR_ERR_NOT_STREAMING && !rec.ep0_sideband_busy && rec.rtl_agc_want);
      drain_hook=nullptr;drain_ok=true;
 +    // Exercise the same manual request on each side of the transport gate.
-+    for (int scenario=0;scenario<4;++scenario) {
++    struct Case { RtlProfileId profile; bool enabled, rtl_agc, live; };
++    for (const auto c : {Case{RtlProfileId::BlogV3,false,false,false}, Case{RtlProfileId::BlogV3,true,false,true},
++            Case{RtlProfileId::BlogV3,true,true,true}, Case{RtlProfileId::E4000,true,false,false},
++            Case{RtlProfileId::NooelecSmartV5,true,false,true}, Case{RtlProfileId::BlogV4L,true,false,true},
++            Case{RtlProfileId::BlogV4,true,false,false}}) {
 +        esp_rtl_sdr_handle radio;
 +        esp_rtl_sdr_handle::Acq acquisition;
 +        CHECK(radio.control_mailbox.open());
 +        radio.acquisition=&acquisition;
 +        radio.frequency_hz=1090000000;
-+        radio.profile=scenario==3 ? RtlProfileId::E4000 : RtlProfileId::BlogV3;
++        radio.profile=c.profile;
 +        radio.cfg.delivery_mode=ESP_RTL_SDR_DELIVERY_CALLBACK;
-+        radio.cfg.allow_live_gain=scenario!=0;
-+        radio.cfg.disable_rtl_agc_on_first_gain=scenario!=0;
++        radio.cfg.allow_live_gain=c.enabled;
++        radio.cfg.disable_rtl_agc_on_first_gain=c.enabled;
 +        radio.device_caps|=ESP_RTL_SDR_CAP_RTL_AGC;
-+        radio.rtl_agc_want=scenario==2;
++        radio.rtl_agc_want=c.rtl_agc;
 +        const int before=drains, prior=agcs, transfers=records;
 +        publish(&radio,G,340);
 +        CHECK(apply_pending_sideband_ep0(&radio)==ESP_OK && drains==before+1);
-+        CHECK(agcs==prior+(scenario==1 || scenario==3));
++        CHECK(agcs==prior+(c.enabled && !c.rtl_agc));
 +        CHECK(radio.gain_serial==1);
 +        publish(&radio,G,290);
 +        CHECK(apply_pending_sideband_ep0(&radio)==ESP_OK && radio.gain_serial==2);
-+        const bool live=scenario==1 || scenario==2;
++        const bool live=c.live;
 +        CHECK(drains==before+(live?1:2) && records==transfers+(live?5:0));
 +        CHECK(radio.gain_tenth_db==(live?297:290) && !radio.gain_writing);
 +    }
