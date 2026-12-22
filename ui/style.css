@@ -17,7 +17,7 @@
  --ok:#2FA35A;--warn:#E59A0B;--bad:#E0453A;
  --ok-text:light-dark(#1B7A41,#5CC487);--warn-text:light-dark(#8A5A00,#E59A0B);--bad-text:light-dark(#C4362C,#FF7B70);
  /* Signal colors for non-text graphics only: telemetry lines and fills (data), and active heating (heat). */
- --data:light-dark(#1B9BC0,#4CC3E0);--heat:light-dark(#E8662A,#FF8A4C);
+ --data:light-dark(#09758D,#4CC3E0);--heat:light-dark(#E8662A,#FF8A4C);
  --ok-soft:light-dark(rgb(47 163 90/.10),rgb(47 163 90/.16));--warn-soft:light-dark(rgb(229 154 11/.10),rgb(229 154 11/.16));--bad-soft:light-dark(rgb(224 69 58/.10),rgb(224 69 58/.16));
  --shadow-1:0 1px 2px light-dark(rgb(17 24 39/.05),transparent);--shadow-pop:0 12px 32px light-dark(rgb(17 24 39/.16),rgb(0 0 0/.5));
  --r-sm:4px;--r-md:6px;--r-lg:8px;--r-xl:12px;
@@ -33,73 +33,105 @@
  --text:#1D1F23;--text-2:#4B5059;--text-3:#60666F;--text-4:#A9AEB6;--on-text:#FFFFFF;
  --line:rgb(17 24 39/.08);--line-strong:rgb(17 24 39/.14);
  --thumb:#FFFFFF;--accent-soft:rgb(47 116 245/.10);--accent-text:#1F63E6;--accent-fill:#EAF1FE;
- --ok-text:#1B7A41;--warn-text:#8A5A00;--bad-text:#C4362C;--data:#1B9BC0;--heat:#E8662A;
+ --ok-text:#1B7A41;--warn-text:#8A5A00;--bad-text:#C4362C;--data:#09758D;--heat:#E8662A;
  --ok-soft:rgb(47 163 90/.10);--warn-soft:rgb(229 154 11/.10);--bad-soft:rgb(224 69 58/.10);
  --shadow-1:0 1px 2px rgb(17 24 39/.05);--shadow-pop:0 12px 32px rgb(17 24 39/.16)}}
 /* Base elements, focus ring and helpers. The focus ring is a solid 2px accent outline, so it stays visible on a phone. */
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 /* Touch shows the :active fill of a control, so the browser tap highlight would draw a second press mark. */
 html{-webkit-tap-highlight-color:transparent}
 body{margin:0;background:var(--canvas);color:var(--text);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-#app{max-width:760px;margin:auto;padding:24px 16px calc(32px + env(safe-area-inset-bottom))}
+#app{max-width:1120px;margin:auto;padding:24px 16px calc(32px + env(safe-area-inset-bottom))}
 h1,h2,h3,p,dl,dd{margin:0}h1,h2{text-wrap:balance}
 h1{font-size:24px;margin:22px 0 12px}h2{font-size:18px}
 p,small,dt,.stats{color:var(--text-2)}small{font-size:14px}
 a{color:var(--accent-text)}a.skip:not(:focus){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 :focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
 .ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
-header,nav a,footer,button,.pair,.row,.seg,.service{display:flex;align-items:center;gap:12px}
+header,nav a,footer,button,.pair,.row,.seg{display:flex;align-items:center;gap:12px}
 header .logo{display:grid;place-items:center;width:46px;height:46px;border-radius:14px;background:var(--accent-soft);color:var(--accent-text);flex:none}header>div{flex:1}
-header strong{font-size:18px}.pause{font-size:14px;max-width:48%}
+header{flex-wrap:wrap}header>div{min-width:0}header strong{font-size:18px}.pause{width:44px;padding:0;flex:none}
+header>.status{flex:1 0 100%;display:flex;align-items:start;gap:8px;font-weight:600}.status .ic{margin-top:1px}.status a{color:inherit}.status small{display:block;font-weight:400}
+/* Pair each tone with a symbol and a word. Retained readings and stages that are off stay neutral. */
+.status.ok,.path .ok strong{color:var(--ok-text)}.status.warn,.path .warn strong,.warn{color:var(--warn-text)}.status.bad,.path .bad strong,.bad{color:var(--bad-text)}
+.status.off,.path .off strong,.stats.off b,strong.off{color:var(--text-3)}
+.narrow{max-width:560px;margin:auto}
+/* Connect the signal stages top to bottom. Wide screens show them left to right. */
+.path ol,.steps{list-style:none;margin:12px 0 0;padding:0}
+.path li{position:relative;display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;padding:0 0 14px 32px}
+.path li:not(:last-child):before{content:'';position:absolute;left:9px;top:32px;bottom:-12px;width:2px;background:var(--line-strong)}
+.path a{display:flex;align-items:center;min-height:44px;margin-left:-32px;gap:12px;font-weight:600}
+.path strong{display:flex;align-items:center;gap:6px;text-align:right}.path strong .ic{width:18px;height:18px}
+.path li small,.path li p{grid-column:1/-1}.path li p{color:var(--text)}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}.steps li{display:flex;gap:8px;color:var(--text-2)}.steps small{display:block}.steps .active{color:var(--text);font-weight:600}.steps .ok{color:var(--ok-text)}.steps .bad{color:var(--bad-text)}.version{font-size:21px}
+.empty{display:grid;place-items:center;min-height:120px;background:var(--well);border-radius:var(--r-lg);margin-top:12px;padding:12px;text-align:center}.empty.tall{min-height:430px}
 nav{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:20px;padding:4px;border-radius:var(--r-xl);background:var(--panel)}
-nav a,.service{text-decoration:none;color:var(--text-2);border-radius:var(--r-lg)}
+nav a{text-decoration:none;color:var(--text-2);border-radius:var(--r-lg)}
 nav a{flex-direction:column;font-size:14px;justify-content:center;padding:10px 1px;gap:5px}
 nav [aria-current],.seg [aria-pressed=true]{background:var(--accent-fill);color:light-dark(#174fab,#aacaFF);font-weight:700;box-shadow:inset 0 -3px var(--accent-text)}
 section,fieldset,.panel,main>p[role],.warning{display:block;background:var(--panel);padding:18px;border-radius:var(--r-xl);box-shadow:var(--shadow-1);border:1px solid var(--line);margin:14px 0;min-width:0}
-section fieldset{border:none;padding:0;margin:0;box-shadow:none}
+section fieldset,fieldset fieldset{border:none;background:none;padding:0;margin:0;box-shadow:none}
 [role=alert],.danger{color:var(--bad-text)}.ok{color:var(--ok-text)}.warning,.save span:not(.ok){color:var(--warn-text)}
 .warning{background:var(--warn-soft)}.advice{background:var(--fill);margin:12px 0;padding:12px;border-radius:var(--r-lg)}
 button,input,select{font:inherit;color:inherit;min-height:44px;border-radius:var(--r-lg);border:1px solid var(--line-strong);background:var(--fill);padding:8px 12px;max-width:100%}
 button,summary,.option,.option input{cursor:pointer}button{justify-content:center;gap:6px;font-weight:600}
 button:disabled{opacity:.55;cursor:default}.primary{color:var(--on-accent);background:var(--accent)}
 .seg{gap:2px;background:var(--fill);border-radius:var(--r-lg);padding:3px;flex-wrap:wrap}.seg button{flex:auto;font-size:14px;padding:5px 12px;background:transparent;border:none;min-height:38px}
-@media(hover:hover){button:enabled:hover:not(.primary),a.service:hover,nav a:not([aria-current]):hover{background:var(--fill-2)}.primary:enabled:hover{background:var(--accent-hover)}summary:hover{color:var(--accent-text)}}
+@media(hover:hover){button:enabled:hover:not(.primary),nav a:not([aria-current]):hover{background:var(--fill-2)}.primary:enabled:hover{background:var(--accent-hover)}summary:hover{color:var(--accent-text)}}
 footer,.pair{flex-wrap:wrap}.pair,.row{justify-content:space-between}.row{min-height:44px;padding:8px 0;gap:16px;width:100%}
-.row+.row,.option+.option,.service+.service,details+details,details:not(.panel){border-top:1px solid var(--line)}
-dd,.service strong{text-align:right;color:var(--text);font-weight:600}dt{max-width:55%}
-summary{min-height:44px;padding:12px 0;font-weight:600}summary small{font-weight:400;margin-left:6px}
+.row+.row,.option+.option,details+details,details:not(.panel){border-top:1px solid var(--line)}
+dd{text-align:right;color:var(--text);font-weight:600}dt{max-width:55%}
+summary{min-height:44px;padding:12px 0;font-weight:600}summary small{display:block;font-weight:400}
 details.panel{padding-block:4px}details[open].panel{padding-bottom:16px}details:not(.panel){margin-top:10px}details+details{margin-top:0}
-.service{min-height:52px;padding:9px 0;border-radius:0}.service strong{margin-left:auto}.service>.ic{color:var(--accent-text)}
 footer{justify-content:flex-end;margin-top:16px}.save{justify-content:flex-start;gap:8px}.save span{margin-left:auto;font-size:14px}
 label,input,select,progress{display:block;width:100%}label,fieldset>button{margin:14px 0}input,select{margin-top:6px;font-size:16px;border-color:var(--text-3)}
 .fields{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.fields label{min-width:0}
 .option{display:grid;grid-template-columns:1fr 42px;gap:4px 16px;margin:0;padding:14px 0}
-.option small,.option .ok{grid-column:1/-1}
+.option small,.option .worth{grid-column:1/-1}.worth{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px}
+.cost{display:inline-flex;align-items:center;gap:8px;color:var(--text-2)}.segments,.bars{display:inline-flex;gap:2px;flex:none}.segments i{width:14px;height:8px;border-radius:2px;border:1px solid var(--text-3)}.segments .on,.bars .on{background:var(--text-2);border-color:var(--text-2)}
+.wifi{display:inline-flex;align-items:center;gap:10px;text-align:right}.wifi small,.row small{display:block;font-weight:400}.bars{align-items:end}.bars i{width:5px;height:6px;border:1px solid var(--text-3);border-radius:1px}.bars i:nth-child(2){height:10px}.bars i:nth-child(3){height:14px}.bars i:nth-child(4){height:18px}
+button.row{text-align:left;margin:8px 0;padding:8px 12px}
+/* Native radios keep their keyboard behavior. Override the full-width text field rules. */
+.modes legend{padding:0;font-weight:600}.modes label{display:flex;align-items:center;gap:10px;min-height:44px;margin:0;cursor:pointer}.modes input{width:20px;height:20px;min-height:0;margin:0;flex:none}fieldset .modes{margin:14px 0}
 .option input{appearance:none;width:42px;min-height:24px;height:24px;margin:0;padding:3px;background:var(--text-3);border:0;border-radius:12px}
 .option input:before{content:'';display:block;width:18px;height:18px;background:white;border-radius:50%}
 .option input:checked{background:var(--accent)}.option input:checked:before{margin-left:auto}
 .option input:disabled{opacity:.5;cursor:default}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0;font-size:14px}
 .stats>div+div{border-left:1px solid var(--line-strong);padding-left:14px}.stats b{display:block;font-size:21px;color:var(--text)}.live b{font-size:28px}.stats small{font-weight:500}
-.metric{margin:16px 0 8px}.bar,.band,.plot{display:flex;background:var(--well);width:100%;height:10px;border-radius:3px;overflow:hidden}
-.bar{margin-bottom:6px}.bar i{background:var(--accent-text)}.bar .extra{background:var(--ok-text);border-left:2px solid var(--panel)}
-.gain-chart .metric strong{color:var(--accent-text)}.gain-chart .metric span+span strong{color:var(--warn-text)}
-.gain-scale{position:relative;margin:12px 6px 8px;background:var(--well);height:12px;border-radius:3px}
-.gain-scale i{display:block;height:100%;border-radius:inherit;background:var(--accent-text)}
-.gain-scale span,.gain-scale b{position:absolute;top:0;width:1px;height:100%;background:var(--text-3)}
-.gain-scale .filled{background:var(--panel)}.gain-scale b{top:-4px;width:6px;height:20px;margin-left:-3px;border-radius:2px;background:var(--text);box-shadow:0 0 0 2px var(--panel)}
-.bar .decreases{background:var(--warn-text)}.bar i+.decreases{border-left:2px solid var(--panel)}
-.gain-last{display:grid;grid-template-columns:1fr 1fr;gap:12px;border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
-.gain-last strong{display:block}.gain-last>div+div{text-align:right}
+.metric{margin:16px 0 8px}.bar,.band,.plot,.line,.split{display:flex;background:var(--well);width:100%;height:10px;border-radius:3px;overflow:hidden}
+.bar{margin-bottom:6px}.bar i{background:var(--data)}.bar .over{background:var(--bad-text)}.bar .extra{background:var(--ok-text);border-left:2px solid var(--panel)}
+/* The bar marks the actual gain. The diamond marks the target or recommendation. */
+.gain-scale{position:relative;margin:18px 8px 8px;background:var(--well);height:12px;border-radius:3px}
+.gain-scale span{position:absolute;top:0;width:1px;height:100%;background:var(--text-3)}
+/* Each marker sits at the right edge of a full-width layer left of the scale. A percentage moves it along the scale without widening the page. */
+.gain-scale em{position:absolute;top:0;right:100%;width:100%}.gain-scale b,.gain-scale i{position:absolute}.gain-scale b{top:-5px;right:-3px}.gain-scale i{top:0;right:-6px}
+.gain-chart b{display:block;width:6px;height:22px;border-radius:2px;background:var(--data);box-shadow:0 0 0 2px var(--panel)}
+.gain-chart i{display:block;width:12px;height:12px;transform:rotate(45deg);background:var(--panel);border:3px solid var(--text)}
+.key>div{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0}.key dt{display:flex;align-items:center;gap:10px;max-width:none}.key dt small{display:block}.gain-chart .key b{height:14px;margin:0 3px;box-shadow:none}
+.split{gap:2px;height:16px;margin:14px 0 8px}.split i{flex:0 1 0;min-width:1px;height:100%}.strength .key i{width:12px;height:12px;border-radius:2px;flex:none}
+.weak{background:var(--text-3)}.moderate{background:var(--data)}.strong{background:var(--text)}
+.advice.loud{background:var(--warn-soft)}.advice.loud strong{color:var(--warn-text)}
+h3{font-size:15px;margin-top:16px}.noise>div{margin-top:10px}.gauge{position:relative;height:8px;margin:6px 0;border-radius:3px;background:var(--well)}.gauge i{display:block;height:100%;border-radius:inherit;background:var(--data)}.gauge b{position:absolute;top:-4px;width:2px;height:16px;margin-left:-1px;background:var(--text)}
+.range{margin:12px 0}.range .gauge b{width:4px;margin-left:-2px;box-shadow:0 0 0 2px var(--panel)}
 @media(min-width:381px) and (max-width:600px){.strength .stats small{display:block}}
-@media(max-width:480px){.strength .pair,.timing{align-items:start;flex-direction:column}}
-.bucket{display:grid;grid-template-columns:5em 1fr auto;gap:10px;align-items:center;margin:14px 0}.bucket .bar{margin:0}.bucket strong{min-width:12ch;text-align:right}
-.plot{height:120px;fill:var(--accent-text);margin:14px 0 4px}.band{fill:var(--warn-text);margin:6px 0 2px}
+@media(max-width:480px){.strength>.pair,.timing{align-items:start;flex-direction:column}}
+.plot{height:120px;fill:var(--data)}.band{fill:var(--warn-text);margin:6px 0 2px}.line{height:60px;fill:none;stroke:var(--data);stroke-width:2;overflow:visible}.line path,.grid{vector-effect:non-scaling-stroke;stroke-linecap:round}.grid{stroke:var(--line-strong)}
+.chart{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 8px;margin:8px 0 4px}.axis{display:flex;flex-direction:column;justify-content:space-between;text-align:right}.axis small,.ends small,.title{font-size:13px;line-height:1.2}
+.trend .line{height:100px;stroke-width:4}.title{display:block}.plots{position:relative;touch-action:pan-y;cursor:crosshair}.plots .title{height:16px;margin:12px 0 6px}
+.gutter .axis:first-child{height:120px;margin-bottom:34px}.gutter .axis+.axis{height:60px}.marks{grid-column:2;margin-top:8px}
+.cursor{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--text);pointer-events:none}
+.inspect{display:flex;gap:10px;align-items:center;margin-top:12px}.inspect input{flex:1;min-width:0;margin:0;padding:0;border:0;background:none}.inspect button{flex:none}.readout{min-height:96px;margin-top:8px}
 details>div+div{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
-@media(forced-colors:active){.option input{appearance:auto}.option input:before{display:none}.bar i{background:CanvasText}.plot,.band{fill:CanvasText}
- .gain-scale,.gain-chart .bar{forced-color-adjust:none;background:Canvas}
- .gain-scale i,.gain-scale span,.gain-scale b,.gain-chart .bar i{background:CanvasText}
- .gain-scale .filled{background:Canvas}.gain-scale b{box-shadow:0 0 0 2px Canvas}.gain-chart .bar i+.decreases{border-color:Canvas}}
-@media(max-width:600px){#app{padding:16px 10px 32px}nav{grid-template-columns:repeat(3,1fr)}nav a{padding:6px 1px;font-size:13px;gap:3px}
-section,fieldset,.panel{padding:14px}.fields{display:block}.stats{gap:6px;font-size:13px}.stats>div+div{padding-left:6px}.stats b{font-size:18px}.stats small{font-size:12px}.service{gap:6px;font-size:14px}.pair{gap:6px}header{gap:8px}header .logo{width:36px;height:36px;border-radius:10px}.pause{padding:6px 8px}.pause .ic{display:none}}
-@media(max-width:380px){.stats{display:block}.stats>div,.stats>div+div{display:flex;align-items:center;justify-content:space-between;gap:6px;border:0;padding:5px 0}.stats b{order:2;margin-left:auto}.service>.ic:first-child{display:none}.save span{margin:0}.bucket{font-size:13px}}
+@media(forced-colors:active){.option input{appearance:auto}.option input:before{display:none}.plot,.band,.line{background:Canvas;outline:1px solid CanvasText}.plot,.band{fill:CanvasText}.line,.grid{stroke:CanvasText}
+ .bar,.split,.gauge,.gain-scale,.segments,.bars,.key,.cursor{forced-color-adjust:none}.bar,.split,.gauge,.gain-scale{background:Canvas;outline:1px solid CanvasText}
+ .key{color:CanvasText}.key dd,.key small,.key dt{color:CanvasText}
+ .bar i,.split i,.gauge i,.gauge b,.cursor,.gain-scale span,.gain-chart b,.strength .key i,.segments .on,.bars .on{background:CanvasText}.gain-chart i{background:Canvas;border-color:CanvasText}.gauge b,.gain-chart b{box-shadow:0 0 0 2px Canvas}.segments i,.bars i{border-color:CanvasText}}
+@media(min-width:960px){.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px;align-items:start;margin:-14px 0}.cols>div>:first-child{margin-top:14px}.cols>section:only-child{grid-column:1/-1}
+ .path ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}.path li{display:flex;flex-direction:column;align-items:start;gap:4px;padding:0}.path strong{text-align:left}
+ .path a{margin:0}.path li:not(:last-child):before{left:auto;right:-14px;top:21px;bottom:auto;width:26%;height:2px}}
+/* Only gain changes move a marker. Values and frequent changes update at once. */
+@media(prefers-reduced-motion:no-preference){.gain-scale em{transition:transform 150ms cubic-bezier(.23,1,.32,1)}}
+@media(max-width:600px){#app{padding:16px 10px 32px}nav{grid-template-columns:repeat(3,1fr)}nav a{flex-direction:row;min-height:44px;padding:6px 1px;font-size:13px;gap:5px}nav .ic{width:17px;height:17px}
+section,fieldset,.panel{padding:14px}.fields{display:block}.stats{gap:6px;font-size:13px}.stats>div+div{padding-left:6px}.stats b{font-size:18px}.stats small{font-size:12px}.pair{gap:6px}header{gap:8px}header .logo{width:36px;height:36px;border-radius:10px}}
+@media(max-width:380px){.stats{display:block}.stats>div,.stats>div+div{display:flex;align-items:center;justify-content:space-between;gap:6px;border:0;padding:5px 0}.stats b{order:2;margin-left:auto}.save span{margin:0}nav a{font-size:12px;gap:3px}}

@@ -24,6 +24,13 @@ type Props={
   locked:boolean;
 };
 
+// Order the measured costs for a three-step meter.
+const costs={low:1,moderate:2,high:3};
+// Show the relative cost with a word and a matching number of segments.
+function Cost({id,cost}:{id:string;cost:keyof typeof costs}){
+  return <span class="cost" id={id}><span class="segments" aria-hidden="true">{[1,2,3].map(n=><i key={n} class={n<=costs[cost]?'on':undefined}/>)}</span>CPU cost: {cost}</span>;
+}
+
 // Compare only broadcasts against ordinary broadcasts.
 function gain(count:number,stock:number){
   return stock&&count?' (+'+(100*count/stock).toFixed(1)+'%)':'';
@@ -41,6 +48,8 @@ export function Advanced({decoder,options:o,locked}:Props){
   const w=o[period];
   // A block contains 8192 pairs at 2.4 million pairs per second.
   const budget=ready&&decoder.mean_us!==null?decoder.mean_us*100/3413.33:null;
+  // A longer mean than one block interval cannot keep up with the samples.
+  const over=budget!==null&&budget>100;
   // Compare the selected mask with both copies of the configuration.
   const {value:mask,edit,disabled,actions,save}=useSettings(o.requested,o.requested===o.saved,locked||!decoder.available);
   // Preserve the protocol bit order when folding experimental options.
@@ -50,16 +59,16 @@ export function Advanced({decoder,options:o,locked}:Props){
       const i=start+index,bit=1<<i,blocked=i===6&&!(mask&16);
       return <label class="option" key={i}>
         <strong id={'name'+i}>{name}</strong>
-        <input type="checkbox" role="switch" aria-labelledby={'name'+i} aria-describedby={'help'+i}
+        <input type="checkbox" role="switch" aria-labelledby={'name'+i} aria-describedby={'help'+i+' cost'+i}
           checked={!!(mask&bit)} disabled={blocked} onChange={e=>edit(e.currentTarget.checked?mask|bit:mask&~(i===4?80:bit))}/>
-        <small id={'help'+i}>CPU cost: {cost}. {description}{blocked?' Requires single-bit repair.':''}</small>
-        {ready&&!!(o.active&bit)&&<span class="ok">{w.counts[i].toLocaleString()} {unit}
-          {w.es_counts[i]>0&&w.es_counts[i]!==w.counts[i]?' · '+w.es_counts[i].toLocaleString()+' broadcasts':''}
-          {gain(w.es_counts[i],w.stock_es)}</span>}
+        <small id={'help'+i}>{description}{blocked?' Requires single-bit repair.':''}</small>
+        <span class="worth"><Cost id={'cost'+i} cost={cost}/>{ready&&!!(o.active&bit)&&<span class="ok">{w.counts[i].toLocaleString()} {unit}
+          {w.es_counts[i]>0&&w.es_counts[i]!==w.counts[i]?', '+w.es_counts[i].toLocaleString()+' broadcasts':''}
+          {gain(w.es_counts[i],w.stock_es)}</span>}</span>
       </label>;
     });
   }
-  return <><section>
+  return <div class="cols"><section>
     <div class="pair"><h2>ADS-B broadcasts</h2><div class="seg" role="group" aria-label="Measurement period">
       {(['m15','h1','session'] as const).map((p,i)=><button key={p} aria-pressed={period===p} onClick={()=>select(p)}>{['15 min','1 hour','Session'][i]}</button>)}
     </div></div>
@@ -69,9 +78,9 @@ export function Advanced({decoder,options:o,locked}:Props){
       <div class="bar">{w.stock_es>0&&<i style={{flex:w.stock_es}}/>}{w.extra_es>0&&<i class="extra" style={{flex:w.extra_es}}/>}</div>
     </>:<p role="status">{pending?'Waiting for samples to activate the selection.':waiting?'Waiting for receiver.':'Collecting data…'}</p>}
     <div class="pair metric timing"><span>Mean processing time per block</span>
-      <strong>{budget!==null?budget.toFixed(1)+'% of budget':waiting?'Unavailable':'Measuring…'}</strong></div>
-    <div class="bar"><i class="budget" style={{width:Math.min(100,budget??0)+'%'}}/></div>
-    <p>{budget===null?'Block interval: 3,413 µs':decoder.mean_us+' of 3,413 µs'}</p>
+      <strong class={over?'bad':undefined}>{budget!==null?budget.toFixed(1)+'% of block time':waiting?'Unavailable':'Measuring…'}</strong></div>
+    <div class="bar" aria-hidden="true"><i class={over?'over':undefined} style={{width:Math.min(100,budget??0)+'%'}}/></div>
+    <p>{budget===null?'Block interval: 3,413 µs':decoder.mean_us+' of 3,413 µs'}{over&&'. Processing exceeds the block time. Turn off a decoder option.'}</p>
   </section>
   <form onSubmit={e=>{e.preventDefault();void save(()=>saveSettings('/api/decoder',{mask},d=>{
     // Counts remain hidden until the worker acknowledges the verified request.
@@ -84,5 +93,5 @@ export function Advanced({decoder,options:o,locked}:Props){
       {group(4)}</details>
     <p>Changing the selection resets the session counts.</p>
     {actions}
-  </fieldset></form></>;
+  </fieldset></form></div>;
 }

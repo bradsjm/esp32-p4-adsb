@@ -3,6 +3,7 @@ import {loadHistory,page} from '../history';
 import {Icon} from './Icon';
 import {download as downloadIcon} from '../icons';
 import {busy,offline,type Info} from '../api';
+import {db} from './Receiver';
 
 // Explain why the card stopped recording without hiding previously loaded rows.
 const states:Record<string,string>={
@@ -21,42 +22,80 @@ const services=['','USB capture','Decoder','Beast sender','Network manager','HTT
 
 // Keep one horizontal slot per recorded interval, even when a row is damaged.
 type Sample=Record<string,number>;
-// Use the receiver clock only after synchronization.
+// Bind loaded records to the sequence of their first slot.
+type Loaded={first:number;rows:(Sample|null)[]};
+// Use the receiver clock only after synchronization. Show it in the browser's time zone.
 function stamp(r:Sample){
-  return r.utc_s?new Date(r.utc_s*1000).toISOString().slice(0,19).replace('T',' ')+' UTC':'Boot '+r.boot_id+' · '+r.uptime_s+' s';
+  return r.utc_s?new Date(r.utc_s*1000).toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'}):
+    'Boot '+r.boot_id+', '+r.uptime_s+' s';
+}
+// Use the actual duration, including a partial first interval after a reboot.
+export function rateOf(r:Sample|null){return r?.interval_s?r.frames/r.interval_s:null}
+// Older records use zero for both an unknown gain and 0 dB.
+function gainOf(r:Sample){return r.gain_tenth_db?db(r.gain_tenth_db):'Unknown or 0 dB'}
+// Compare the current rate with the range of recent interval averages.
+export function reference(rows:(Sample|null)[]){
+  // A measured zero is part of the range. A missing record is not.
+  const rates=rows.map(rateOf).filter((n):n is number=>n!==null);
+  return rates.length?{count:rates.length,min:Math.min(...rates),max:Math.max(...rates)}:null;
+}
+// Show where the current rate falls within the recorded range.
+function Range({rows,rate}:{rows:(Sample|null)[];rate:number|null}){
+  // Without a valid record there is no range to show.
+  const r=reference(rows);
+  if(!r)return null;
+  // Keep an outside rate at the nearest end and name its position.
+  const span=r.max-r.min,place=rate===null||!span?null:Math.min(100,Math.max(0,100*(rate-r.min)/span));
+  // Compare against a flat range as well.
+  const side=rate===null?'':rate>r.max?', above this range':rate<r.min?', below this range':'';
+  return <div class="range"><p>Last {r.count} recorded intervals: {span?r.min.toFixed(1)+' to '+r.max.toFixed(1):r.min.toFixed(1)} messages/s</p>
+    {span>0&&<div class="gauge" aria-hidden="true"><i/>{place!==null&&<b style={{left:place+'%'}}/>}</div>}
+    {rate!==null&&<small>Now {rate.toFixed(1)} messages/s{side}</small>}</div>;
+}
+// Draw numeric gain as steps. Skip tuner AGC and ambiguous zeros.
+function gains(rows:(Sample|null)[]){
+  // Keep one value per slot so both plots share the same horizontal positions.
+  const steps=rows.map(r=>r&&r.gain_tenth_db>0&&r.gain_tenth_db!==590?r.gain_tenth_db/10:null);
+  // Exclude unplotted slots from the scale.
+  const known=steps.filter((n):n is number=>n!==null);
+  if(!known.length)return null;
+  // Leave one decibel around the observed range so a constant gain stays visible.
+  const low=Math.max(0,Math.floor(Math.min(...known)-1)),high=Math.ceil(Math.max(...known)+1),width=720/rows.length;
+  // Start a new segment after every unplotted slot.
+  let path='';
+  steps.forEach((n,i)=>{
+    if(n===null)return;
+    // Invert the decibel scale for SVG coordinates.
+    const y=(60-60*(n-low)/(high-low)).toFixed(2);
+    path+=(i&&steps[i-1]!==null?'V'+y:'M'+(i*width).toFixed(2)+' '+y)+'H'+((i+1)*width).toFixed(2);
+  });
+  return {low,high,path};
 }
 // Keep missing samples and link status separate from received message rates.
-function plot(rows:(Sample|null)[]){
-  // Use actual durations, including partial first intervals after a reboot.
-  const rates=rows.map(r=>r?.interval_s?r.frames/r.interval_s:null);
-  // A measured zero still contributes to the range.
-  const values=rates.filter((n):n is number=>n!==null);
-  if(!values.length)return <p>No usable intervals in this range.</p>;
+function plot({first,rows}:Loaded){
+  // Keep one rate per slot, or null without a usable record.
+  const rates=rows.map(rateOf),range=reference(rows);
   // Scale bars from zero to the highest observed rate.
-  const peak=Math.max(...values),width=720/rows.length;
+  const peak=range?.max||1,width=720/rows.length,gain=gains(rows);
   // Distinguish unavailable records from services sampled without a connection.
   const bands=[['No reading',rates.map(n=>n===null)],['Network offline',rows.map(r=>!!r&&!r.wifi)],
-    ['Beast disconnected',rows.map(r=>r?.feed===3)],['Restart',rows.map(r=>!!r&&r.uptime_s===r.interval_s)]] as const;
-  // Coalesce adjacent marks into readable sequence ranges for nonvisual use.
-  const oldest=rows.find(r=>r!==null)!;
-  // Derive the first sequence even if the oldest requested slot is missing.
-  const first=oldest.seq-rows.indexOf(oldest);
-  // Fall back to sequence numbers before clock synchronization.
-  function label(i:number){
-    // Show the date as well as the time if the chart spans several boots.
-    const row=rows[i];
-    return row?.utc_s?stamp(row):'#'+(first+i);
-  }
-  return <>
-    <p>Mode S messages/s · {Math.min(...values).toFixed(1)} minimum · {peak.toFixed(1)} peak</p>
-    <svg class="plot" viewBox="0 0 720 136" preserveAspectRatio="none" role="img" aria-label="Average messages per second by interval, oldest first">
-      {rates.map((n,i)=>{
-        // A tick at the baseline distinguishes zero from a gap.
-        const height=n===null?0:Math.max(2,132*n/(peak||1));
-        return <rect key={i} x={i*width} width={width*.9} y={136-height} height={height}/>;
-      })}
-    </svg>
-    {bands.map(([name,marks])=>{
+    ['Beast disconnected',rows.map(r=>r?.feed===3)],['Restart',rows.map(r=>!!r&&r.uptime_s===r.interval_s)],
+    ['Tuner AGC',rows.map(r=>r?.gain_tenth_db===590)],['Gain unknown or 0 dB',rows.map(r=>r?.gain_tenth_db===0)]] as const;
+  // Separate the plots from the marks so one cursor covers both plots.
+  return {plots:<>
+      <svg class="plot" viewBox="0 0 720 136" preserveAspectRatio="none" role="img" aria-label="Average messages per second by interval, oldest first">
+        <path class="grid" d="M0 70H720"/>
+        {rates.map((n,i)=>{
+          // A tick at the baseline distinguishes zero from a gap.
+          const height=n===null?0:Math.max(2,132*n/peak);
+          return <rect key={i} x={i*width} width={width*.9} y={136-height} height={height}/>;
+        })}
+      </svg>
+      <small class="title">{gain?'Gain, dB':'No numeric gain recorded'}</small>
+      <svg class="line" viewBox="0 0 720 60" preserveAspectRatio="none" role="img" aria-label="Gain at the end of each interval, oldest first">{gain&&<path d={gain.path}/>}</svg></>,
+    axis:<><div class="axis"><small>{range?peak.toFixed(1):''}</small><small>{range?(peak/2).toFixed(1):''}</small><small>0</small></div>
+      <div class="axis"><small>{gain?.high}</small><small>{gain?.low}</small></div></>,
+    marks:bands.map(([name,marks])=>{
       if(!marks.some(Boolean))return null;
       // Preserve separate outages rather than counting an entire span as offline.
       const ranges:string[]=[];
@@ -68,53 +107,99 @@ function plot(rows:(Sample|null)[]){
       }
       return <div key={name}><svg class="band" aria-hidden="true" viewBox="0 0 720 8" preserveAspectRatio="none">
         {marks.map((on,i)=>on&&<rect key={i} x={i*width} width={width} height="8"/>)}</svg>
-        <small>{name} · {ranges.length>4?ranges.length+' periods':'#'+ranges.join(', ')}</small></div>;
-    })}
-    <div class="pair"><small>{label(0)}</small><small>{label(rows.length-1)}</small></div>
-    <details><summary>Interval details</summary>{rows.slice().reverse().map(r=>r&&record(r))}</details>
-  </>;
+        <small>{name}: {ranges.length>4?ranges.length+' periods':'#'+ranges.join(', ')}</small></div>;
+    }),
+    details:<details><summary>Interval details</summary>{rows.slice().reverse().map(r=>r&&record(r))}</details>};
+}
+// Group faults rather than logging every frame or USB transfer.
+function events(r:Sample){
+  return [r.interval_s===r.uptime_s&&('Restart: '+(services[r.restart]||'reset code '+r.reset)),
+    services[r.health],r.radio===1&&'No SDR',!r.wifi&&'Network offline',r.feed===3&&'Beast disconnected',
+    r.wifi_disconnects&&r.wifi_disconnects+' link disconnects',r.usb_disconnects&&r.usb_disconnects+' USB disconnects',
+    r.usb_errors&&r.usb_errors+' USB errors',r.overruns&&r.overruns+' overruns',r.gaps&&r.gaps+' gaps',
+    r.dropped&&r.dropped+' dropped blocks',r.gain_faults&&r.gain_faults+' gain faults'].filter(Boolean).join(', ');
 }
 // Include end-of-interval service readings alongside interval totals.
 function record(r:Sample){
-    // Group faults rather than logging every frame or USB transfer.
-    const events=[r.interval_s===r.uptime_s&&('Restart: '+(services[r.restart]||'reset code '+r.reset)),
-      services[r.health],r.radio===1&&'No SDR',!r.wifi&&'Network offline',r.feed===3&&'Beast disconnected',
-      r.wifi_disconnects&&r.wifi_disconnects+' link disconnects',r.usb_disconnects&&r.usb_disconnects+' USB disconnects',
-      r.usb_errors&&r.usb_errors+' USB errors',r.overruns&&r.overruns+' overruns',r.gaps&&r.gaps+' gaps',
-      r.dropped&&r.dropped+' dropped blocks',r.gain_faults&&r.gain_faults+' gain faults'].filter(Boolean);
-    return <div key={r.seq}><strong>#{r.seq} · {stamp(r)}</strong>
-      <p>{r.interval_s} s · {r.frames} frames{(r.feed===1||r.feed===3||r.sent>0||r.lost>0)&&
-        <> · {r.sent} sent · {r.lost} lost</>}{r.feed===0&&' · Beast setting unknown'}{r.feed===2&&' · Beast disabled'}</p>
-      {events.length>0&&<p>{events.join(' · ')}</p>}</div>;
+    return <div key={r.seq}><strong>#{r.seq}, {stamp(r)}</strong>
+      <p>{r.interval_s} s, {r.frames} frames{(r.feed===1||r.feed===3||r.sent>0||r.lost>0)&&
+        <>, {r.sent} sent, {r.lost} lost</>}{r.feed===0&&', Beast setting unknown'}{r.feed===2&&', Beast disabled'}</p>
+      {events(r)&&<p>{events(r)}</p>}</div>;
+}
+// Inspect one interval by pointer, touch, buttons or keyboard.
+function Chart({first,rows}:Loaded){
+  // Redraw only when the visible records change, not on selection or live updates.
+  const {plots,axis,marks,details}=useMemo(()=>plot({first,rows}),[first,rows]);
+  // Keep the sequence, not the position, so a refresh cannot move the selection to another record.
+  const [picked,pick]=useState<number|null>(null);
+  // Follow the newest slot until the user selects one, and again after the selection leaves the range.
+  const last=first+rows.length-1,seq=picked!==null&&picked>=first&&picked<=last?picked:last;
+  // A missing slot still has a sequence number.
+  const row=rows[seq-first],rate=rateOf(row);
+  // Describe the measurement, including a slot without one.
+  const reading=rate===null?'No reading':rate.toFixed(1)+' messages/s';
+  // Select the interval whose column contains the pointer.
+  function point(e:PointerEvent){
+    // Both plots have the same width.
+    const box=(e.currentTarget as HTMLElement).getBoundingClientRect();
+    pick(first+Math.min(rows.length-1,Math.max(0,Math.floor((e.clientX-box.left)*rows.length/box.width))));
+  }
+  // Name the ends of the range even without a synchronized clock.
+  function end(i:number){return rows[i]?.utc_s?stamp(rows[i]!):'#'+(first+i)}
+  return <><small class="title">Messages/s</small>
+    <div class="chart history"><div class="gutter">{axis}</div>
+      <div class="plots" onPointerDown={point} onPointerMove={point}>{plots}
+        <i class="cursor" aria-hidden="true" style={{left:100*(seq-first+.5)/rows.length+'%'}}/></div>
+      <div class="marks">{marks}<div class="pair ends"><small>{end(0)}</small><small>{end(rows.length-1)}</small></div></div></div>
+    <div class="inspect"><button type="button" aria-label="Previous interval" disabled={seq<=first} onClick={()=>pick(seq-1)}>Previous</button>
+      <input type="range" aria-label="Selected interval" min={first} max={last} value={seq} aria-valuetext={(row?stamp(row):'#'+seq)+', '+reading} onInput={e=>pick(e.currentTarget.valueAsNumber)}/>
+      <button type="button" aria-label="Next interval" disabled={seq>=last} onClick={()=>pick(seq+1)}>Next</button></div>
+    <div class="readout"><strong>#{seq}{row&&', '+stamp(row)}</strong><p>{reading}{row&&'. Gain: '+gainOf(row)}</p>{row&&events(row)&&<p>{events(row)}</p>}</div>
+    {details}</>;
 }
 
 // Read history only on Overview. Never infer uninterrupted wall time across restarts.
-export function History({log}:{log:NonNullable<Info['history']>}){
+export function History({log,rate}:{log:NonNullable<Info['history']>;rate:number|null}){
   // Each interval normally spans a minute.
   const {first,last,state}=log;
   // Fit the overview to one hour by default.
   const [count,select]=useState(60);
+  // Always load enough slots for the one-hour reference range.
+  const need=Math.max(60,count);
   // Retry independently of the next SD write.
   const [attempt,retry]=useState(0);
-  // Keep loading, error and empty states distinct.
-  const [rows,setRows]=useState<(Sample|null)[]|'error'|null>(null);
-  // Reuse the same SVG between one-second device snapshots.
-  const chart=useMemo(()=>Array.isArray(rows)?plot(rows):null,[rows]);
+  // Keep the requested size with the rows, because a short log returns fewer rows.
+  const [loaded,setLoaded]=useState<Loaded&{need:number}|null>(null);
+  // Keep a failed refresh separate from the records that remain valid.
+  const [failed,fail]=useState(false);
   useEffect(()=>{
     if(!last)return;
     // Cancel the old range when navigating away or changing the selection.
     const controller=new AbortController();
-    loadHistory(first,last,count,controller.signal).then(data=>{if(!controller.signal.aborted)setRows(data)})
-      .catch(()=>{if(!controller.signal.aborted)setRows('error')});
+    loadHistory(first,last,need,controller.signal).then(rows=>{
+      if(controller.signal.aborted)return;
+      setLoaded({first:last-rows.length+1,rows,need});fail(false);
+    }).catch(()=>{if(!controller.signal.aborted)fail(true)});
     return ()=>controller.abort();
-  },[first,last,count,attempt]);
-  return <section><div class="pair"><h2>Message history</h2>
+  },[first,last,need,attempt]);
+  // A larger range needs its own records. A smaller range uses the records already loaded.
+  const usable=loaded&&loaded.need>=count?loaded:null;
+  // Keep the same array between live updates.
+  const visible=useMemo(()=>{
+    if(!usable)return null;
+    // Count back from the newest loaded slot.
+    const rows=usable.rows.slice(-count);
+    return {first:usable.first+usable.rows.length-rows.length,rows};
+  },[usable,count]);
+  return <section class="history-card"><div class="pair"><h2>Message history</h2>
     {!!last&&<div class="seg" role="group" aria-label="Recent intervals">{[15,60,360].map(n=><button key={n} aria-pressed={n===count}
-      onClick={()=>{if(n!==count){setRows(null);select(n)}}}>{n===15?'15 min':n===60?'1 hour':'6 hours'}</button>)}</div>}</div>
+      onClick={()=>{if(n!==count){fail(false);select(n)}}}>{n===15?'15 min':n===60?'1 hour':'6 hours'}</button>)}</div>}</div>
     {!last?<p>{states[state]||'Waiting for the first SD card record.'}</p>:<>
-      {states[state]&&<p>{states[state]}</p>}<small>One bar per recorded interval, usually one minute.</small>
-      {rows==='error'?<p role="alert">Could not read the SD card history. <button onClick={()=>{setRows(null);retry(attempt+1)}}>Retry</button></p>:
-        rows?chart:<p role="status">Loading history…</p>}
+      {states[state]&&<p>{states[state]}</p>}
+      {loaded&&<Range rows={loaded.rows.slice(-60)} rate={rate}/>}
+      {failed&&<p role="alert">Could not read the SD card history.{visible&&' The chart shows earlier records.'} <button onClick={()=>{fail(false);retry(attempt+1)}}>Retry</button></p>}
+      <small>One bar per recorded interval, usually one minute.</small>
+      {visible?.rows.length?<Chart {...visible}/>:<div class="empty tall">{!failed&&<p role="status">Loading history…</p>}</div>}
     </>}
   </section>;
 }

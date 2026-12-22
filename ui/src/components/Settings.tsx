@@ -43,7 +43,13 @@ export function useSettings<T>(current:T,stored:boolean,locked:boolean){
   // Show only one action that changes the receiver.
   const actions=<><footer class="save">
     <button type="submit" class="primary" disabled={disabled||!changed}>{saving?'Saving…':'Save'}</button>
-    {draft&&!saving&&<button type="button" onClick={e=>{edit(current);e.currentTarget.form?.querySelector<HTMLElement>('input,select')?.focus()}}>Discard</button>}
+    {draft&&!saving&&<button type="button" onClick={e=>{
+      // The restored radio is checked only after the next render.
+      const form=e.currentTarget.form;
+      edit(current);
+      requestAnimationFrame(()=>(form?.querySelector<HTMLElement>('input[type=radio]:checked:enabled')??
+        form?.querySelector<HTMLElement>('input:enabled,select:enabled'))?.focus());
+    }}>Discard</button>}
     <span role="status" class={changed?'':'ok'}>{saving||error?'':draft&&draft.base!==key?'Changed elsewhere':draft?'Unsaved changes':!stored?'Not saved':confirmed===key?'Saved':''}</span>
   </footer>{error&&<p role="alert">{error}</p>}</>;
   return {value,edit,disabled,save,actions};

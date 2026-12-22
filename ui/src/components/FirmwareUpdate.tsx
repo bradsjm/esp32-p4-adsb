@@ -1,8 +1,31 @@
 import {signal} from '@preact/signals';
-import {api,busy,device,notice,offline,type Info} from '../api';
+import {acceptInfo,api,busy,notice,offline,type Info} from '../api';
+import {Icon} from './Icon';
+import {check,circle,fault} from '../icons';
 
 // Keep Panda's upload progress visible across page changes.
 const progress=signal<number|null>(null);
+// Describe one restart, installation or restore across page changes and reboots.
+type Operation={
+  // Name the operation in the page header.
+  label:string;
+  // List the observable steps. A plain restart has none.
+  steps:readonly string[];
+  // Index the active step, or the step that failed.
+  step:number;
+  // Keep the failure with its step until the next operation.
+  error:string|null;
+};
+// Publish the operation to every page.
+export const operation=signal<Operation|null>(null);
+// Move forward only. A retry cannot return to an earlier step.
+function reach(name:string){
+  // Only the running operation can advance.
+  const o=operation.value;
+  if(o)operation.value={...o,step:Math.max(o.step,o.steps.indexOf(name))};
+}
+// Name a build by version and date, if the receiver reports the date.
+function build(version:string,date?:string|null){return version+(date?', built '+date:'')}
 // Send the app as a raw binary, never as a multipart form.
 function upload(file:File){
   return new Promise<void>((resolve,reject)=>{
@@ -17,13 +40,15 @@ function upload(file:File){
 }
 // Match the new slot and ELF identity before and after accepting a trial.
 async function change(info:Info,file?:File){
-  if(!file&&!confirm('Restore the previous firmware? You cannot switch back without uploading again.'))return;
+  if(!file&&!confirm('Restore previous firmware ('+build(info.previous!,info.previous_build)+')? To return to the running firmware, upload it again.'))return;
   busy.value=true;notice.value='';
+  operation.value={label:file?'Updating firmware':'Restoring previous firmware',
+    steps:file?['Upload','Restart','Verify','Confirm']:['Restart','Verify'],step:0,error:null};
   try{
     // The ESP-IDF application ELF digest starts at offset 176.
     const sha=file?Array.from(new Uint8Array(await file.slice(176,208).arrayBuffer()),b=>b.toString(16).padStart(2,'0')).join(''):null;
     if(file){progress.value=0;await upload(file)}else await api('/api/ota/rollback','');
-    progress.value=null;notice.value='Waiting for restart. Keep this page open.';
+    progress.value=null;reach('Restart');
     // Stop before a pending trial expires.
     const end=Date.now()+175000;
     while(Date.now()<end){
@@ -32,25 +57,34 @@ async function change(info:Info,file?:File){
       let next:Info;
       try{next=await api<Info>('/api/info')}catch{continue}
       if(next.running===info.running)continue;
-      device.value=next;
+      acceptInfo(next);
+      reach('Verify');
       if(file){
         if(next.elf_sha256!==sha)throw Error('The running build differs from the upload. Check the file before retrying.');
         if(next.trial){
-          // Recheck the slot and digest before retrying a rejected or lost confirmation.
-          if(next.ready)try{await api('/api/ota/confirm',sha!)}catch{continue}
+          if(next.ready){
+            reach('Confirm');
+            // A rejected or lost reply is not a result. Recheck the slot and digest before another attempt.
+            await api('/api/ota/confirm',sha!).catch(()=>null);
+          }
           continue;
         }
       }
       if(!next.valid||next.trial)throw Error('The receiver has not confirmed the firmware. Check the running slot.');
-      device.value=next;notice.value='Running '+next.version+' on '+next.running+'.';return;
+      operation.value=null;notice.value='Running '+next.version+' on '+next.running+'.';return;
     }
     throw Error('Firmware change not confirmed. Check the running slot.');
-  }catch(e){notice.value=String(e)}finally{progress.value=null;busy.value=false}
+  }catch(e){
+    // Keep the failed step with its cause. The next operation clears both.
+    const o=operation.value!,error=o.steps[o.step]+' failed. '+(e instanceof Error?e.message:String(e));
+    operation.value={...o,error};notice.value=error;
+  }finally{progress.value=null;busy.value=false}
 }
 // Request one restart and verify the new boot rather than a network interruption.
 async function restart(info:Info){
   if(busy.value||!confirm('Restart receiver? Reception and forwarding will stop during the restart.'))return;
-  busy.value=true;notice.value='Waiting for restart.';
+  busy.value=true;notice.value='';
+  operation.value={label:'Restarting receiver',steps:[],step:0,error:null};
   try{
     // Reserve enough time for each bounded request before polling again.
     const end=Date.now()+60000;
@@ -69,19 +103,23 @@ async function restart(info:Info){
       let next:Info;
       try{next=await api<Info>('/api/info')}catch{continue}
       if(next.boot_id==null||next.boot_id===info.boot_id)continue;
-      device.value=next;offline.value=false;notice.value='Receiver restarted.';return;
+      acceptInfo(next);notice.value='Receiver restarted.';return;
     }
     notice.value='Restart not confirmed. Check the receiver status.';
-  }catch(e){notice.value=String(e)}finally{busy.value=false}
+  }catch(e){notice.value=String(e)}finally{operation.value=null;busy.value=false}
 }
 // Group the application upload and verified fallback controls.
 export function FirmwareUpdate({info}:{info:Info}){
   // Preserve trial, WiFi and operation locks for both firmware actions.
   const locked=busy.value||offline.value||!info.valid||!info.ip;
-  return <><section><h2>Installed firmware</h2><p>{info.version} · {info.running} · {info.build}</p>
+  return <><div class="cols"><section><h2>Running firmware</h2><strong class="version">{info.version}</strong><p>{info.running}, built {info.build}</p>
     <p><a href={`https://github.com/bradsjm/esp32-p4-adsb/releases/download/v${encodeURIComponent(info.version)}/adsb-p4-source.tar.gz`}>Source code</a>
       {' · '}<a href="https://github.com/bradsjm/esp32-p4-adsb">Repository for unpublished builds</a></p>
     {!info.valid&&!info.trial&&<p>Firmware not confirmed.</p>}</section>
+    {info.previous&&<section><h2>Previous firmware</h2><strong class="version">{info.previous}</strong>
+      <p>Other slot{info.previous_build?', built '+info.previous_build:''}</p>
+      <footer><button class="danger" disabled={locked} onClick={()=>change(info)}>Restore previous firmware</button></footer></section>}</div>
+    {operation.value&&operation.value.steps.length>0&&<Steps {...operation.value}/>}
     <form onSubmit={e=>{e.preventDefault();
       // Require a nonempty file before starting the upload.
       const file=new FormData(e.currentTarget).get('image');if(file instanceof File&&file.size)void change(info,file)}}>
@@ -89,12 +127,20 @@ export function FirmwareUpdate({info}:{info:Info}){
         <label>Application image (.bin)<input name="image" required type="file" accept=".bin"/></label>
         <p>Use the OTA image for this board, not the USB installation image. Keep this page open until the receiver confirms the update.</p>
         <footer><button class="primary">Install firmware</button></footer>
-        {progress.value!==null&&<progress aria-label="Upload" max={100} value={progress.value}/>}
       </fieldset>
     </form>
-    {info.previous&&<section><h2>Previous firmware</h2><p>To return to {info.version}, upload it again.</p>
-      <footer><button class="danger" disabled={locked} onClick={()=>change(info)}>Restore {info.previous}</button></footer></section>}
   </>;
+}
+// Show the observable stages of an update. Only the last stage proves success.
+function Steps({label,steps,step,error}:Operation){
+  return <section><h2>{label}</h2><ol class="steps">{steps.map((name,i)=>{
+    // A failed step is no longer active.
+    const active=i===step&&!error,failed=i===step&&!!error;
+    return <li key={name} class={failed?'bad':i<step?'ok':active?'active':undefined} aria-current={active?'step':undefined}>
+      <Icon i={failed?fault:i<step?check:circle}/><span>{name}<small>{failed?'Failed':i<step?'Done':active?'In progress':'Not started'}</small></span></li>;
+  })}</ol>
+  {progress.value!==null&&<progress aria-label="Upload" max={100} value={progress.value}/>}
+  {error&&notice.value!==error&&<p class="bad">{error}</p>}</section>;
 }
 
 // Keep the verified restart separate from installation and rollback.

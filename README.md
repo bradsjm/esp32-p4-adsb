@@ -21,7 +21,7 @@ The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver rec
 
 The driver selects the profile from the USB descriptors. You do not select a dongle in this receiver. A dongle that matches none of these profiles does not receive aircraft here. The driver adjusts manual gain while streaming on the Blog V3, Nooelec SMART V5 and Blog V4L. It briefly pauses reception and resets the sample buffer for the first gain setting, changes to or from tuner AGC, and gain changes on other profiles. The receiver excludes settling samples before measuring the new gain.
 
-The **Receiver** page lists the attached tuner's positive gain steps. Fixed mode uses the nearest available step to the saved request. Fixed with monitoring also reports signal measurements and a suggested step. Automatic mode keeps the manual preference and starts at the step nearest 30 dB. It uses [readsb’s gain algorithm](https://github.com/wiedehopf/readsb/blob/e970d08b560a0d87dd515571865d07a401907f86/readsb.c#L853-L949). Every 19 buffers of 65,536 sample pairs (about 519 ms), it checks noise and loud signals. The first four observations use step multipliers of 8, 4, 2 and 1, even if some observations require no change. Message counts do not control gain.
+The **Receiver** page lists the attached tuner's positive gain steps. Fixed mode uses the nearest available step to the saved request. Fixed with monitoring also reports signal measurements and a suggested step. The gain scale marks the actual gain and the suggested step or automatic target. Automatic mode keeps the manual preference and starts at the step nearest 30 dB. It uses [readsb’s gain algorithm](https://github.com/wiedehopf/readsb/blob/e970d08b560a0d87dd515571865d07a401907f86/readsb.c#L853-L949). Every 19 buffers of 65,536 sample pairs (about 519 ms), it checks noise and loud signals. The first four observations use step multipliers of 8, 4, 2 and 1, even if some observations require no change. Message counts do not control gain. The **Receiver** page shows both noise inputs with their limits: a quiet channel has more than 5% of samples below the quiet level, and a noisy channel has less than 1% of samples below the high-noise level. Loud signals take priority, and a quiet channel does not raise the gain at once.
 
 The receiver uses the P4 decoder’s accepted Mode S frames for sample skips and waits for confirmed gain changes before it resumes measurement. On 29-step tuners with automatic gain control (AGC), the top step enables tuner AGC. The API and history use 590 for this mode, not a measured gain of 59 dB. The API reports an unknown gain as null and a confirmed 0 dB as zero. The existing history format uses zero for both.
 
@@ -203,11 +203,17 @@ Select **Save**. The receiver saves the destination and forwarding state for the
 ## 5. Verify reception from antenna to map
 
 1. On the P4, open **Receiver**. Check that the USB device is attached and the profile identifies your dongle in [Supported RTL-SDR dongles](#supported-rtl-sdr-dongles). Leave gain and decoder settings at their defaults for the first check.
-2. Open **Overview**. With nearby traffic, **Messages** should rise above zero. **Beast output** shows the destination address and port when connected.
-3. Open **Diagnostics → Beast output**. Check **Records sent** twice while messages arrive. The count should increase.
+2. Open **Overview**. **Signal path** shows the state of the radio, decoder, network and Beast output. With nearby traffic, **Messages** should rise above zero.
+3. Check that **Beast output** shows **Sent in last 10 s** while messages arrive. **Connected** means that the TCP connection is open but the page observed no recent send. Neither state proves that the map received the data.
 4. Open the Ultrafeeder map. Look for fresh aircraft updates. Not every Mode S message contains a position. If you have other inputs, map activity alone does not verify this P4.
 
 Overview counts an aircraft after two valid DF17 messages from its address in the same minute of decoded samples. Gain changes do not restart the count or the message rates. The receiver excludes settling samples. A stream restart or sample loss starts a new window.
+
+**Live trend** shows the message rate for the last two minutes. Each point is an average of about ten seconds, so wait at least that long after you move the antenna or change the gain. The line breaks when readings are missing and starts again after a sample loss or a stream restart. The browser keeps this trend only while the page is open.
+
+**Message history** shows the average rate and the gain at the end of each interval from the SD card. Select an interval by pointer, touch, slider or the **Previous** and **Next** buttons. A gap means that no usable record exists. A short bar at the baseline means zero messages. Times use the browser's time zone. The range above the chart compares the current rate with the last 60 intervals.
+
+When readings are paused, delayed or disconnected, the page shows the age of the last reading in the header.
 
 Message history records the Beast state at the end of each interval. The CSV `feed` column uses 1 for connected, 2 for disabled and 3 for enabled but disconnected. Older records use 0 when there was no connection and the setting was unknown. Only 3 marks a disconnection on the chart.
 
@@ -218,7 +224,7 @@ Message history records the Beast state at the end of each interval. The CSV `fe
 | No networks appear | Check coverage at the antenna site. Enter the name manually for a hidden network. On C6 builds, only 2.4 GHz networks can join. |
 | **Waiting for samples** | Check the USB-A connection, dongle profile and receiver power before changing Docker settings. |
 | Messages stay at zero | Check the antenna, cable and local traffic. A TCP connection cannot supply missing radio data. |
-| **Connecting…** or **Waiting for a connection** | Verify the Docker host IP, published TCP port and firewall. Guest Wi-Fi isolation can block access to LAN devices. |
+| **Connecting** | Verify the Docker host IP, published TCP port and firewall. Guest Wi-Fi isolation can block access to LAN devices. |
 | Records increase but the map is empty | Check the map URL and Ultrafeeder logs. Verify the antenna coordinates and allow time for aircraft position reports. |
 
 For a bridge-networked service, run `docker compose port ultrafeeder 30004` in the Compose directory to see the published address. A binding to `127.0.0.1` is not reachable from the P4. Use `docker compose logs --tail=100 ultrafeeder` to check startup and input errors.
@@ -229,8 +235,10 @@ Use over-the-air (OTA) updates only after the wired installation with the two-sl
 
 1. [Download and verify](#download-firmware) `adsb-p4-nano-wifi6-db-ota.bin` for the supported board. Never upload `-install.bin`.
 2. Open **Firmware** on the receiver. Select the verified file under **Application image (.bin)**.
-3. Select **Install firmware**. Keep the page open until the receiver confirms the update.
-4. Check the installed version and confirm that **Records sent** increases again.
+3. Select **Install firmware**. Keep the page open through the **Upload**, **Restart**, **Verify** and **Confirm** steps. A completed upload does not mean that the update succeeded.
+4. Check the version and build date under **Running firmware**. On **Overview**, check that **Beast output** shows **Sent in last 10 s** again.
+
+To return to the previous firmware, select **Restore previous firmware**. The page shows its version and build date. To return to the newer firmware, upload it again.
 
 For a source build, select the same profile's application instead. To update from the command line, install `curl` and `jq`. From the repository root, replace `HOST` with the **P4's** hostname or IP address, not the Ultrafeeder host.
 

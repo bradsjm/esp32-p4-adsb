@@ -72,6 +72,8 @@ export interface Info {
         intervals:number; up:number; down:number;
         // Distinguish samples at converter limits from loud windows.
         noise_dbfs:number; clip_ppm:number; loud_windows:number; meter_us:number|null;
+        // Count samples behind the two noise references. Earlier firmware omits these.
+        noise_low?:number; noise_below_high?:number; noise_samples?:number;
         // Count repeat DF17 addresses when the full minute fits the address table.
         aircraft_minute?:number;
         // Count DF17 messages close to the local noise estimate over the last full minute.
@@ -98,17 +100,90 @@ export interface Info {
   channel:number|null; rssi:number|null; uptime_s:number;
   heap_free:number; heap_min:number; heap_largest:number; psram_free:number; psram_total:number;
   revision:number; cpu_mhz:number; reset_reason:number; flash:number|null; mac:string|null;
+  // Describe the last stored panic, which can predate this boot and this build.
+  last_crash?:{
+    // Identify the build that crashed and the reset it caused.
+    elf_sha256:string; reset_reason:number; first_core:number; persisted:boolean;
+    // List program counters for each core that supplied a trace.
+    core0?:string[]; core1?:string[];
+  }|null;
   version:string; build:string; idf:string; running:string; previous:string|null;
+  // Date the inactive build. Earlier firmware omits this field.
+  previous_build?:string|null;
   trial:boolean; ready:boolean; valid:boolean; elf_sha256:string;
 }
-// Preserve the last snapshot during a network transition.
-export const device=signal<Info|null>(null);
+// Keep one traffic observation, or null where the line must break.
+export type TrendPoint={at:number;rate:number|null};
+// Bind a snapshot to the browser time and to the facts derived from earlier snapshots.
+export type Reading={
+  // Keep the wire format separate from browser observations.
+  info:Info;
+  // Record the browser receipt time in milliseconds.
+  receivedAt:number;
+  // Record the last observed increase of sent records in this Beast session.
+  lastSendAt:number|null;
+  // Retain up to two minutes of message rates from one continuous stream.
+  trend:readonly TrendPoint[];
+};
+// Break comparisons when more than two ordinary polls are missing.
+export const POLL_GAP=3000;
+// Bound the trend to the time an antenna adjustment needs.
+export const TREND_SPAN=120000;
+// Show a send observation long enough to bridge sparse traffic.
+export const SEND_HOLD=10000;
+// Identify one live Beast connection, or null while no connection is usable.
+function session({boot_id,beast:b}:Info){
+  return boot_id!=null&&b?.enabled&&b.available&&b.connected?[boot_id,b.host,b.port,b.connections].join():null;
+}
+// Identify one uninterrupted rate window. The firmware restarts the window when any part changes.
+function stream({boot_id,receiver:rx}:Info){
+  return rx.state==='streaming'&&rx.decoder.active?[boot_id,rx.streams,rx.shadow_enabled,rx.gaps,rx.decoder.dropped].join():null;
+}
+// Derive forwarding activity from two snapshots of the same Beast session.
+function lastSend(prev:Reading,next:Info,at:number,continuous:boolean):number|null{
+  // Compare the connection before its counter.
+  const id=session(next);
+  if(!id||id!==session(prev.info))return null;
+  // A connected session always includes the counter.
+  const added=next.beast!.sent-prev.info.beast!.sent;
+  if(added<0)return null;
+  if(continuous&&added)return at;
+  return prev.lastSendAt!==null&&at-prev.lastSendAt<=SEND_HOLD?prev.lastSendAt:null;
+}
+// Extend the message rate series without joining unrelated streams.
+function extend(prev:Reading|null,next:Info,at:number,continuous:boolean):readonly TrendPoint[]{
+  // Stopped reception has no stream to extend.
+  const id=stream(next);
+  if(!id)return [];
+  // Drop observations that left the visible window. Start again after a clock correction.
+  const points=prev&&at>=prev.receivedAt&&stream(prev.info)===id?prev.trend.filter(p=>p.at>=at-TREND_SPAN):[];
+  // Use null for a snapshot without a completed rate window.
+  const rate=next.receiver.decoder.traffic?.messages_s??null;
+  if(points.length&&points[points.length-1].rate!==null&&(!continuous||rate===null))points.push({at,rate:null});
+  if(rate!==null)points.push({at,rate});
+  return points;
+}
+// Combine a new snapshot with the preceding reading. This function has no side effects.
+export function advance(prev:Reading|null,next:Info,at:number,outage:boolean):Reading{
+  // Measure the receipt gap. A corrected browser clock can make it negative.
+  const gap=prev?at-prev.receivedAt:0;
+  // Compare counters only between uninterrupted polls.
+  const continuous=!outage&&gap>=0&&gap<=POLL_GAP;
+  return {info:next,receivedAt:at,lastSendAt:prev&&gap>=0?lastSend(prev,next,at,continuous):null,trend:extend(prev,next,at,continuous)};
+}
+// Preserve the last reading during a network transition.
+export const device=signal<Reading|null>(null);
 // Signal a lost connection independently of the last reported IP.
 export const offline=signal(false);
 // Suspend ordinary polling while uploading or switching networks.
 export const busy=signal(false);
 // Keep the result visible when the user changes views.
 export const notice=signal('');
+// Accept one verified response. Only this function writes the current reading.
+export function acceptInfo(next:Info){
+  device.value=advance(device.value,next,Date.now(),offline.value);
+  offline.value=false;
+}
 // Return the actual device error on a rejected change.
 export async function api<T>(path:string,body?:string):Promise<T>{
   // Bound a request even in a captive browser without AbortSignal.timeout.
@@ -132,7 +207,7 @@ export async function poll(){
     try{
       // Check the busy flag again after awaiting a radio response.
       const next=await api<Info>('/api/info');
-      if(!busy.value&&start===revision){device.value=next;offline.value=false}
+      if(!busy.value&&start===revision)acceptInfo(next);
     }catch{if(start===revision&&!busy.value)offline.value=true}
   }
   setTimeout(poll,1000);
@@ -164,7 +239,7 @@ export async function saveSettings(path:string,settings:object,verified:(info:In
     await api(path,JSON.stringify(persist?{...settings,persist:true}:settings));
     // Worker activation may lag behind acceptance until samples arrive.
     const next=await api<Info>('/api/info');
-    device.value=next;
+    acceptInfo(next);
     if(!verified(next))throw Error('The receiver did not confirm these settings. Check the values and save again.');
   }finally{busy.value=false}
 }

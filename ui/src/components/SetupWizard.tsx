@@ -71,7 +71,7 @@ export function Beast({feed,locked}:{feed:NonNullable<Info['beast']>;locked:bool
   // Preserve incomplete input across polls and route changes.
   const v=form.value;
   // Identify connection issues separately from configuration errors.
-  const status=!feed.available?'Unavailable':feed.enabled&&!feed.connected?'Waiting for a connection':null;
+  const status=!feed.available?'Unavailable':feed.enabled&&!feed.connected?'Connecting':null;
   // Match the firmware's canonical IPv4 and unicast address requirements.
   const [checked,check]=useState(false);
   // Empty addresses are valid only when output is off.
