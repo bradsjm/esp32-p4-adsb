@@ -111,6 +111,10 @@ static void report_shadow(cJSON *decoder, const decoder_stats_t *dsp, bool known
     cJSON_AddNumberToObject(obj, "noise_dbfs", 20 * log10(s->counts.median / 65535.0));
     cJSON_AddNumberToObject(obj, "clip_ppm", s->counts.clipped * 1e6 / GAIN_SAMPLES);
     cJSON_AddNumberToObject(obj, "loud_windows", s->counts.loud);
+    // Publish the counts that gain control compares, so clients need no second estimate.
+    cJSON_AddNumberToObject(obj, "noise_low", s->counts.low);
+    cJSON_AddNumberToObject(obj, "noise_below_high", s->counts.below_high);
+    cJSON_AddNumberToObject(obj, "noise_samples", GAIN_SAMPLES);
     // The rolling window starts with one interval and grows to twenty.
     const traffic_t *t = &s->traffic;
     // Derive duration from whole transfers rather than rounding to half seconds.
@@ -323,8 +327,13 @@ cJSON *diagnostics(void)
     // Read the inactive version without changing boot selection.
     esp_app_desc_t previous;
     if (other && !esp_ota_get_state_partition(other, &status) && status == ESP_OTA_IMG_VALID &&
-        !esp_ota_get_partition_description(other, &previous) && ota_same_project(previous.project_name))
+        !esp_ota_get_partition_description(other, &previous) && ota_same_project(previous.project_name)) {
         cJSON_AddStringToObject(doc, "previous", previous.version);
-    else cJSON_AddNullToObject(doc, "previous");
+        // Equal versions differ only by build date.
+        optional(doc, "previous_build", previous.date);
+    } else {
+        cJSON_AddNullToObject(doc, "previous");
+        cJSON_AddNullToObject(doc, "previous_build");
+    }
     return doc;
 }
