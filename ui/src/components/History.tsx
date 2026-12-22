@@ -182,23 +182,23 @@ export function History({log,rate}:{log:NonNullable<Info['history']>;rate:number
     }).catch(()=>{if(!controller.signal.aborted)fail(true)});
     return ()=>controller.abort();
   },[first,last,need,attempt]);
-  // A larger range needs its own records. A smaller range uses the records already loaded.
-  const usable=loaded&&loaded.need>=count?loaded:null;
-  // Keep the same array between live updates.
+  // Keep the same array between live updates. Show the loaded records until a larger range arrives.
   const visible=useMemo(()=>{
-    if(!usable)return null;
+    if(!loaded)return null;
     // Count back from the newest loaded slot.
-    const rows=usable.rows.slice(-count);
-    return {first:usable.first+usable.rows.length-rows.length,rows};
-  },[usable,count]);
+    const rows=loaded.rows.slice(-count);
+    return {first:loaded.first+loaded.rows.length-rows.length,rows};
+  },[loaded,count]);
+  // Name the pending range, because the chart still shows a shorter one.
+  const pending=!!loaded&&loaded.need<count&&!failed;
   return <section class="history-card"><div class="pair"><h2>Message history</h2>
     {!!last&&<div class="seg" role="group" aria-label="Recent intervals">{[15,60,360].map(n=><button key={n} aria-pressed={n===count}
       onClick={()=>{if(n!==count){fail(false);select(n)}}}>{n===15?'15 min':n===60?'1 hour':'6 hours'}</button>)}</div>}</div>
     {!last?<p>{states[state]||'Waiting for the first SD card record.'}</p>:<>
       {states[state]&&<p>{states[state]}</p>}
       {loaded&&<Range rows={loaded.rows.slice(-60)} rate={rate}/>}
-      {failed&&<p role="alert">Could not read the SD card history.{visible&&' The chart shows earlier records.'} <button onClick={()=>{fail(false);retry(attempt+1)}}>Retry</button></p>}
-      <small>One bar per recorded interval, usually one minute.</small>
+      {failed&&<p role="alert">Could not read the SD card history.{visible&&' The chart shows the records already loaded.'} <button onClick={()=>{fail(false);retry(attempt+1)}}>Retry</button></p>}
+      <small>{pending?'Loading more records…':'One bar per recorded interval, usually one minute.'}</small>
       {visible?.rows.length?<Chart {...visible}/>:<div class="empty tall">{!failed&&<p role="status">Loading history…</p>}</div>}
     </>}
   </section>;

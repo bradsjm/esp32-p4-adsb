@@ -98,7 +98,7 @@ button.row{text-align:left;margin:8px 0;padding:8px 12px}
 .option input:checked{background:var(--accent)}.option input:checked:before{margin-left:auto}
 .option input:disabled{opacity:.5;cursor:default}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0;font-size:14px}
-.stats>div+div{border-left:1px solid var(--line-strong);padding-left:14px}.stats b{display:block;font-size:21px;color:var(--text)}.live b{font-size:28px}.stats small{font-weight:500}
+.stats>div+div{border-left:1px solid var(--line-strong);padding-left:14px}.stats b{display:block;font-size:21px;color:var(--text)}.stats b.warn{color:var(--warn-text)}.live b{font-size:28px}.stats small{font-weight:500}
 .metric{margin:16px 0 8px}.bar,.band,.plot,.line,.split{display:flex;background:var(--well);width:100%;height:10px;border-radius:3px;overflow:hidden}
 .bar{margin-bottom:6px}.bar i{background:var(--data)}.bar .over{background:var(--bad-text)}.bar .extra{background:var(--ok-text);border-left:2px solid var(--panel)}
 /* The bar marks the actual gain. The diamond marks the target or recommendation. */
@@ -118,7 +118,7 @@ h3{font-size:15px;margin-top:16px}.noise>div{margin-top:10px}.gauge{position:rel
 @media(max-width:480px){.strength>.pair,.timing{align-items:start;flex-direction:column}}
 .plot{height:120px;fill:var(--data)}.band{fill:var(--warn-text);margin:6px 0 2px}.line{height:60px;fill:none;stroke:var(--data);stroke-width:2;overflow:visible}.line path,.grid{vector-effect:non-scaling-stroke;stroke-linecap:round}.grid{stroke:var(--line-strong)}
 .chart{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 8px;margin:8px 0 4px}.axis{display:flex;flex-direction:column;justify-content:space-between;text-align:right}.axis small,.ends small,.title{font-size:13px;line-height:1.2}
-.trend .line{height:100px;stroke-width:4}.title{display:block}.plots{position:relative;touch-action:pan-y;cursor:crosshair}.plots .title{height:16px;margin:12px 0 6px}
+.trend .line{height:100px;stroke-width:3}.title{display:block}.plots{position:relative;touch-action:pan-y;cursor:crosshair}.plots .title{height:16px;margin:12px 0 6px}
 .gutter .axis:first-child{height:120px;margin-bottom:34px}.gutter .axis+.axis{height:60px}.marks{grid-column:2;margin-top:8px}
 .cursor{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--text);pointer-events:none}
 .inspect{display:flex;gap:10px;align-items:center;margin-top:12px}.inspect input{flex:1;min-width:0;margin:0;padding:0;border:0;background:none}.inspect button{flex:none}.readout{min-height:96px;margin-top:8px}
@@ -127,7 +127,7 @@ details>div+div{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
  .bar,.split,.gauge,.gain-scale,.segments,.bars,.key,.cursor{forced-color-adjust:none}.bar,.split,.gauge,.gain-scale{background:Canvas;outline:1px solid CanvasText}
  .key{color:CanvasText}.key dd,.key small,.key dt{color:CanvasText}
  .bar i,.split i,.gauge i,.gauge b,.cursor,.gain-scale span,.gain-chart b,.strength .key i,.segments .on,.bars .on{background:CanvasText}.gain-chart i{background:Canvas;border-color:CanvasText}.gauge b,.gain-chart b{box-shadow:0 0 0 2px Canvas}.segments i,.bars i{border-color:CanvasText}}
-@media(min-width:960px){.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px;align-items:start;margin:-14px 0}.cols>div>:first-child{margin-top:14px}.cols>section:only-child{grid-column:1/-1}
+@media(min-width:960px){.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px;align-items:start;margin:-14px 0}.cols>section:only-child{grid-column:1/-1}
  .path ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}.path li{display:flex;flex-direction:column;align-items:start;gap:4px;padding:0}.path strong{text-align:left}
  .path a{margin:0}.path li:not(:last-child):before{left:auto;right:-14px;top:21px;bottom:auto;width:26%;height:2px}}
 /* Only gain changes move a marker. Values and frequent changes update at once. */

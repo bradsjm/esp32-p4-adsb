@@ -211,7 +211,7 @@ Overview counts an aircraft after two valid DF17 messages from its address in th
 
 **Live trend** shows the message rate for the last two minutes. Each point is an average of about ten seconds, so wait at least that long after you move the antenna or change the gain. The line breaks when readings are missing and starts again after a sample loss or a stream restart. The browser keeps this trend only while the page is open.
 
-**Message history** shows the average rate and the gain at the end of each interval from the SD card. Select an interval by pointer, touch, slider or the **Previous** and **Next** buttons. A gap means that no usable record exists. A short bar at the baseline means zero messages. Times use the browser's time zone. The range above the chart compares the current rate with the last 60 intervals.
+**Message history** shows the average rate and the gain at the end of each interval from the SD card. Select an interval by pointer, touch, slider or the **Previous** and **Next** buttons. A gap means that no usable record exists. A short bar at the baseline means zero messages. Times use the browser's time zone. Records written before the receiver synchronized its clock show the boot number and uptime instead. The range above the chart compares the current rate with the last 60 intervals.
 
 When readings are paused, delayed or disconnected, the page shows the age of the last reading in the header.
 

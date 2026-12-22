@@ -138,9 +138,9 @@ export function noise(s:Pick<Shadow,'noise_low'|'noise_below_high'|'noise_sample
   // Earlier firmware omits these counts.
   const {noise_low:low,noise_below_high:below,noise_samples:samples}=s;
   if(low===undefined||below===undefined||!samples||samples<0)return null;
-  // Equality does not cross either limit.
-  return [{name:'Samples below the quiet level',share:100*low/samples,limit:5,text:low*100>5*samples?'Above 5%: quiet channel':'Not above 5%'},
-    {name:'Samples below the high-noise level',share:100*below/samples,limit:1,text:below*100<samples?'Below 1%: high noise':'Not below 1%'}];
+  // Equality does not cross either limit. Only the firmware reason gives a verdict, because loud signals take priority.
+  return [{name:'Samples below the quiet level',share:100*low/samples,limit:5,text:low*100>5*samples?'Above 5%':'Not above 5%'},
+    {name:'Samples below the high-noise level',share:100*below/samples,limit:1,text:below*100<samples?'Below 1%':'Not below 1%'}];
 }
 // Show both noise inputs of the last observation without predicting a gain change.
 function Noise({s}:{s:Shadow}){
