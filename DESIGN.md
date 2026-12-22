@@ -79,9 +79,6 @@ Use the text variants for words and symbols. All of them have at least 4.7:1 con
 
 - **Card Shadow** (`rgb(17 24 39 / .05)` / transparent, `--shadow-1`): Cards in light mode only.
 
-### Declared but unused
-
-No style rule uses these variables: `--text-4`, `--on-text`, `--edge`, `--thumb`, `--ok`, `--warn`, `--bad`, `--ok-soft`, `--bad-soft`, `--heat`, `--glow`, `--mono`, `--shadow-pop`, `--r-sm` and `--r-md`. Do not treat them as established patterns. In particular, `--text-4` has only 2.23:1 contrast on a light card and must not carry text.
 
 ## 3. Typography Rules
 
@@ -263,7 +260,7 @@ The layout is compact because the page is used for repeated checks. Spend space 
 - **Controls**: Buttons and fields use `--fill`, one step away from the card.
 - **Selection**: An inset `0 -3px` accent line marks the current item. It is not elevation.
 - **Markers**: A 2px `--panel` ring separates a marker from the track behind it.
-- **Overlays**: The interface has no modals, menus, toasts, gradients, blur or glass effects. `--shadow-pop` is declared as `0 12px 32px rgb(17 24 39 / .16)` in light mode and `rgb(0 0 0 / .5)` in dark mode, but no component uses it.
+- **Overlays**: The interface has no modals, menus, toasts, gradients, blur or glass effects.
 
 ## 7. Do's and Don'ts
 
@@ -285,7 +282,7 @@ The layout is compact because the page is used for repeated checks. Spend space 
 - Don't show success before the receiver confirms it.
 - Don't add web fonts, remote assets, images or a component library. The page must work offline and stay under 128 KiB compressed.
 - Don't use color, gradients or illustrations as decoration.
-- Don't use `--text-4` or a chart color for text.
+- Don't use a chart color for text.
 - Don't animate live numbers, charts or page changes.
 - Don't hide navigation behind a menu button on phones.
 - Don't nest cards or add heavier shadows to create emphasis.

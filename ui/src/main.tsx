@@ -3,7 +3,7 @@ import {signal} from '@preact/signals';
 import {device,offline,notice,poll,busy,type Info,type Reading} from './api';
 import {SetupWizard,Beast,EthernetIdentity} from './components/SetupWizard';
 import {Advanced} from './components/Advanced';
-import {Receiver,Rows,db} from './components/Receiver';
+import {Receiver,Rows} from './components/Receiver';
 import {History,Storage} from './components/History';
 import {FirmwareUpdate,Restart,operation} from './components/FirmwareUpdate';
 import {LiveTrend} from './components/LiveTrend';

@@ -4,7 +4,7 @@ import {Icon} from './Icon';
 import {db} from './Receiver';
 
 // Pair each tone with a symbol and a state word, so color is never the only signal.
-export type Tone='ok'|'warn'|'bad'|'off';
+type Tone='ok'|'warn'|'bad'|'off';
 // Draw one distinct symbol per tone.
 export const symbols:Record<Tone,string>={ok:check,warn,bad:faultIcon,off:circle};
 // Describe one stage between the antenna and the server.
@@ -84,7 +84,7 @@ function beastStage(d:Info,sent:boolean):Stage{
 // Report whether this session sent records recently, measured at the displayed time.
 function sentRecently(r:Reading,now:number){return r.lastSendAt!==null&&now-r.lastSendAt<=SEND_HOLD}
 // Order the stages as messages travel through the receiver.
-export function stages(r:Reading,now:number):Stage[]{
+function stages(r:Reading,now:number):Stage[]{
   // Attach a current service fault to the stage that owns it.
   const d=r.info,problem=currentFault(d);
   return [radioStage(d),decoderStage(d),networkStage(d),beastStage(d,sentRecently(r,now))].map((stage,i)=>

@@ -113,7 +113,7 @@ export interface Info {
   trial:boolean; ready:boolean; valid:boolean; elf_sha256:string;
 }
 // Keep one traffic observation, or null where the line must break.
-export type TrendPoint={at:number;rate:number|null};
+type TrendPoint={at:number;rate:number|null};
 // Bind a snapshot to the browser time and to the facts derived from earlier snapshots.
 export type Reading={
   // Keep the wire format separate from browser observations.
@@ -126,7 +126,7 @@ export type Reading={
   trend:readonly TrendPoint[];
 };
 // Break comparisons when more than two ordinary polls are missing.
-export const POLL_GAP=3000;
+const POLL_GAP=3000;
 // Bound the trend to the time an antenna adjustment needs.
 export const TREND_SPAN=120000;
 // Show a send observation long enough to bridge sparse traffic.
@@ -164,7 +164,7 @@ function extend(prev:Reading|null,next:Info,at:number,continuous:boolean):readon
   return points;
 }
 // Combine a new snapshot with the preceding reading. This function has no side effects.
-export function advance(prev:Reading|null,next:Info,at:number,outage:boolean):Reading{
+function advance(prev:Reading|null,next:Info,at:number,outage:boolean):Reading{
   // Measure the receipt gap. A corrected browser clock can make it negative.
   const gap=prev?at-prev.receivedAt:0;
   // Compare counters only between uninterrupted polls.
@@ -213,7 +213,7 @@ export async function poll(){
   setTimeout(poll,1000);
 }
 // Count contributions separately from confirmed broadcasts.
-export type DecoderWindow={
+type DecoderWindow={
   // Keep experimental candidates out of ordinary reception totals.
   stock_es:number;extra_es:number;experimental_es:number;
   // Index both arrays by the bit position in the option mask.

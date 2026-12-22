@@ -3,39 +3,31 @@
  --canvas:light-dark(#EFF1F4,#0D0F12);--panel:light-dark(#FFFFFF,#16191E);--fill:light-dark(#F3F5F8,#25282D);--fill-2:light-dark(#EBEEF2,#2D3137);
  /* Recessed wells: progress and meter tracks, graph plots, code, and logs. */
  --well:light-dark(#EBEEF2,#101216);
- /* The top edge of a dark panel or summary: a faint highlight, none in light. */
- --edge:light-dark(transparent,rgb(255 255 255/.05));
- --text:light-dark(#1D1F23,#ECEDEF);--text-2:light-dark(#4B5059,#B9BDC4);--text-3:light-dark(#60666F,#8D939C);--text-4:light-dark(#A9AEB6,#5E646D);
- --on-text:light-dark(#FFFFFF,#141518);
+ --text:light-dark(#1D1F23,#ECEDEF);--text-2:light-dark(#4B5059,#B9BDC4);--text-3:light-dark(#60666F,#8D939C);
  --line:light-dark(rgb(17 24 39/.08),rgb(255 255 255/.08));--line-strong:light-dark(rgb(17 24 39/.14),rgb(255 255 255/.14));
  --accent:#1F63E6;--accent-hover:#1A55C8;--on-accent:#FFFFFF;
  --accent-soft:light-dark(rgb(47 116 245/.10),rgb(47 116 245/.18));--accent-text:light-dark(#1F63E6,#7AA7F5);
  /* Opaque selected fill: the soft accent already mixed onto the panel color, for selected and active surfaces. */
  --accent-fill:light-dark(color-mix(in srgb,#2F74F5 10%,#FFFFFF),color-mix(in srgb,#2F74F5 18%,#16191E));
- /* Off switch thumb: white in light, gray in dark so it does not look like a hole in the track. */
- --thumb:light-dark(#FFFFFF,#8D939C);
- --ok:#2FA35A;--warn:#E59A0B;--bad:#E0453A;
  --ok-text:light-dark(#1B7A41,#5CC487);--warn-text:light-dark(#8A5A00,#E59A0B);--bad-text:light-dark(#C4362C,#FF7B70);
- /* Signal colors for non-text graphics only: telemetry lines and fills (data), and active heating (heat). */
- --data:light-dark(#09758D,#4CC3E0);--heat:light-dark(#E8662A,#FF8A4C);
- --ok-soft:light-dark(rgb(47 163 90/.10),rgb(47 163 90/.16));--warn-soft:light-dark(rgb(229 154 11/.10),rgb(229 154 11/.16));--bad-soft:light-dark(rgb(224 69 58/.10),rgb(224 69 58/.16));
- --shadow-1:0 1px 2px light-dark(rgb(17 24 39/.05),transparent);--shadow-pop:0 12px 32px light-dark(rgb(17 24 39/.16),rgb(0 0 0/.5));
- --r-sm:4px;--r-md:6px;--r-lg:8px;--r-xl:12px;
- --glow:transparent;
+ /* Signal color for non-text graphics only: telemetry lines and fills. */
+ --data:light-dark(#09758D,#4CC3E0);
+ --warn-soft:light-dark(rgb(229 154 11/.10),rgb(229 154 11/.16));
+ --shadow-1:0 1px 2px light-dark(rgb(17 24 39/.05),transparent);
+ --r-lg:8px;--r-xl:12px;
  --face:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,Roboto,"Noto Sans","PingFang SC","Microsoft YaHei",sans-serif;
- --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
  font:15px/1.5 var(--face);accent-color:var(--accent)}
 :root:has(>head>meta[name=color-scheme][content=dark]){color-scheme:dark}
 :root:has(>head>meta[name=color-scheme][content=light]){color-scheme:light}
 /* Older captive-portal web views without light-dark() get the plain light palette. */
 @supports not (color:light-dark(#000,#fff)){:root{color-scheme:light;
- --canvas:#EFF1F4;--panel:#FFFFFF;--fill:#F3F5F8;--fill-2:#EBEEF2;--well:#EBEEF2;--edge:transparent;
- --text:#1D1F23;--text-2:#4B5059;--text-3:#60666F;--text-4:#A9AEB6;--on-text:#FFFFFF;
+ --canvas:#EFF1F4;--panel:#FFFFFF;--fill:#F3F5F8;--fill-2:#EBEEF2;--well:#EBEEF2;
+ --text:#1D1F23;--text-2:#4B5059;--text-3:#60666F;
  --line:rgb(17 24 39/.08);--line-strong:rgb(17 24 39/.14);
- --thumb:#FFFFFF;--accent-soft:rgb(47 116 245/.10);--accent-text:#1F63E6;--accent-fill:#EAF1FE;
- --ok-text:#1B7A41;--warn-text:#8A5A00;--bad-text:#C4362C;--data:#09758D;--heat:#E8662A;
- --ok-soft:rgb(47 163 90/.10);--warn-soft:rgb(229 154 11/.10);--bad-soft:rgb(224 69 58/.10);
- --shadow-1:0 1px 2px rgb(17 24 39/.05);--shadow-pop:0 12px 32px rgb(17 24 39/.16)}}
+ --accent-soft:rgb(47 116 245/.10);--accent-text:#1F63E6;--accent-fill:#EAF1FE;
+ --ok-text:#1B7A41;--warn-text:#8A5A00;--bad-text:#C4362C;--data:#09758D;
+ --warn-soft:rgb(229 154 11/.10);
+ --shadow-1:0 1px 2px rgb(17 24 39/.05)}}
 /* Base elements, focus ring and helpers. The focus ring is a solid 2px accent outline, so it stays visible on a phone. */
 *{box-sizing:border-box}[hidden]{display:none!important}
 /* Touch shows the :active fill of a control, so the browser tap highlight would draw a second press mark. */

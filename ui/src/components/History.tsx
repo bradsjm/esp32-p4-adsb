@@ -30,11 +30,11 @@ function stamp(r:Sample){
     'Boot '+r.boot_id+', '+r.uptime_s+' s';
 }
 // Use the actual duration, including a partial first interval after a reboot.
-export function rateOf(r:Sample|null){return r?.interval_s?r.frames/r.interval_s:null}
+function rateOf(r:Sample|null){return r?.interval_s?r.frames/r.interval_s:null}
 // Older records use zero for both an unknown gain and 0 dB.
 function gainOf(r:Sample){return r.gain_tenth_db?db(r.gain_tenth_db):'Unknown or 0 dB'}
 // Compare the current rate with the range of recent interval averages.
-export function reference(rows:(Sample|null)[]){
+function reference(rows:(Sample|null)[]){
   // A measured zero is part of the range. A missing record is not.
   const rates=rows.map(rateOf).filter((n):n is number=>n!==null);
   return rates.length?{count:rates.length,min:Math.min(...rates),max:Math.max(...rates)}:null;

@@ -134,7 +134,7 @@ function Strength({rx,stale}:{rx:Info['receiver'];stale:boolean}){
 }
 
 // Compare unrounded sample counts with the two limits that automatic gain uses.
-export function noise(s:Pick<Shadow,'noise_low'|'noise_below_high'|'noise_samples'>){
+function noise(s:Pick<Shadow,'noise_low'|'noise_below_high'|'noise_samples'>){
   // Earlier firmware omits these counts.
   const {noise_low:low,noise_below_high:below,noise_samples:samples}=s;
   if(low===undefined||below===undefined||!samples||samples<0)return null;
