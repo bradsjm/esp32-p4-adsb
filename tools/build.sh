@@ -7,14 +7,13 @@ board=${1-c5}
 actions=(build)
 if [[ $# == 2 && $board == c5 && $2 == --release ]]; then
   actions+=(merge-bin)
-elif [[ $# -gt 1 || ($board != c5 && $board != c6 && $board != eth) ]]; then
-  echo "Usage: $0 [c5 [--release]|c6|eth]" >&2
+elif [[ $# -gt 1 || ($board != c5 && $board != c6 && $board != eth && $board != c5-wifi && $board != c6-wifi) ]]; then
+  echo "Usage: $0 [c5 [--release]|c6|eth|c5-wifi|c6-wifi]" >&2
   exit 1
 fi
 case $board in
   c5) build_dir=build ;;
-  c6) build_dir=build-c6 ;;
-  eth) build_dir=build-eth ;;
+  *) build_dir=build-$board ;;
 esac
 mkdir -p "firmware/$build_dir"
 # Keep the qualified USB driver local to this build, with the qualified V3 live tuner path.
@@ -58,6 +57,6 @@ if [[ ${2-} == --release ]]; then
   sdkconfig="${config_dir#firmware/}/sdkconfig"
 fi
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e IDF_COMPONENT_CHECK_NEW_VERSION=0 -e IDF_TARGET=esp32p4 \
-  -e "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.$board" \
+  -e "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.${board%-wifi}" \
   -v "$PWD/firmware:/project" -v "$PWD/ui/dist:/ui:ro" -w /project espressif/idf:v5.5.4 idf.py \
   -B "$build_dir" -DADSB_BOARD="$board" -DSDKCONFIG="/project/$sdkconfig" "${actions[@]}"

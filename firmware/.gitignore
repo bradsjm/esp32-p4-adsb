@@ -2,6 +2,8 @@
 /build/
 /build-c6/
 /build-eth/
+/build-c5-wifi/
+/build-c6-wifi/
 /managed_components/
 /sdkconfig
 /sdkconfig.old

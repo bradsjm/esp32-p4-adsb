@@ -20,6 +20,7 @@ typedef struct {
     char mac[18]; // Selected interface address.
     char error[96]; // Last connection or storage issue.
     bool configured; // Saved SSID exists, or Ethernet is selected.
+    bool setup_override; // Temporary network setup requested with BOOT.
     bool ap; // Setup radio is available.
     bool link; // Physical link or association is present.
     uint32_t stage; // Nonzero until the handover finishes.

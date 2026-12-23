@@ -29,7 +29,15 @@ void network_lease_acquired(void);
 void network_lease_lost(void);
 // Copy an identity into the snapshot. Caller must hold network_lock.
 void network_identify(const settings_t *cfg);
-// Start the selected backend after common netif setup.
-esp_err_t network_backend_start(void);
-// Advance the selected backend. Caller holds network_lock.
-void network_backend_tick(int64_t now);
+#if ADSB_HAS_ETH
+// Select the wired route only after probing the link on dual boards.
+esp_err_t network_eth_start(bool default_name);
+// Advance the wired route with network_lock held.
+void network_eth_tick(void);
+#endif
+#if CONFIG_ESP_HOSTED_ENABLED
+// Start the radio only on a Wi-Fi boot.
+esp_err_t network_wifi_start(void);
+// Advance station transitions with network_lock held.
+void network_wifi_tick(int64_t now);
+#endif

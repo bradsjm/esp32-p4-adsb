@@ -8,10 +8,11 @@ set(MAIN_SRCS
     "web/web.c" "web/metrics.c" "web/ota.c"
     "system/settings.c" "system/diagnostics.c" "system/boot_policy.c" "system/health.c" "system/crash.c" "system/startup.c")
 
-# Register exactly one transport backend for the selected board profile.
+# Include only the physical interfaces available on this board.
 if(CONFIG_ESP_HOSTED_ENABLED)
     list(APPEND MAIN_SRCS "network/network_wifi.c" "network/wifi_health.c" "network/pd_net_dns.c")
-else()
+endif()
+if(ADSB_HAS_ETH)
     list(APPEND MAIN_SRCS "network/network_eth.c")
 endif()
 
@@ -24,6 +25,9 @@ idf_component_register(
     EMBED_FILES "/ui/index.html.gz"
     EMBED_TXTFILES "web/recovery.html"
     INCLUDE_DIRS "receiver" "decoder" "output" "network" "history" "web" "system")
+
+# Share the same board capability with C dispatch and settings handlers.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ADSB_HAS_ETH=${ADSB_HAS_ETH})
 
 # Tag each IDF backtrace with its CPU without replacing the panic handler.
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=panic_print_backtrace")

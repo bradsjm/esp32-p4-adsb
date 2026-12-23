@@ -6,7 +6,7 @@
 #include "ota.h"
 #include "acquisition.h"
 
-// Initialize the hosted radio before exposing device management.
+// Select one network before exposing device management.
 void app_main(void)
 {
     crash_prepare();

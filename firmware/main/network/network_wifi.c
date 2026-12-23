@@ -445,7 +445,7 @@ static void roam(int64_t now, unsigned token, bool online)
 }
 
 // Run the staged join once, then either keep it for confirmation or restore settings.
-void network_backend_tick(int64_t now)
+void network_wifi_tick(int64_t now)
 {
     if (restoring) {
         if (now < mode_retry) return;
@@ -716,7 +716,7 @@ esp_err_t network_scan(wifi_ap_record_t *records, uint16_t *count)
 }
 
 // Bring up the hosted radio before advertising the management service.
-esp_err_t network_backend_start(void)
+esp_err_t network_wifi_start(void)
 {
     sta = esp_netif_create_default_wifi_sta();
     ap = esp_netif_create_default_wifi_ap();
