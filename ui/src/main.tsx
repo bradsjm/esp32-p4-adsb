@@ -9,6 +9,9 @@ import {FirmwareUpdate,Restart,operation} from './components/FirmwareUpdate';
 import {LiveTrend} from './components/LiveTrend';
 import {SignalPath,STALE,ago,currentFault,summarize,symbols} from './components/SignalPath';
 import {WifiSignal} from './components/WifiPicker';
+import {BandForm} from './components/WifiBand';
+import {Concerns,Roaming,WifiQuality} from './components/LinkHealth';
+import {beastConcerns,wifiConcerns} from './wifiHealth';
 import {Icon} from './components/Icon';
 import {activity,cpu,wifi,upload,radio,history,pause,play} from './icons';
 import '../style.css';
@@ -88,7 +91,8 @@ function Diagnostics({d,live}:{d:Info;live:Info}){
     <details><summary>Decoder <small>{!dsp.available?'Unavailable':dsp.active?'Decoding':'Waiting for samples'}. {counts([[dsp.dropped,'dropped blocks']])}</small></summary><Rows values={{'DF17/18 frames':dsp.df17_18.toLocaleString(),'Mode S frames':dsp.frames.toLocaleString(),
       'Decoded blocks':dsp.blocks.toLocaleString(),'Peak queue depth':dsp.queue_peak,'Mean per block':dsp.mean_us===null?null:dsp.mean_us+' µs','Peak per block':dsp.blocks?dsp.peak_us+' µs':null}}/></details>
     {feed&&<details><summary>Beast output <small>{!feed.available?'Unavailable':!feed.enabled?'Off':feed.connected?'Connected':'Not connected'}. {counts([[feed.lost,'records lost']])}</small></summary><Rows values={{'TCP attempts':feed.attempts,'Records sent':feed.sent.toLocaleString(),
-      'Records queued now':feed.queued,'Peak records queued':feed.peak}}/></details>}
+      'Records queued now':feed.queued,'Peak records queued':feed.peak,'Lost: expired':feed.lost_expired??null,'Lost: queue full':feed.lost_overflow??null,
+      'Lost: send failed':feed.lost_unsent??null,'Lost: stream closed':feed.lost_retired??null,'Lost: not connected':feed.lost_unavailable??null}}/></details>}
   </section>
   <details class="panel"><summary>Device and memory</summary><Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz',...(d.transport==='ethernet'?{'Ethernet MAC':d.mac}:{'Coprocessor firmware':d.coprocessor_version,'Station MAC':d.mac}),'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'ELF SHA-256':d.elf_sha256}}/>
       <Rows values={{'Free internal memory':memory(d.heap_free),'Minimum free':memory(d.heap_min),'Largest block':memory(d.heap_largest),'Free PSRAM':memory(d.psram_free),'Total PSRAM':memory(d.psram_total),Flash:memory(d.flash)}}/></details>
@@ -115,13 +119,16 @@ function Dashboard({live,shown,stale}:{live:Info;shown:Reading;stale:boolean}){
     </div>
     <div hidden={current!=='Decoder'}><Advanced decoder={dsp} options={dsp.options} locked={locked}/></div>
     <div class="cols" hidden={current!=='Network'}>
-      {d.beast&&<Beast feed={d.beast} locked={locked}/>}
+      {d.beast&&<Beast feed={d.beast} concerns={stale?[]:beastConcerns(d)} locked={locked||stale}/>}
       {d.transport==='ethernet'
         ?<section><h2>Ethernet</h2><Rows values={{Link:d.link?'Connected':'No cable','IP address':d.ip,Hostname:d.hostname}}/>
           <details><summary>Device name</summary>
             <EthernetIdentity info={live} locked={locked||!!frozen.value}/></details></section>
         :<section><h2>Wi-Fi</h2><div class="row"><span>Signal</span><WifiSignal rssi={d.rssi} channel={d.channel}/></div>
           <Rows values={{'Wi-Fi network':d.ssid,'IP address':d.ip}}/>
+          {!stale&&<Concerns list={wifiConcerns(d)}/>}
+          <BandForm info={live} actual={stale||!d.ip?null:d.band} locked={locked||stale}/>
+          <WifiQuality d={d}/><Roaming d={d}/>
           <details><summary>Wi-Fi and device name</summary><p>Changing either name reconnects Wi-Fi.</p>
             <SetupWizard info={live} finish={home} paused={!!frozen.value}/></details></section>}
     </div>
@@ -131,6 +138,8 @@ function Dashboard({live,shown,stale}:{live:Info;shown:Reading;stale:boolean}){
 }
 // After confirmation the new network becomes the receiver's home address.
 function home(){location.hash='/overview'}
+// A confirmed band returns to the page that changed it.
+function network(){location.hash='/network'}
 // The live connection, setup and trial warnings always override a paused snapshot.
 function App(){
   // Keep one reading for this render.
@@ -156,15 +165,15 @@ function App(){
       {!setup&&<div class={'status '+status.tone}><Icon i={symbols[status.tone]}/><span>{status.to?<a href={'#/'+status.to}>{status.text}</a>:status.text}{stale&&<small>Last reading {ago(now-shown.receivedAt)}</small>}</span></div>}
     </header>
     {!setup&&<nav aria-label="Receiver pages">{Object.entries(views).map(([name,icon])=><a key={name} href={'#/'+name.toLowerCase()} aria-current={view.value===name?'page':undefined}><Icon i={icon}/>{name}</a>)}</nav>}
-    <main class={setup?'narrow':undefined}><h1 id="content" tabIndex={-1}>{setup?'Set up receiver':view.value}</h1>
-      {offline.value&&<p role="alert">No response from the receiver. Check its power and network. Retrying…</p>}
+    <main class={setup?'narrow':undefined}><h1 id="content" tabIndex={-1}>{!setup?view.value:d.wifi_band_pending?'Network':'Set up receiver'}</h1>
+      {offline.value&&!d.wifi_band_pending&&<p role="alert">No response from the receiver. Check its power and network. Retrying…</p>}
       {d.error&&<p role="alert">{d.error}</p>}
       {op&&<p role="status">{op.label}. {op.steps.length?'Step '+(op.step+1)+' of '+op.steps.length+': '+op.steps[op.step]+'. ':''}Keep this page open.</p>}
       {notice.value&&<p role="status">{notice.value}</p>}
       {d.trial&&<p role="status">Trial firmware. Keep the upload page open until it confirms the update.</p>}
       {paused&&<p role="status">Resume readings to edit settings.</p>}
       {problem&&(view.value!=='Overview'||paused||problem.stage===undefined)&&<a class="warning" href={'#/'+problem.to}>{problem.help}</a>}
-      {setup?<SetupWizard info={d} finish={home}/>:<Dashboard key={d.boot_id} live={d} shown={shown} stale={stale}/>}
+      {setup?<SetupWizard info={d} finish={d.wifi_band_pending?network:home}/>:<Dashboard key={d.boot_id} live={d} shown={shown} stale={stale}/>}
     </main></>;
 }
 render(<App/>,document.getElementById('app')!);

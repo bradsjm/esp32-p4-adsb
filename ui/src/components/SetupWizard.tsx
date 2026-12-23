@@ -2,6 +2,9 @@ import {useState} from 'preact/hooks';
 import {api,busy,notice,offline,saveSettings,type Info} from '../api';
 import {useSettings} from './Settings';
 import {WifiPicker} from './WifiPicker';
+import {PendingBand} from './WifiBand';
+import {Concerns,OutputDelay} from './LinkHealth';
+import type {beastConcerns} from '../wifiHealth';
 
 // Restore the finish step from the radio when the browser changes origin.
 export function SetupWizard({info,finish,paused}:{info:Info;finish:()=>void;paused?:boolean}){
@@ -14,11 +17,12 @@ export function SetupWizard({info,finish,paused}:{info:Info;finish:()=>void;paus
     busy.value=true;
     try{
       await api('/api/settings',JSON.stringify({confirm:info.stage}));
-      notice.value='Network saved.';finish();
+      notice.value=info.wifi_band_pending?'Wi-Fi band saved.':'Network saved.';finish();
     }catch(e){notice.value=String(e)}finally{busy.value=false}
   }
   // Only initial setup needs a separate device-name step.
   const joining=wifi||info.configured;
+  if(info.stage&&info.wifi_band_pending)return <PendingBand info={info} band={info.wifi_band_pending} confirm={confirm}/>;
   if(info.stage)return <section><h2>Finish setup</h2><p>{info.ssid} · {info.ip||'Waiting for an address…'}</p>
     <p>Confirm within three minutes to keep these settings.</p>
     <button class="primary" disabled={!info.ip||busy.value} onClick={confirm}>Confirm network</button></section>;
@@ -38,7 +42,7 @@ export function SetupWizard({info,finish,paused}:{info:Info;finish:()=>void;paus
       <label>Device name<input name="name" required maxLength={31} defaultValue={info.name}/></label>
       <label>Hostname<input name="hostname" required pattern="[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?" maxLength={31} value={host} onInput={e=>setHost(e.currentTarget.value)}/></label>
     </div>
-    {joining&&<>{!info.configured&&<h2>Wi-Fi</h2>}<WifiPicker initial={info.ssid}/>
+    {joining&&<>{!info.configured&&<h2>Wi-Fi</h2>}<WifiPicker initial={info.ssid} mode={info.wifi_band}/>
       <p>The connection may close. Join the selected network and open <a href={'http://'+host+'.local/'}>{host}.local</a> within three minutes. If the receiver cannot connect, rejoin {info.hotspot} after 30 seconds.</p></>}
     <footer>{wifi&&<button type="button" onClick={()=>setWifi(false)}>Back</button>}<button class="primary">{joining?'Connect':'Next'}</button></footer>
   </fieldset></form>;
@@ -62,7 +66,7 @@ export function EthernetIdentity({info,locked}:{info:Info;locked:boolean}){
 }
 
 // Save output permission and the destination together, independently of WiFi.
-export function Beast({feed,locked}:{feed:NonNullable<Info['beast']>;locked:boolean}){
+export function Beast({feed,concerns,locked}:{feed:NonNullable<Info['beast']>;concerns:ReturnType<typeof beastConcerns>;locked:boolean}){
   // Compare the entire destination including permission to forward.
   const current={host:feed.host,port:String(feed.port),enabled:feed.enabled};
   // Keep edits to the port as text until native numeric validation passes.
@@ -91,6 +95,7 @@ export function Beast({feed,locked}:{feed:NonNullable<Info['beast']>;locked:bool
     }));
   }}><fieldset disabled={form.disabled}>
     <div class="pair"><h2>Beast output</h2>{status&&<span>{status}</span>}</div>
+    <Concerns list={concerns}/>
     <div class="fields"><label>Server IPv4 address<input name="host" inputMode="decimal" aria-invalid={checked&&!valid} aria-describedby={checked&&!valid?'host-error':undefined} onBlur={()=>check(true)}
       value={v.host} onInput={e=>form.edit({...v,host:e.currentTarget.value.trim()})}/>
       {checked&&!valid&&<small id="host-error" role="alert">Enter the server's IPv4 address without leading zeros.</small>}</label>
@@ -102,5 +107,6 @@ export function Beast({feed,locked}:{feed:NonNullable<Info['beast']>;locked:bool
         }}/></label></div>
     <label class="option">Forward messages<input type="checkbox" role="switch" checked={v.enabled} onChange={e=>form.edit({...v,enabled:e.currentTarget.checked})}/></label>
     {form.actions}
+    <OutputDelay feed={feed}/>
   </fieldset></form>;
 }

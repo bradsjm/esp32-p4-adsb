@@ -104,6 +104,7 @@ button.row{text-align:left;margin:8px 0;padding:8px 12px}
 .split{gap:2px;height:16px;margin:14px 0 8px}.split i{flex:0 1 0;min-width:1px;height:100%}.strength .key i{width:12px;height:12px;border-radius:2px;flex:none}
 .weak{background:var(--text-3)}.moderate{background:var(--data)}.strong{background:var(--text)}
 .advice.loud{background:var(--warn-soft)}.advice.loud strong{color:var(--warn-text)}
+.concerns{list-style:none;display:grid;gap:8px}.concerns li{display:flex;gap:8px}.reconnect{margin-top:8px}
 h3{font-size:15px;margin-top:16px}.noise>div{margin-top:10px}.gauge{position:relative;height:8px;margin:6px 0;border-radius:3px;background:var(--well)}.gauge i{display:block;height:100%;border-radius:inherit;background:var(--data)}.gauge b{position:absolute;top:-4px;width:2px;height:16px;margin-left:-1px;background:var(--text)}
 .range{margin:12px 0}.range .gauge b{width:4px;margin-left:-2px;box-shadow:0 0 0 2px var(--panel)}
 @media(min-width:381px) and (max-width:600px){.strength .stats small{display:block}}
