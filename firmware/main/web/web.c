@@ -7,6 +7,9 @@
 #include "feed.h"
 #include "decoder.h"
 #include "network.h"
+#include "metrics.h"
+#include "nvs.h"
+#include "settings.h"
 #if CONFIG_ESP_HOSTED_ENABLED
 #include "network_wifi.h"
 #else
@@ -14,6 +17,12 @@
 #endif
 #include "lwip/sockets.h"
 #include <string.h>
+
+// Independent NVS key for the metrics opt-in, separate from the credential blob.
+#define METRICS_NVS_KEY "metrics_v1"
+
+// Active opt-in loaded once before the HTTP server starts.
+static atomic_bool metrics_opt_in;
 
 // Close rejected uploads rather than draining an arbitrary request body.
 esp_err_t reject(httpd_req_t *req, int status, const char *reason)
@@ -184,6 +193,81 @@ static esp_err_t decoder_settings(httpd_req_t *req, cJSON *doc)
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
+// Return the active opt-in without reading flash on the diagnostics path.
+bool metrics_enabled(void)
+{
+    return atomic_load(&metrics_opt_in);
+}
+
+// Load the saved opt-in once before the server starts; absent or unreadable stays off.
+static void metrics_load(void)
+{
+    // Open the initialized namespace without creating it on read.
+    nvs_handle_t h;
+    if (nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return;
+    // Accept only the exact enabled byte.
+    uint8_t enabled = 0;
+    // A missing or malformed key keeps the endpoint off.
+    const esp_err_t err = nvs_get_u8(h, METRICS_NVS_KEY, &enabled);
+    nvs_close(h);
+    if (err == ESP_OK && enabled == 1) atomic_store(&metrics_opt_in, true);
+}
+
+// Save the requested opt-in under its own key before changing the active setting.
+static esp_err_t metrics_save(bool enabled)
+{
+    // Open the initialized namespace for one independent write.
+    nvs_handle_t h;
+    // Report storage failures before applying the setting.
+    esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err) return err;
+    // Store only the exact boolean byte.
+    err = nvs_set_u8(h, METRICS_NVS_KEY, enabled ? 1 : 0);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
+// Change the opt-in only from a confirmed LAN connection and persist before applying.
+static esp_err_t metrics_settings(httpd_req_t *req, cJSON *doc)
+{
+    // Reject setup, recovery, hotspot, staged and updating states before reading fields.
+    const network_t net = network_status();
+    // The local endpoint proves the request arrived on the confirmed LAN address.
+    char local[16];
+    local_address(req, local);
+    if (!net.configured || boot_recovery() || net.ap || net.stage || boot_locked() ||
+        !net.ip[0] || strcmp(local, net.ip))
+        return reject(req, 409, "Connect and confirm the network first.");
+    // Require exactly one explicit boolean with no extra fields.
+    const cJSON *enabled = cJSON_GetObjectItemCaseSensitive(doc, "enabled");
+    if (!cJSON_IsObject(doc) || cJSON_GetArraySize(doc) != 1 || !cJSON_IsBool(enabled))
+        return reject(req, 400, "Send only the enabled setting.");
+    // Persist before applying so a storage failure leaves the route unchanged.
+    const bool on = cJSON_IsTrue(enabled);
+    if (metrics_save(on)) return reject(req, 500, "Cannot save settings to flash.");
+    atomic_store(&metrics_opt_in, on);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
+// Serve metrics only over the confirmed LAN address and never from recovery or hotspot mode.
+static esp_err_t metrics_get(httpd_req_t *req)
+{
+    // Read one snapshot and compare the local listener address with its confirmed station IP.
+    const network_t net = network_status();
+    // The local endpoint proves which interface received the request.
+    char local[16];
+    local_address(req, local);
+    if (!metrics_enabled() || boot_recovery() || net.ap || !net.configured || net.stage ||
+        !net.ip[0] || strcmp(local, net.ip)) {
+        httpd_resp_set_status(req, "404 Not Found");
+        return httpd_resp_sendstr(req, "Not found.");
+    }
+    // Send metrics using the validated network snapshot.
+    return metrics_send(req, &net);
+}
+
 // Read one bounded proposal for the requested settings group.
 static esp_err_t settings(httpd_req_t *req)
 {
@@ -210,6 +294,13 @@ static esp_err_t settings(httpd_req_t *req)
     if (!strcmp(req->uri, "/api/decoder")) {
         // Consume borrowed fields before freeing the request.
         esp_err_t result = decoder_settings(req, doc);
+        cJSON_Delete(doc);
+        return result;
+    }
+    // The metrics opt-in is independent of receiver and network configuration.
+    if (!strcmp(req->uri, "/api/metrics")) {
+        // Free the request tree after reading the single field.
+        esp_err_t result = metrics_settings(req, doc);
         cJSON_Delete(doc);
         return result;
     }
@@ -364,6 +455,8 @@ void web_probe(void)
 // Publish the server after registering all management routes.
 void web_start(void)
 {
+    // Load the saved opt-in once before any request can read it.
+    metrics_load();
     // Only known endpoints can change state.
     const httpd_uri_t routes[] = {
         {"/api/info", HTTP_GET, info, NULL},
@@ -374,10 +467,12 @@ void web_start(void)
         {"/api/settings", HTTP_POST, settings, NULL},
         {"/api/beast", HTTP_POST, settings, NULL}, {"/api/gain", HTTP_POST, settings, NULL},
         {"/api/decoder", HTTP_POST, settings, NULL},
+        {"/api/metrics", HTTP_POST, settings, NULL},
         {"/ota", HTTP_POST, ota_request, NULL}, {"/api/ota/confirm", HTTP_POST, ota_request, NULL},
         {"/api/ota/rollback", HTTP_POST, ota_request, NULL},
         {"/api/restart", HTTP_POST, restart_request, NULL},
         {"/api/history.csv", HTTP_GET, history_csv, NULL},
+        {"/metrics", HTTP_GET, metrics_get, NULL},
         {"/*", HTTP_GET, page, NULL}
     };
     // One HTTP task serializes settings and firmware mutations.
