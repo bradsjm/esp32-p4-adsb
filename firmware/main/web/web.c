@@ -260,9 +260,13 @@ static esp_err_t settings(httpd_req_t *req)
         if (band_err) return reject(req, 500, "Cannot save settings to flash.");
         // Reply before the station restarts for the proposal.
         cJSON *band_reply = cJSON_CreateObject();
-        if (!band_reply) return reject(req, 500, "Not enough memory for the response.");
-        cJSON_AddNumberToObject(band_reply, "stage", band_id);
-        band_err = json(req, band_reply);
+        if (band_reply && cJSON_AddNumberToObject(band_reply, "stage", band_id)) {
+            band_err = json(req, band_reply);
+        } else {
+            cJSON_Delete(band_reply);
+            band_err = reject(req, 500, "Not enough memory for the response.");
+        }
+        // Arm rollback even if the response could not be sent.
         network_join();
         return band_err;
     }

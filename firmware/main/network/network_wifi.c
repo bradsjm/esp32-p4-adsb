@@ -451,7 +451,8 @@ void network_backend_tick(int64_t now)
         if (now < mode_retry) return;
         if (connect_to(&network_saved, true, false)) { defer_mode(now); return; }
         restoring = false;
-        reopen = true;
+        // A 2.4 GHz hotspot would cancel the restored 5 GHz join. Give it the normal minute first.
+        reopen = active_band() != BAND_ONLY_5;
         mode_retry = 0;
         mode_delay = 1;
     }
@@ -502,7 +503,7 @@ void network_backend_tick(int64_t now)
         retry_at = network_state.roaming ? now : now + 1000000;
     }
     // End a preferred-band attempt after 15 seconds offline so either band can connect.
-    if (!online && band_prefers(policy) && !prefer_either && now >= prefer_until &&
+    if (!online && !network_state.roaming && band_prefers(policy) && !prefer_either && now >= prefer_until &&
         (!network_state.stage || now - started < 30000000)) {
         // Keep the original outage and stage deadlines across the restart.
         const int64_t outage = offline, began = started;
@@ -545,11 +546,20 @@ void network_backend_tick(int64_t now)
     } else {
         if ((reopen || (network_state.configured && offline && now - offline >= 60000000)) && !network_state.ap && now >= mode_retry) {
             if (setup_ap()) defer_mode(now);
-            else { reopen = false; mode_retry = 0; mode_delay = 1; }
+            else {
+                reopen = false;
+                mode_retry = 0;
+                mode_delay = 1;
+                // Allow three minutes for setup before retrying the incompatible station band.
+                if (policy == BAND_ONLY_5) retry_at = now + 180000000;
+            }
         }
         if (!network_state.configured) return;
         // A 2.4 GHz hotspot restored from only-5 mode must not let the station join the wrong band.
-        if (network_state.ap && active_band() == BAND_ONLY_5) return;
+        if (network_state.ap && policy == BAND_ONLY_5) {
+            if (now >= retry_at) restoring = true;
+            return;
+        }
         if (now >= retry_at) {
             join_station();
             retry_at = now + backoff * 1000000LL;
@@ -685,14 +695,14 @@ esp_err_t network_scan(wifi_ap_record_t *records, uint16_t *count)
     wifi_scan_config_t config = {0};
     restrict_scan(&config, policy);
     // A manual scan in a prefer mode discovers both bands.
-    if (!err && band_prefers(policy) && !prefer_either) {
-        prefer_either = true;
-        apply_band_mode(policy, true);
-    }
+    const bool temporary_auto = !err && band_prefers(policy) && !prefer_either;
+    if (temporary_auto) apply_band_mode(policy, true);
     // Filter exclusive results as a final guard beside the native request.
     const bool filtered = policy == BAND_ONLY_5 || policy == BAND_ONLY_24;
     if (!err) err = esp_wifi_scan_start(filtered ? &config : NULL, true);
     if (!err) err = esp_wifi_scan_get_ap_records(count, records);
+    // Keep the original preference phase on both scan success and failure.
+    if (temporary_auto) apply_band_mode(policy, false);
     // Filter records as a final guard for exclusive policies during AP recovery.
     if (!err && filtered) {
         // Compact allowed records in place to keep their driver order.

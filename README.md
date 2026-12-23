@@ -198,7 +198,7 @@ If the receiver cannot join the network, try the setup hotspot again after 30 se
 
 On a dual-band receiver, open **Network → Wi-Fi** after initial setup. **Automatic** prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. A preferred band gets the first 15 seconds to connect before the receiver tries either band. An exclusive mode cannot use the other band, even if the signal is weak.
 
-Changing the band interrupts Beast output. Reconnect without entering the password again. Open the receiver at its `.local` name or new IP address and confirm within three minutes. If you cannot confirm, the receiver restores the previous mode. If an access point later stops providing the saved band, join the setup hotspot and select **Automatic**.
+Changing the band interrupts Beast output. Reconnect without entering the password again. Open the receiver at its `.local` name or new IP address and confirm within three minutes. If you cannot confirm, the receiver restores the previous mode. If an access point later stops providing the saved band, join the setup hotspot and select **Automatic**. In **5 GHz only** mode, the receiver alternates between one minute of station retries and three minutes of hotspot access because the hotspot uses 2.4 GHz.
 
 **Connection quality** shows the access point address (BSSID), signal range and gateway measurements. The receiver pings the gateway every five seconds. The five-minute window starts again on a new connection. Latency is the mean round-trip time. Variation is the mean absolute change between successive replies. A gateway can block pings, so no replies alone do not indicate a Wi-Fi failure.
 
