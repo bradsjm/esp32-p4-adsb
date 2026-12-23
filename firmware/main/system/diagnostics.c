@@ -204,6 +204,7 @@ cJSON *diagnostics(void)
         optional(roam, "previous_bssid", net.roam_from);
         if (*net.roam_from) cJSON_AddStringToObject(roam, "reason", net.roam_critical ? "critical" : "weak");
     }
+    cJSON_AddBoolToObject(doc, "metrics_enabled", metrics_enabled());
     feed_report(doc);
     // Expose boot preferences even when only settings were requested.
     const acquisition_t rx = acquisition_snapshot();
@@ -308,11 +309,7 @@ cJSON *diagnostics(void)
     if (report) {
         // Match service_t and leave the no-fault entry empty for optional().
         static const char *const reasons[] = {"", "acquisition", "decoder", "sender", "network", "http", "usb_disabled", "unsupported", "manual"};
-        // Separate a healthy idle receiver from a missing task or radio fault.
-        const char *condition = boot_recovery() ? "recovery" : health.fatal || health.suspended ? "recovering" :
-            health.ready ? (health.radio == ABSENT ? "waiting" : "running") :
-            !health.initialized || (health.radio == INSTALLING && !health.seen[OWNER_TICK]) ? "starting" : "degraded";
-        cJSON_AddStringToObject(report, "state", condition);
+        cJSON_AddStringToObject(report, "state", boot_recovery() ? "recovery" : health_condition(&health));
         optional(report, "reason", reasons[health.reason]);
         optional(report, "last_restart_reason", reasons[health.last_restart_reason]);
         cJSON_AddNumberToObject(report, "failure_streak", health.failure_streak);

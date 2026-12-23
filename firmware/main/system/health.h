@@ -50,6 +50,8 @@ typedef struct {
     // Preserve the last radio observation for diagnostics.
     radio_state_t radio;
 } health_state_t;
+// Describe the supervised services outside recovery mode.
+const char *health_condition(const health_state_t *state);
 // Evaluate one supervisor tick without external calls.
 void health_step(health_state_t *state, const health_input_t *input);
 // Count consecutive failures only on confirmed images.

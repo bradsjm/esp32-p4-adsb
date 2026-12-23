@@ -3,6 +3,15 @@
 // Start with no evidence until each owner publishes progress.
 progress_bus_t progress_bus;
 
+// Distinguish a healthy idle receiver from an active receiver or a stalled service.
+const char *health_condition(const health_state_t *state)
+{
+    if (state->fatal || state->suspended) return "recovering";
+    if (state->ready) return state->radio == ABSENT ? "waiting" : "running";
+    if (!state->initialized || (state->radio == INSTALLING && !state->seen[OWNER_TICK])) return "starting";
+    return "degraded";
+}
+
 // Saturate at the recovery threshold rather than wrapping.
 unsigned health_streak(unsigned previous, bool failure, bool trial)
 {

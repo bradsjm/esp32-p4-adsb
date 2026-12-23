@@ -5,7 +5,7 @@ set(MAIN_SRCS
     "output/beast.c" "output/feed.c" "output/feed_config.c"
     "network/network.c"
     "history/history.c" "history/history_disk.c" "history/history_sample.c"
-    "web/web.c" "web/ota.c"
+    "web/web.c" "web/metrics.c" "web/ota.c"
     "system/settings.c" "system/diagnostics.c" "system/boot_policy.c" "system/health.c" "system/crash.c" "system/startup.c")
 
 # Register exactly one transport backend for the selected board profile.

@@ -249,6 +249,35 @@ Message history records the Beast state at the end of each interval. The CSV `fe
 
 For a bridge-networked service, run `docker compose port ultrafeeder 30004` in the Compose directory to see the published address. A binding to `127.0.0.1` is not reachable from the P4. Use `docker compose logs --tail=100 ultrafeeder` to check startup and input errors.
 
+## Monitor the receiver with Prometheus
+
+The endpoint is off by default. On a trusted LAN, open **Network → Monitoring**, turn on **Prometheus endpoint** and select **Save**. The setting applies immediately and survives a restart. Anyone who can reach the receiver on the LAN can read the metrics without a password. Do not expose the receiver to the internet.
+
+Copy the endpoint URL from **Monitoring**. Reserve the receiver's IP address in DHCP so it does not change. In this example, replace `192.168.1.60` with the receiver's address, not the Ultrafeeder host's address. Add the job to `scrape_configs` in `prometheus.yml`:
+
+```yaml
+scrape_configs:
+  - job_name: adsb_receiver
+    scrape_interval: 15s
+    scrape_timeout: 5s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['192.168.1.60:80']
+```
+
+Reload Prometheus. Check that `up{job="adsb_receiver"}` is 1. This confirms a successful scrape. The receiver still serves metrics when reception fails. `GET /metrics` returns HTTP 404 when disabled, in recovery mode or through the setup hotspot.
+
+| PromQL | What to check |
+|---|---|
+| `adsb_health_state == 1` | The active state is `starting`, `waiting`, `running`, `degraded` or `recovering`. A healthy receiver can be `waiting` without a radio. |
+| `adsb_radio_present` and `adsb_decoder_active` | Both should be 1 during reception, even with no aircraft in range. |
+| `rate(adsb_messages_total[5m])` | Validated messages per second over five minutes. |
+| `increase(adsb_decoder_dropped_blocks_total[5m])` | Blocks dropped because the decoder queue was full. |
+| `adsb_beast_enabled == 1 and adsb_beast_connected == 0` | Beast output is enabled but disconnected. |
+| `increase(adsb_beast_records_lost_total[5m])` | Records lost before the socket accepted them. A successful send does not confirm delivery to the map. |
+
+Counters start at zero after a reboot. Radio and Beast counters can also wrap at 32 bits. Use `rate` or `increase` on each receiver before aggregating. The endpoint omits unavailable measurements, including gain during tuner AGC and Wi-Fi readings on Ethernet. To check the text format locally, run `curl -fsS http://192.168.1.60/metrics | promtool check metrics`.
+
 ## Update a working receiver
 
 Use over-the-air (OTA) updates only after the wired installation with the two-slot layout.
