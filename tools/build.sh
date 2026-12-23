@@ -42,7 +42,9 @@ tmp_dirs=()
 # Remove any temporary directories on exit.
 cleanup() {
   for dir in "${tmp_dirs[@]}"; do
-    [[ -n $dir && -e $dir ]] && rm -rf -- "$dir"
+    if [[ -n $dir && -e $dir ]]; then
+      rm -rf -- "$dir"
+    fi
   done
 }
 trap cleanup EXIT
