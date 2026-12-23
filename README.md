@@ -257,11 +257,14 @@ The script uploads `firmware/build/adsb_p4.bin` by default and confirms the tria
 Open `/api/startup` on a build with startup diagnostics. The response shows the current startup, the previous recorded boot and the most recent earlier trial. Compare `elf_sha256` and `boot_id` to distinguish builds and restarts. A trial record means the image started in trial mode, not that it failed.
 
 - `first_ms` gives the first observation of each milestone in milliseconds since boot. An absent milestone was not observed by the checkpoint.
-- Compare station starts, stops, connect calls and `associated` with the access point log. `last_bssid` and `last_channel` come from the station event, before DHCP.
-- `got_ip` means the host received an IPv4 address. `lease_check` shows the latest verification step. `verified` means the address, SSID and lease generation passed the station check.
+- On Wi-Fi builds, compare station starts, stops, connect calls and `associated` with the access point log. `last_bssid` and `last_channel` come from the station event, before DHCP.
+- On Wi-Fi builds, `got_ip` means the host received an IPv4 address. `lease_check` shows the latest verification step. `verified` means the address, SSID and lease generation passed the station check.
 - `http_ticks` counts local server probes. `info_request` means a request reached the status handler, not that the client received a reply. `trial_ready` means the device met the confirmation criteria.
+- `health_reason` identifies the service at the checkpoint: 0 no reported fault, 1 acquisition, 2 decoder, 3 sender, 4 network, 5 HTTP, 6 USB disabled, 7 unsupported radio, 8 manual restart. A zero alone does not prove readiness.
 
-The receiver saves trial identity before radio startup and takes checkpoints near 10 and 45 seconds, then at 165 seconds if still in trial. `saved_ms` identifies the latest successful write this boot. A nonzero `storage_error` indicates incomplete diagnostics. The last checkpoint can precede the failure. The records use a separate key in nonvolatile storage, not the SD card. Older firmware cannot display them after rollback. The next diagnostic build can read the prior trial. Builds without this feature cannot record evidence retroactively.
+Ethernet builds do not record station or address milestones. On these builds, `lease_check: "not_checked"` does not indicate a DHCP failure.
+
+The receiver saves trial identity before radio startup and takes checkpoints near 10 and 45 seconds, then at 165 seconds if still in trial. `saved_ms` identifies the latest successful write this boot. A nonzero `storage_error` indicates incomplete diagnostics. If storage fails, the receiver continues to collect startup events in RAM. It leaves unreadable records intact. The last checkpoint can precede the failure. The records use a separate key in nonvolatile storage, not the SD card. Older firmware cannot display them after rollback. The next diagnostic build can read the prior trial. Builds without this feature cannot record evidence retroactively.
 
 ## Maintainer release checks
 

@@ -39,7 +39,7 @@ static startup_log_t prior;
 static checkpoint_t current;
 // Hold the lock only for bounded copies and counter updates.
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-// Stop collecting after the last checkpoint or a storage failure.
+// Stop collecting after the startup window, independently of storage health.
 static atomic_bool collecting;
 // Publish the last completed write and any storage failure separately.
 static atomic_uint saved_ms;
@@ -144,8 +144,8 @@ static void record(void *unused)
         const uint32_t now = elapsed();
         if (now < deadlines[i]) vTaskDelay(pdMS_TO_TICKS(deadlines[i] - now));
         if ((boot_locked() && !boot_trial()) || (i == 2 && !boot_trial())) break;
-        storage_error = save();
-        if (storage_error) break;
+        // Preserve unreadable records and keep recording in RAM after a write failure.
+        if (!storage_error) storage_error = save();
     }
     collecting = false;
     // Freeze progress with the startup events instead of mixing them with later activity.
@@ -163,17 +163,10 @@ static bool valid(const checkpoint_t *item)
         item->trial <= 1 && item->check <= LEASE_OK;
 }
 
-// Initialize evidence before the first call into the network driver.
-void startup_begin(esp_err_t storage)
+// Disable writes if the previous record cannot be read or its layout is unknown.
+static esp_err_t load_prior(void)
 {
-    running_digest(current.digest);
-    current.slot = esp_ota_get_running_partition()->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_0;
-    current.trial = boot_trial();
-    current.reset = esp_reset_reason();
-    current.boot_id = health_snapshot().boot_id;
-    storage_error = storage;
-    if (storage) return;
-    // Do not replace a record if its read failed or its layout is unknown.
+    // Read without creating a namespace on a new receiver.
     nvs_handle_t handle;
     // An absent namespace or key means this is the first instrumented boot.
     esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
@@ -189,11 +182,22 @@ void startup_begin(esp_err_t storage)
     }
     if (err) {
         prior = (startup_log_t){0};
-        if (err != ESP_ERR_NVS_NOT_FOUND) { storage_error = err; return; }
+        if (err != ESP_ERR_NVS_NOT_FOUND) return err;
     }
+    return ESP_OK;
+}
+
+// Initialize RAM evidence before the first call into the network driver.
+void startup_begin(esp_err_t storage)
+{
+    running_digest(current.digest);
+    current.slot = esp_ota_get_running_partition()->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_0;
+    current.trial = boot_trial();
+    current.reset = esp_reset_reason();
+    current.boot_id = health_snapshot().boot_id;
+    storage_error = storage ? storage : load_prior();
     // A trial can hang before any network worker runs. Save its identity first.
-    if (current.trial) storage_error = save();
-    if (storage_error) return;
+    if (!storage_error && current.trial) storage_error = save();
     collecting = true;
     if (xTaskCreate(record, "startup", 4096, NULL, 1, NULL) != pdPASS) {
         collecting = false;
