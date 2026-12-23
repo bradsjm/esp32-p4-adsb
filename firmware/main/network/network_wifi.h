@@ -4,6 +4,8 @@
 
 // Stage changes, confirm them over the station, or reject conflicts.
 esp_err_t network_stage(const settings_t *cfg, uint32_t *id);
+// Stage a band-only policy change using the saved credentials.
+esp_err_t network_stage_band(const char *band, uint32_t *id);
 // Schedule the switch after the server sends its response.
 void network_join(void);
 // Commit only from the new station address.

@@ -240,6 +240,29 @@ static esp_err_t settings(httpd_req_t *req)
     return json(req, identity_reply);
 #endif
 #if CONFIG_ESP_HOSTED_ENABLED
+    // A band-only stage accepts no credential or identity fields.
+    const cJSON *band = cJSON_GetObjectItemCaseSensitive(doc, "wifi_band");
+    if (band) {
+        // Require one string field so saved credentials are reused without mixing.
+        const char *band_name = cJSON_IsObject(doc) && cJSON_GetArraySize(doc) == 1 && cJSON_IsString(band)
+            ? cJSON_GetStringValue(band) : NULL;
+        cJSON_Delete(doc);
+        if (!band_name) return reject(req, 400, "Send only the Wi-Fi band setting.");
+        // Status and identifier for the band-only proposal.
+        uint32_t band_id = 0;
+        esp_err_t band_err = network_stage_band(band_name, &band_id);
+        if (band_err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Check the pending network and reconnect.");
+        if (band_err == ESP_ERR_NOT_SUPPORTED) return reject(req, 400, "Band selection requires a dual-band radio.");
+        if (band_err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Select a supported Wi-Fi band.");
+        if (band_err) return reject(req, 500, "Cannot save settings to flash.");
+        // Reply before the station restarts for the proposal.
+        cJSON *band_reply = cJSON_CreateObject();
+        if (!band_reply) return reject(req, 500, "Not enough memory for the response.");
+        cJSON_AddNumberToObject(band_reply, "stage", band_id);
+        band_err = json(req, band_reply);
+        network_join();
+        return band_err;
+    }
     // A numeric stage identifies a confirmation, not a new configuration.
     cJSON *confirm = cJSON_GetObjectItemCaseSensitive(doc, "confirm");
     // Status and identifier for a proposal or a completed save.

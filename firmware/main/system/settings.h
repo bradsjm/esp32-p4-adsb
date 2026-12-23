@@ -22,6 +22,8 @@
 #define SETTINGS_NVS_NAMESPACE "adsb_p4"
 /** NVS key of the single versioned settings blob. */
 #define SETTINGS_NVS_KEY "cfg"
+/** NVS key of the confirmed station band policy, separate from the credential blob. */
+#define SETTINGS_NVS_BAND_KEY "band"
 
 /** Device and Wi-Fi settings. */
 typedef struct {
@@ -37,5 +39,9 @@ typedef struct {
 bool settings_valid(const settings_t *cfg);
 // Load a committed record without erasing incompatible data.
 esp_err_t settings_load(settings_t *cfg);
+// Load the optional band policy text without changing the credential blob.
+esp_err_t settings_load_band(char *band, size_t size);
+// Save a confirmed band policy under its own key.
+esp_err_t settings_save_band(const char *band);
 // Save one complete record after handover.
 esp_err_t settings_save(const settings_t *cfg);
