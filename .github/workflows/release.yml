@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        board: [c5, c5-wifi, c6, c6-wifi, eth]
+        board: [c5, c6, eth]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,12 +50,8 @@ jobs:
           expected=(
             adsb-p4-nano-wifi6-db-install.bin
             adsb-p4-nano-wifi6-db-ota.bin
-            adsb-p4-nano-wifi6-db-wifi-install.bin
-            adsb-p4-nano-wifi6-db-wifi-ota.bin
             adsb-p4-function-ev-c6-install.bin
             adsb-p4-function-ev-c6-ota.bin
-            adsb-p4-function-ev-c6-wifi-install.bin
-            adsb-p4-function-ev-c6-wifi-ota.bin
             adsb-p4-eth-install.bin
             adsb-p4-eth-ota.bin
             adsb-p4-source.tar.gz
@@ -76,18 +72,14 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "ADS-B receiver $GITHUB_REF_NAME" \
-            --notes 'ESP32-P4 release builds for all five board variants (16 MB flash; Wi-Fi variants require ESP-Hosted 2.12.9).
+            --notes 'ESP32-P4 release builds for three hardware profiles (16 MB flash; Wi-Fi variants require ESP-Hosted 2.12.9).
           Only the C5 dual variant (adsb-p4-nano-wifi6-db) has been tested by the author. Other variants are untested on hardware.
           Verify downloads against SHA256SUMS.txt. Follow the README for backup, full erase, and wired installation with -install.bin. For an existing receiver, upload only the matching -ota.bin in Firmware. Download adsb-p4-source.tar.gz for the project and component sources.
-          Maintainers: verify source and licenses, restore the backup, test installation, reception, updates, and rollback before manual publication.' \
+          For older Wi-Fi-only builds, see the upgrade instructions in the README.' \
             adsb-p4-nano-wifi6-db-install.bin \
             adsb-p4-nano-wifi6-db-ota.bin \
-            adsb-p4-nano-wifi6-db-wifi-install.bin \
-            adsb-p4-nano-wifi6-db-wifi-ota.bin \
             adsb-p4-function-ev-c6-install.bin \
             adsb-p4-function-ev-c6-ota.bin \
-            adsb-p4-function-ev-c6-wifi-install.bin \
-            adsb-p4-function-ev-c6-wifi-ota.bin \
             adsb-p4-eth-install.bin \
             adsb-p4-eth-ota.bin \
             adsb-p4-source.tar.gz \

@@ -11,12 +11,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-# Map each supported board profile to its build directory, project name, and asset prefix.
+# Map the three release profiles to their build directories, project names and asset prefixes.
 BOARDS = {
     'c5': (Path('firmware/build'), 'adsb_p4', 'adsb-p4-nano-wifi6-db'),
-    'c5-wifi': (Path('firmware/build-c5-wifi'), 'adsb_p4_c5_wifi', 'adsb-p4-nano-wifi6-db-wifi'),
     'c6': (Path('firmware/build-c6'), 'adsb_p4_ev_c6', 'adsb-p4-function-ev-c6'),
-    'c6-wifi': (Path('firmware/build-c6-wifi'), 'adsb_p4_ev_c6_wifi', 'adsb-p4-function-ev-c6-wifi'),
     'eth': (Path('firmware/build-eth'), 'adsb_p4_eth', 'adsb-p4-eth'),
 }
 # Stage all generated release assets under the default build tree.
@@ -25,6 +23,9 @@ RELEASE_DIR = Path('firmware/build/release')
 KNOWN_ASSETS = {
     'adsb-p4-source.tar.gz',
     'SHA256SUMS.txt',
+    # Allow replacement of existing output from the former five-profile release.
+    *(f'adsb-p4-{board}-wifi-{kind}.bin' for board in ('nano-wifi6-db', 'function-ev-c6')
+      for kind in ('install', 'ota')),
     *(f'{prefix}-{kind}.bin' for _, _, prefix in BOARDS.values() for kind in ('install', 'ota')),
 }
 
@@ -188,5 +189,5 @@ def main(tag, board_args):
 
 
 if __name__ == '__main__':
-    require(len(sys.argv) >= 2, 'Usage: python3 tools/release.py vX.Y.Z [c5|c5-wifi|c6|c6-wifi|eth ...]')
+    require(len(sys.argv) >= 2, 'Usage: python3 tools/release.py vX.Y.Z [c5|c6|eth ...]')
     main(sys.argv[1], sys.argv[2:])

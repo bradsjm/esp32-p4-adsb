@@ -5,11 +5,12 @@ cd "$(dirname "$0")/.."
 board=${1-c5}
 # Include merge-bin when building release images for any supported board.
 actions=(build)
-# Enumerate every supported board profile in release order.
-all_boards=(c5 c5-wifi c6 c6-wifi eth)
+# Build one release image pair per hardware profile.
+all_boards=(c5 c6 eth)
 # Validate arguments before touching the RTL-SDR checkout or UI build.
 valid_board=0
-for candidate in "${all_boards[@]}" all; do
+# Keep explicit Wi-Fi-only builds for receivers that require the old OTA identity.
+for candidate in "${all_boards[@]}" c5-wifi c6-wifi all; do
   if [[ $board == "$candidate" ]]; then
     valid_board=1
     break
