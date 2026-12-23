@@ -23,7 +23,7 @@ export function WifiSignal({rssi,channel}:{rssi:number|null;channel:number|null}
 function rule(mode?:WifiBand){
   // Both limited modes and both preferences end with the band.
   const name=mode?.endsWith('_5')?'5 GHz':'2.4 GHz';
-  return mode?.startsWith('only')?'The saved Wi-Fi band allows only '+name+'.':mode?.startsWith('prefer')?'The receiver tries '+name+' first.':'The radio chooses the band.';
+  return mode?.startsWith('only')?'The saved Wi-Fi band allows only '+name+'.':mode?.startsWith('prefer')?'The receiver tries '+name+' first.':null;
 }
 // Preserve the typed SSID if a scan is empty or unavailable.
 export function WifiPicker({initial,mode}:{initial:string;mode?:WifiBand}){
@@ -44,10 +44,12 @@ export function WifiPicker({initial,mode}:{initial:string;mode?:WifiBand}){
       setNets(networks);if(!networks.length)setStatus('No networks found. Enter the name or scan again.');
     }catch(e){setStatus(String(e))}finally{setScanning(false)}
   }
+  // Show band rules only when a saved preference or restriction applies.
+  const bandRule=rule(mode);
   return <><button type="button" disabled={scanning} onClick={scan}>{scanning?'Scanning…':'Scan for networks'}</button>
     {status&&<p role="status">{status}</p>}
     {nets.map(n=><button type="button" class="row" onClick={()=>setSsid(n.ssid)}><span>{n.ssid}{!n.secure&&<small>Open network</small>}</span><WifiSignal rssi={n.rssi} channel={n.channel}/></button>)}
-    <p>Selecting a network saves its name. {rule(mode)}</p>
+    {bandRule&&<p>{bandRule}</p>}
     <Credentials ssid={ssid} setSsid={setSsid}/>
     <p>Leave the password blank for an open network.</p></>;
 }

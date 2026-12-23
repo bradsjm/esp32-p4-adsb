@@ -116,11 +116,11 @@ function Strength({rx,stale}:{rx:Info['receiver'];stale:boolean}){
   // Compare three mutually exclusive strength buckets over the same interval.
   const total=s?s.weak+s.medium+s.strong:0;
   // State both limits beside the buckets they define.
-  const buckets=[['Weak','−25 dBFS or lower',s?.weak],['Moderate','Between the limits',s?.medium],['Strong','−3 dBFS or higher',s?.strong]] as const;
+  const buckets=[['Weak','-25 dBFS or lower',s?.weak],['Moderate','',s?.medium],['Strong','-3 dBFS or higher',s?.strong]] as const;
   return <section class="strength"><div class="pair"><h2>Message strength</h2>
     <small>{period}</small></div>
     <div class="split" aria-hidden="true">{buckets.map(([name,,n])=>!!n&&<i key={name} class={name.toLowerCase()} style={{flexGrow:n}}/>)}</div>
-    <dl class="key">{buckets.map(([name,limit,n])=><div key={name}><dt><i class={name.toLowerCase()} aria-hidden="true"/><span>{name}<small>{limit}</small></span></dt>
+    <dl class="key">{buckets.map(([name,limit,n])=><div key={name}><dt><i class={name.toLowerCase()} aria-hidden="true"/><span>{name}{limit&&<small>{limit}</small>}</span></dt>
       <dd>{n===undefined?'…':n.toLocaleString()+(total?' ('+Math.round(100*n/total)+'%)':'')}</dd></div>)}</dl>
     {s&&!total&&<p>No messages in this period.</p>}
     <div class="stats">

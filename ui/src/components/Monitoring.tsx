@@ -32,7 +32,7 @@ function Endpoint({ip}:{ip:string}){
       <small role="status" class={result==='copied'?'ok':undefined}>{result==='copied'?'Copied':result&&'URL selected. Copy it manually.'}</small></div>
     <input id="metrics-url" ref={field} readOnly value={url} aria-describedby="metrics-hint"/>
     <button ref={button} type="button" aria-label="Copy endpoint URL" onClick={()=>void copy()} onBlur={()=>setResult('')}>Copy</button>
-  </div><p id="metrics-hint">Recommended scrape interval: 15 seconds. The URL changes with the receiver's IP address.</p></>;
+  </div><p id="metrics-hint">Recommended scrape interval: 15 seconds.</p></>;
 }
 
 // Save permission to serve metrics. Prometheus controls the scrape interval.

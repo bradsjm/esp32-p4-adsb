@@ -107,7 +107,7 @@ async function restart(info:Info){
         reconnect=true;
         notice.value=(response?'Restart request accepted. ':'No response to the restart request. ')+
           (manual?'Reconnect to the selected network and open '+info.hostname+'.local.':
-            eth?.dhcp?'Find the receiver in the router’s DHCP leases.':'Open http://'+eth?.ip+'/');
+            eth?.dhcp?"Find the receiver in the router's DHCP leases.":'Open http://'+eth?.ip+'/');
         return;
       }
     }finally{clearTimeout(timer)}

@@ -219,7 +219,7 @@ export function History({log,rate}:{log:NonNullable<Info['history']>;rate:number
       {states[state]&&<p>{states[state]}</p>}
       {loaded&&<Range rows={loaded.rows.slice(-60)} rate={rate}/>}
       {failed&&<p role="alert">Could not read the SD card history.{visible&&' The chart shows the records already loaded.'} <button onClick={again}>Retry</button></p>}
-      <small>{pending?'Loading more records…':'One bar per recorded interval, usually one minute.'}</small>
+      {pending&&<small role="status">Loading more records…</small>}
       {visible?.rows.length?<Chart {...visible}/>:<div class="empty tall">{!failed&&<p role="status">Loading history…</p>}</div>}
     </>}
   </section>;

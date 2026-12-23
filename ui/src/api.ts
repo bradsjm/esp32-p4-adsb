@@ -304,7 +304,7 @@ export async function stageBand(band:WifiBand):Promise<void>{
     const {stage}=await api<{stage:number}>('/api/settings',JSON.stringify({wifi_band:band}));
     if(stage)acceptInfo({...current,stage,wifi_band_pending:band,link:false,ip:null,channel:null,rssi:null,band:null,bssid:null});
   }catch(error){
-    notice.value=error instanceof Error&&error.name==='Error'?error.message:'Check the Wi-Fi connection before trying again.';
+    notice.value=error instanceof Error&&error.name==='Error'?error.message:'Could not change the Wi-Fi band. Check the Wi-Fi connection and try again.';
   }finally{busy.value=false}
 }
 // Count contributions separately from confirmed broadcasts.
@@ -331,7 +331,7 @@ export async function saveMetrics(enabled:boolean):Promise<void>{
 // Save one complete configuration and verify both the request and its durable copy.
 // The persist flag is optional because the Ethernet identity endpoint rejects it.
 export async function saveSettings(path:string,settings:object,verified:(info:Info)=>boolean,persist=true){
-  if(busy.value||offline.value)throw Error('Wait for the receiver and try again.');
+  if(busy.value||offline.value)throw Error('Receiver is busy or offline. Wait and try again.');
   busy.value=true;
   revision++;
   notice.value='';

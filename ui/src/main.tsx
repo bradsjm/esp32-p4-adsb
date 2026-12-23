@@ -68,7 +68,7 @@ function Crash({crash:c,digest}:{crash:NonNullable<Info['last_crash']>;digest:st
   const same=c.elf_sha256===digest;
   return <details class="panel"><summary>Last recorded crash <small>{same?'Running build':'Different build'}</small></summary>
     <p>This record can be from an earlier start.</p>
-    <Rows values={{'Build (ELF SHA-256)':c.elf_sha256,'Reset code (IDF)':c.reset_reason,'First core':c.first_core,'Stored in flash':c.persisted?'Yes':'No',
+    <Rows values={{'Build (ELF SHA-256)':c.elf_sha256,'Reset reason (IDF)':c.reset_reason,'First core':c.first_core,'Stored in flash':c.persisted?'Yes':'No',
       'Core 0 trace':c.core0?.join(' ')||null,'Core 1 trace':c.core1?.join(' ')||null}}/></details>;
 }
 // Separate interval history and service health from cumulative fault counts.
