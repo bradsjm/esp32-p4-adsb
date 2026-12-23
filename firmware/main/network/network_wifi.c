@@ -104,7 +104,7 @@ static esp_err_t join_station(void)
 }
 
 // Start a new radio session so an old association cannot confirm a proposal.
-static esp_err_t connect_to(const settings_t *cfg)
+static esp_err_t connect_to(const settings_t *cfg, bool restart)
 {
     pd_net_dns_stop();
     network_state.ap = false;
@@ -120,8 +120,8 @@ static esp_err_t connect_to(const settings_t *cfg)
 #if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
     profile.sta.threshold.rssi_5g_adjustment = BAND_BIAS_DB;
 #endif
-    // Stop first to release any previous lease and reset retry state.
-    esp_err_t err = esp_wifi_stop();
+    // Only handovers have a previous session. A late Hosted stop can mask the next start.
+    esp_err_t err = restart ? esp_wifi_stop() : ESP_OK;
     if (err == ESP_ERR_WIFI_NOT_STARTED) err = ESP_OK;
     network_leased = false;
     if (!err) err = esp_wifi_set_mode(WIFI_MODE_STA);
@@ -298,7 +298,7 @@ void network_backend_tick(int64_t now)
 {
     if (restoring) {
         if (now < mode_retry) return;
-        if (connect_to(&network_saved)) { defer_mode(now); return; }
+        if (connect_to(&network_saved, true)) { defer_mode(now); return; }
         restoring = false;
         reopen = true;
         mode_retry = 0;
@@ -307,7 +307,7 @@ void network_backend_tick(int64_t now)
     if (network_state.stage && switch_at) {
         if (now < switch_at) return;
         switch_at = 0;
-        if (connect_to(&candidate) == ESP_OK) return;
+        if (connect_to(&candidate, true) == ESP_OK) return;
         expires = now;
     }
     // Publish only the station generation examined by refresh.
@@ -468,8 +468,8 @@ esp_err_t network_backend_start(void)
         snprintf(network_state.c5, sizeof(network_state.c5), "%lu.%lu.%lu", (unsigned long)ver.major1, (unsigned long)ver.minor1, (unsigned long)ver.patch1);
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, event, NULL));
-    ESP_ERROR_CHECK(esp_wifi_start());
-    ESP_ERROR_CHECK(connect_to(&network_saved));
+    // Configure the saved profile before the only station start on this boot.
+    ESP_ERROR_CHECK(connect_to(&network_saved, false));
     if (!network_state.configured) ESP_ERROR_CHECK(setup_ap());
     return ESP_OK;
 }
