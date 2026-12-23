@@ -2,6 +2,9 @@
 #include "health.h"
 #include "startup.h"
 #include "web.h"
+#if CONFIG_ESP_HOSTED_ENABLED
+#include "wifi_health.h"
+#endif
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "mdns.h"
@@ -67,6 +70,9 @@ static void manage(void *arg)
         xSemaphoreTake(network_lock, portMAX_DELAY);
         network_backend_tick(esp_timer_get_time());
         xSemaphoreGive(network_lock);
+#if CONFIG_ESP_HOSTED_ENABLED
+        wifi_health_tick();
+#endif
         progress_bus.events[NETWORK_TICK]++;
         web_probe();
         vTaskDelay(pdMS_TO_TICKS(500));

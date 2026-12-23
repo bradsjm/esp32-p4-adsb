@@ -10,7 +10,7 @@ set(MAIN_SRCS
 
 # Register exactly one transport backend for the selected board profile.
 if(CONFIG_ESP_HOSTED_ENABLED)
-    list(APPEND MAIN_SRCS "network/network_wifi.c" "network/pd_net_dns.c")
+    list(APPEND MAIN_SRCS "network/network_wifi.c" "network/wifi_health.c" "network/pd_net_dns.c")
 else()
     list(APPEND MAIN_SRCS "network/network_eth.c")
 endif()
