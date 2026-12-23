@@ -259,7 +259,9 @@ The layout is compact because the page is used for repeated checks. Spend space 
 ### Placement
 
 - The page that controls a service shows its current measurements. Receiver, Decoder and Network each own their stages of the signal path.
-- On Network, put a measurement card before the settings card for each service. Show the state in the card header, then concerns, three statistics and one graphic or range.
+- On Network, keep output and monitoring on the left. On the right, show the active connection before settings. Ethernet shows the live address, hostname and Device name disclosure. Wi-Fi shows signal and link measurements. Show only supported network controls. Startup selects the connection, so do not add a selector.
+- Show the next Ethernet address separately from the live address. Put DHCP and Fixed address radios in a disclosure. Show the three address fields only for a fixed address. On dual boards, include this disclosure below automatic setup, outside the Wi-Fi form.
+- On Ethernet and the BOOT setup hotspot, use separate Save actions for Wi-Fi credentials and band. Require an explicit Open network choice to omit a password. Hide scan and confirmation controls. Keep manual setup on the narrow page with Restart and no dashboard navigation.
 - Keep since-restart totals of a service in disclosures on its page. Give each loss its cause, because records discarded without a connection are not a queue fault.
 - Diagnostics shows faults since restart, health, device details and exports.
 

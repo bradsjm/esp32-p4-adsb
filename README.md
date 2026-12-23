@@ -1,9 +1,9 @@
 # ADS-B receiver for Ultrafeeder
 
-Use a Waveshare ESP32-P4-NANO-WIFI6-DB and a supported RTL-SDR dongle to receive aircraft broadcasts at 1090 MHz. The P4 decodes the radio signal and sends Mode S and ADS-B messages over Wi-Fi. [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) runs on a separate host and displays aircraft on its map.
+Use a Waveshare ESP32-P4-NANO-WIFI6-DB and a supported RTL-SDR dongle to receive aircraft broadcasts at 1090 MHz. The P4 decodes the radio signal and sends Mode S and ADS-B messages over Ethernet or Wi-Fi. [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) runs on a separate host and displays aircraft on its map.
 
 ```text
-1090 MHz antenna → supported RTL-SDR dongle → P4 USB-A → Wi-Fi → Ultrafeeder
+1090 MHz antenna → supported RTL-SDR dongle → P4 USB-A → Ethernet or Wi-Fi → Ultrafeeder
                                              Beast over TCP → port 30004
 ```
 
@@ -27,11 +27,11 @@ The receiver uses the P4 decoder’s accepted Mode S frames for sample skips and
 
 **The P4 opens the connection.** Enter the Ultrafeeder host's IPv4 address on the P4. You do not need a USB receiver on the Ultrafeeder host or a connector that polls the P4. Port `30004` is a Beast input. Port `30005` is an output.
 
-If the receiver already runs this firmware, skip [first installation](#2-install-the-firmware). If Ultrafeeder already accepts Beast connections from your LAN, go to [Wi-Fi setup](#3-connect-the-receiver-to-wi-fi) or [Beast output](#4-send-messages-to-ultrafeeder).
+If the receiver already runs this firmware, skip [first installation](#2-install-the-firmware). If Ultrafeeder already accepts Beast connections from your LAN, go to [network setup](#3-connect-the-receiver-to-the-network) or [Beast output](#4-send-messages-to-ultrafeeder).
 
 ## 1. Prepare Ultrafeeder
 
-Use a stable LAN address for the Docker host. A DHCP reservation works well. This guide uses `192.168.1.50` as an example. Replace it with your host's address throughout. The receiver must be able to reach that address from its **Wi-Fi** network. The C5 scans all channels for the saved network and ranks access points by signal strength. It prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. The setup hotspot opens after 60 seconds offline.
+Use a stable LAN address for the Docker host. A DHCP reservation works well. This guide uses `192.168.1.50` as an example. Replace it with your host's address throughout. The receiver must be able to reach that address from the selected network. The C5 scans all channels for the saved network and ranks access points by signal strength. It prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. If the saved Wi-Fi network is unavailable, the setup hotspot opens after 60 seconds offline.
 
 At each Wi-Fi station start, the receiver requests `WIFI_PS_NONE` to disable modem sleep. In `/api/info`, `wifi_power_save` reports `before`, `requested` and `effective` for that start. A failed read returns `null` for that mode. `before_error`, `set_error` and `read_error` are ESP-IDF status codes (0 means success). The receiver still tries to connect if a power setting or read fails.
 
@@ -133,7 +133,7 @@ esptool --chip esp32p4 --port PORT write-flash 0 adsb-p4-nano-wifi6-db-install.b
 esptool --chip esp32p4 --port PORT verify-flash 0 adsb-p4-nano-wifi6-db-install.bin
 ```
 
-Restart the board. Attach the antenna and dongle, then [connect to Wi-Fi](#wi-fi-builds).
+Restart the board. Attach the antenna and dongle, then [connect to the network](#3-connect-the-receiver-to-the-network).
 
 **Recovery only:** To replace the installation and all current settings with the same board's verified backup, use:
 
@@ -144,15 +144,19 @@ esptool --chip esp32p4 --port PORT verify-flash 0 factory.bin
 
 ### Build on your computer
 
-Install Git, Bash, Bun, Node.js 22.12 or later and Docker. Start Docker. From the root of this repository, run:
+Install Git, Bash, Bun, Node.js 22.12 or later and Docker. Start Docker. Run the command for your board from the repository root.
 
-```sh
-./tools/build.sh          # C5 boards: firmware/build/adsb_p4.bin
-./tools/build.sh c6       # Experimental C6 boards: firmware/build-c6/adsb_p4_ev_c6.bin
-./tools/build.sh eth      # Experimental Ethernet boards: firmware/build-eth/adsb_p4_eth.bin
-```
+| Command | Hardware and network | Application image |
+| --- | --- | --- |
+| `./tools/build.sh c5` (default) | Waveshare ESP32-P4-NANO-WIFI6-DB, Ethernet or dual-band Wi-Fi | `firmware/build/adsb_p4.bin` |
+| `./tools/build.sh c6` | Espressif ESP32-P4-Function-EV-Board v1.5.2, Ethernet or 2.4 GHz Wi-Fi | `firmware/build-c6/adsb_p4_ev_c6.bin` |
+| `./tools/build.sh eth` | P4 with matching IP101 wiring, Ethernet only | `firmware/build-eth/adsb_p4_eth.bin` |
+| `./tools/build.sh c5-wifi` | Same Waveshare board, dual-band Wi-Fi only | `firmware/build-c5-wifi/adsb_p4_c5_wifi.bin` |
+| `./tools/build.sh c6-wifi` | Same Function EV board, 2.4 GHz Wi-Fi only | `firmware/build-c6-wifi/adsb_p4_ev_c6_wifi.bin` |
 
-The script checks the RTL-SDR driver, builds the web interface and embeds it in the ESP-IDF 5.5.4 application. It does not flash the board or update coprocessor firmware. Only the C5 build on the ESP32-P4-NANO-WIFI6-DB is supported. The C6 and Ethernet builds are experimental and have no hardware test evidence. See [docs/multi-board-architecture.md](docs/multi-board-architecture.md) for the board matrix and limits.
+The script checks the RTL-SDR driver, builds the web interface and embeds it in the ESP-IDF 5.5.4 application. It does not flash the board or update coprocessor firmware. Only the default C5 profile on the Waveshare board is a release target. Other profiles are experimental. The new network startup behavior has not been verified on hardware.
+
+Check the board revision, not just the radio model. Ethernet requires the RMII pin mapping in `firmware/main/network/network_eth.c`, IP101 at address 1, external clock on GPIO50 and PHY reset on GPIO51. All profiles expect active-low BOOT on GPIO35 and RESET on EN. GPIO35 also carries Ethernet transmit data.
 
 ### First wired installation from a source build
 
@@ -161,13 +165,13 @@ The script checks the RTL-SDR driver, builds the web interface and embeds it in 
 1. Connect the P4 to your computer with a USB data cable. Identify the P4 serial port.
 2. Back up the entire flash and verify that you can restore it. Stop if you cannot verify the backup.
 3. For a factory conversion, start with clean nonvolatile settings and an empty second application slot. The normal flash command does not erase unused regions. **A full erase removes the factory application and all settings.** Only erase after you verify the backup and target device.
-4. Use the ESP-IDF 5.5.4 `esptool.py` on the computer connected to the board. Replace `PORT` with the P4 serial port. Run the command from the selected profile's build directory so the paths in `flash_args` resolve. Use only files from that one directory: `firmware/build` for C5, `firmware/build-c6` for C6, or `firmware/build-eth` for Ethernet.
+4. Use the ESP-IDF 5.5.4 `esptool.py` on the computer connected to the board. Replace `PORT` with the P4 serial port. Run the command from the selected profile's build directory so the paths in `flash_args` resolve. Use only files from the application image directory in the table.
 
 ```sh
 cd firmware/<profile-build-dir> && esptool.py --chip esp32p4 --port PORT --baud 460800 write_flash @flash_args
 ```
 
-Replace `<profile-build-dir>` with `build` for C5, `build-c6` for C6 (experimental), or `build-eth` for Ethernet (experimental). The `flash_args` file must come from that same build. The `&&` chain stops the flash if the directory change fails.
+Replace `<profile-build-dir>` with the directory name from the table, for example `build-c6-wifi`. The `flash_args` file must come from that same build. The `&&` chain stops the flash if the directory change fails.
 
 The generated `flash_args` specifies the bootloader, partition table, initial OTA data and application. Check the offsets against `flasher_args.json` from the same build. Do not reuse offsets from the factory firmware.
 
@@ -175,13 +179,34 @@ Connect the antenna to the dongle and plug the dongle into the board's USB-A por
 
 ## 3. Connect the receiver to the network
 
-### Ethernet builds
+On dual boards the receiver checks for a live Ethernet link for up to five seconds after the BOOT check. Connect the cable to a powered switch before startup. A live link selects Ethernet even if DHCP fails. Otherwise the receiver starts Wi-Fi. **Restart to change networks.** Plugging or unplugging a cable later does not switch between Ethernet and Wi-Fi. An Ethernet boot accepts a restored link. The Ethernet-only profile also accepts a cable connected after startup.
+
+### Ethernet
 
 1. Connect an Ethernet cable between the board's RJ45 port and a network with a DHCP server.
 2. Find the receiver's address in the router's DHCP leases, or open `http://adsb-p4-XXXX.local/` where `XXXX` is the last four digits of the Ethernet MAC address. The serial log prints the assigned address.
 3. Open the web interface and select **Network → Device name** to change the device name or hostname. The name applies immediately. The hostname applies after you restart the receiver.
 
-Without DHCP the receiver still starts and receives aircraft. It has no network address until a lease arrives.
+The first Ethernet boot uses DHCP and opens the dashboard without Wi-Fi setup or a hotspot. Without a lease, reception can start but the network is unavailable. The Ethernet-only profile requires DHCP for first access.
+
+On a dual board, use **Network → Wi-Fi settings** to save a network name and a new password, or select **Open network**. On C5, save the band separately. The receiver does not scan, test the credentials or interrupt Ethernet. Disconnect the cable and restart to use Wi-Fi. Connect the cable and restart to return to Ethernet. Both settings remain saved.
+
+### Fixed Ethernet address
+
+Open **Network → Ethernet address → Change address**. Select **Fixed address**, enter the address and subnet mask, and select **Save**. For example, on a network with a DHCP pool of 192.168.1.100–192.168.1.200, use an unused address such as 192.168.1.60, mask 255.255.255.0 and gateway 192.168.1.1. The receiver uses the gateway for DNS. If the gateway does not provide DNS or the network cannot reach a time server, history may lack UTC timestamps. Leave the gateway blank on an isolated network.
+
+The saved address takes effect on the next Ethernet startup, without a trial or automatic rollback. Wi-Fi always uses DHCP. To remove the fixed address, select **DHCP** and save. Restart from **Diagnostics → Restart receiver** or reset the board. Open the saved address or check the router's DHCP leases.
+
+On a dual board you can disconnect Ethernet, restart and correct the address from Wi-Fi. The automatic setup hotspot also offers **Ethernet address** before Wi-Fi setup. You can save a fixed address there, connect the cable and reset without entering Wi-Fi credentials.
+
+### Temporary network setup
+
+1. Leave BOOT released. Tap RESET and release it.
+2. During the first two seconds of application startup, press BOOT for one second and release it. The serial log shows the start of the window. **Do not press BOOT during reset, programming, firmware updates or Ethernet operation.** If the downloader starts or BOOT stays low for four seconds, release BOOT and tap RESET. Ethernet cannot start with BOOT held.
+3. On Wi-Fi-capable boards, join the `ADSB-P4-XXXX` hotspot with password `987654321` and open <http://192.168.254.1/>. Even with a cable connected, only the hotspot runs. Save each change separately. The station does not connect or test the credentials. On Ethernet-only boards the same gesture temporarily selects DHCP. Find the receiver in the router's leases.
+4. Restart without pressing BOOT to leave temporary setup. If you save nothing, the receiver uses the previous settings. This is not firmware recovery. Trial and recovery boots ignore the gesture.
+
+If an Ethernet-only board has a fixed address and no DHCP server, read the address and mask from the serial log with a live link. Isolate the board and connect a computer directly. Give the computer a different usable address in that subnet. Open the receiver's address, save DHCP, then reconnect to a DHCP network and restart.
 
 ### Wi-Fi builds
 
@@ -198,7 +223,7 @@ If the receiver cannot join the network, try the setup hotspot again after 30 se
 
 On a dual-band receiver, open **Network → Wi-Fi settings** after initial setup. **Automatic** prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. A preferred band gets the first 15 seconds to connect before the receiver tries either band. An exclusive mode cannot use the other band, even if the signal is weak.
 
-Changing the band interrupts Beast output. Reconnect without entering the password again. Open the receiver at its `.local` name or new IP address and confirm within three minutes. If you cannot confirm, the receiver restores the previous mode. If an access point later stops providing the saved band, join the setup hotspot and select **Automatic**. In **5 GHz only** mode, the receiver alternates between one minute of station retries and three minutes of hotspot access because the hotspot uses 2.4 GHz.
+Changing the band while Wi-Fi is active interrupts Beast output. Reconnect without entering the password again. Open the receiver at its `.local` name or new IP address and confirm within three minutes. If you cannot confirm, the receiver restores the previous mode. If an access point later stops providing the saved band, join the setup hotspot and select **Automatic**. In **5 GHz only** mode, the receiver alternates between one minute of station retries and three minutes of hotspot access because the hotspot uses 2.4 GHz.
 
 **Wi-Fi link** shows the signal, its range and the gateway measurements. **Connection details** shows the access point address (BSSID). The receiver pings the gateway every five seconds. The five-minute window starts again on a new connection. Latency is the mean round-trip time. Variation is the mean absolute change between successive replies. A gateway can block pings, so no replies alone do not indicate a Wi-Fi failure.
 
@@ -300,7 +325,9 @@ Counters start at zero after a reboot. Radio and Beast counters can also wrap at
 
 ## Update a working receiver
 
-Use over-the-air (OTA) updates only after the wired installation with the two-slot layout.
+Use over-the-air (OTA) updates only after the wired installation with the two-slot layout. If Ethernet address changes are pending, restart first. Keep the Ethernet connection unchanged throughout installation, confirmation or restore.
+
+**Upgrading older Wi-Fi-only firmware to the dual profile with the same project name:** unplug Ethernet before uploading. Leave it unplugged through confirmation. Otherwise the new image can select Ethernet, the browser or script can lose the original address and the trial can roll back. Reconnect Ethernet and restart after confirmation. Older images ignore the saved Ethernet key and may use another network or DHCP on restore.
 
 1. [Download and verify](#download-firmware) `adsb-p4-nano-wifi6-db-ota.bin` for the supported board. Never upload `-install.bin`.
 2. Open **Firmware** on the receiver. Select the verified file under **Application image (.bin)**.
@@ -327,7 +354,7 @@ Open `/api/startup` on a build with startup diagnostics. The response shows the 
 - `http_ticks` counts local server probes. `info_request` means a request reached the status handler, not that the client received a reply. `trial_ready` means the device met the confirmation criteria.
 - `health_reason` identifies the service at the checkpoint: 0 no reported fault, 1 acquisition, 2 decoder, 3 sender, 4 network, 5 HTTP, 6 USB disabled, 7 unsupported radio, 8 manual restart. A zero alone does not prove readiness.
 
-Ethernet builds do not record station or address milestones. On these builds, `lease_check: "not_checked"` does not indicate a DHCP failure.
+Ethernet boots do not record station or address milestones. On these boots, `lease_check: "not_checked"` does not indicate a DHCP failure.
 
 The receiver saves trial identity before radio startup and takes checkpoints near 10 and 45 seconds, then at 165 seconds if still in trial. `saved_ms` identifies the latest successful write this boot. A nonzero `storage_error` indicates incomplete diagnostics. If storage fails, the receiver continues to collect startup events in RAM. It leaves unreadable records intact. The last checkpoint can precede the failure. The records use a separate key in nonvolatile storage, not the SD card. Older firmware cannot display them after rollback. The next diagnostic build can read the prior trial. Builds without this feature cannot record evidence retroactively.
 
