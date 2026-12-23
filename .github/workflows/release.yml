@@ -7,6 +7,10 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        board: [c5, c5-wifi, c6, c6-wifi, eth]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -17,10 +21,16 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.5.0'
-      - run: python3 tools/release.py "$GITHUB_REF_NAME"
+      - name: Build and validate variant
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          python3 tools/release.py "$GITHUB_REF_NAME" "$BOARD"
+          (cd firmware/build/release && sha256sum --strict -c SHA256SUMS.txt)
+          rm firmware/build/release/SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: firmware
+          name: firmware-${{ matrix.board }}
           if-no-files-found: error
           path: firmware/build/release/
   draft:
@@ -31,19 +41,54 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: firmware
-      - run: sha256sum --strict -c SHA256SUMS.txt
+          pattern: firmware-*
+          merge-multiple: true
+          path: release
+      - name: Generate and verify combined checksums
+        run: |
+          cd release
+          expected=(
+            adsb-p4-nano-wifi6-db-install.bin
+            adsb-p4-nano-wifi6-db-ota.bin
+            adsb-p4-nano-wifi6-db-wifi-install.bin
+            adsb-p4-nano-wifi6-db-wifi-ota.bin
+            adsb-p4-function-ev-c6-install.bin
+            adsb-p4-function-ev-c6-ota.bin
+            adsb-p4-function-ev-c6-wifi-install.bin
+            adsb-p4-function-ev-c6-wifi-ota.bin
+            adsb-p4-eth-install.bin
+            adsb-p4-eth-ota.bin
+            adsb-p4-source.tar.gz
+          )
+          for file in "${expected[@]}"; do
+            test -f "$file" || { echo "Missing release asset: $file" >&2; exit 1; }
+          done
+          LC_ALL=C sha256sum "${expected[@]}" | sort -k2 > SHA256SUMS.txt
+          sha256sum --strict -c SHA256SUMS.txt
       - name: Create a new draft without replacing assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cd release
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"; then
             echo 'Release already exists.' >&2
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "ADS-B receiver $GITHUB_REF_NAME" \
-            --notes 'Waveshare ESP32-P4-NANO-WIFI6-DB only (16 MB, C5, ESP-Hosted 2.12.9).
-          Verify downloads against SHA256SUMS.txt. Follow the README for backup, full erase and wired installation with -install.bin. For an existing receiver, upload only -ota.bin in Firmware. Download adsb-p4-source.tar.gz for the project and component sources.
-          Maintainers: verify source and licenses, restore the backup, test installation, reception, updates and rollback before manual publication.' \
-            adsb-p4-nano-wifi6-db-install.bin adsb-p4-nano-wifi6-db-ota.bin adsb-p4-source.tar.gz SHA256SUMS.txt
+            --notes 'ESP32-P4 release builds for all five board variants (16 MB flash; Wi-Fi variants require ESP-Hosted 2.12.9).
+          Only the C5 dual variant (adsb-p4-nano-wifi6-db) has been tested by the author. Other variants are untested on hardware.
+          Verify downloads against SHA256SUMS.txt. Follow the README for backup, full erase, and wired installation with -install.bin. For an existing receiver, upload only the matching -ota.bin in Firmware. Download adsb-p4-source.tar.gz for the project and component sources.
+          Maintainers: verify source and licenses, restore the backup, test installation, reception, updates, and rollback before manual publication.' \
+            adsb-p4-nano-wifi6-db-install.bin \
+            adsb-p4-nano-wifi6-db-ota.bin \
+            adsb-p4-nano-wifi6-db-wifi-install.bin \
+            adsb-p4-nano-wifi6-db-wifi-ota.bin \
+            adsb-p4-function-ev-c6-install.bin \
+            adsb-p4-function-ev-c6-ota.bin \
+            adsb-p4-function-ev-c6-wifi-install.bin \
+            adsb-p4-function-ev-c6-wifi-ota.bin \
+            adsb-p4-eth-install.bin \
+            adsb-p4-eth-ota.bin \
+            adsb-p4-source.tar.gz \
+            SHA256SUMS.txt

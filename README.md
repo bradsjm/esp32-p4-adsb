@@ -59,15 +59,15 @@ Place this receiver near your antenna and run Ultrafeeder on your existing serve
 
 ### Supported ESP32-P4 boards
 
-The firmware supports ESP32-P4 boards in C5, C6, and Ethernet-only variants. **Only the C5 variant (Waveshare ESP32-P4-NANO-WIFI6-DB) has been tested by the author.** Prebuilt releases target `c5` only. All other variants require [building from source](#build-from-source-and-maintainer-checks).
+The firmware supports ESP32-P4 boards in C5, C6, and Ethernet-only variants. Prebuilt releases include all five variants. **Only the C5 dual variant (Waveshare ESP32-P4-NANO-WIFI6-DB) has been tested by the author.**
 
-| Variant | Board | Network | Build profile | Testing status |
-| --- | --- | --- | --- | --- |
-| C5 (dual) | Waveshare ESP32-P4-NANO-WIFI6-DB | Ethernet or 2.4/5 GHz Wi-Fi 6 (ESP32-C5) | `c5` (release) | Tested by author |
-| C5 (Wi-Fi only) | Waveshare ESP32-P4-NANO-WIFI6-DB | 2.4/5 GHz Wi-Fi 6 only (ESP32-C5) | `c5-wifi` | Untested by author |
-| C6 (dual) | Espressif ESP32-P4-Function-EV-Board v1.5.2 | Ethernet or 2.4 GHz Wi-Fi (ESP32-C6) | `c6` | Untested by author |
-| C6 (Wi-Fi only) | Espressif ESP32-P4-Function-EV-Board v1.5.2 | 2.4 GHz Wi-Fi only (ESP32-C6) | `c6-wifi` | Untested by author |
-| Ethernet only | ESP32-P4 with matching IP101 RMII wiring | Wired Ethernet only (no Wi-Fi) | `eth` | Untested by author |
+| Variant | Board | Network | Build profile | Release file prefix | Testing status |
+| --- | --- | --- | --- | --- | --- |
+| C5 (dual) | Waveshare ESP32-P4-NANO-WIFI6-DB | Ethernet or 2.4/5 GHz Wi-Fi 6 (ESP32-C5) | `c5` | `adsb-p4-nano-wifi6-db` | Tested by author |
+| C5 (Wi-Fi only) | Waveshare ESP32-P4-NANO-WIFI6-DB | 2.4/5 GHz Wi-Fi 6 only (ESP32-C5) | `c5-wifi` | `adsb-p4-nano-wifi6-db-wifi` | Untested by author |
+| C6 (dual) | Espressif ESP32-P4-Function-EV-Board v1.5.2 | Ethernet or 2.4 GHz Wi-Fi (ESP32-C6) | `c6` | `adsb-p4-function-ev-c6` | Untested by author |
+| C6 (Wi-Fi only) | Espressif ESP32-P4-Function-EV-Board v1.5.2 | 2.4 GHz Wi-Fi only (ESP32-C6) | `c6-wifi` | `adsb-p4-function-ev-c6-wifi` | Untested by author |
+| Ethernet only | ESP32-P4 with matching IP101 RMII wiring | Wired Ethernet only (no Wi-Fi) | `eth` | `adsb-p4-eth` | Untested by author |
 
 All variants require 16 MB flash, P4 silicon revision 3.1 through 3.99, active-low BOOT on GPIO35, and RESET on EN. Wi-Fi variants require ESP-Hosted 2.12.9 on the C5 or C6 coprocessor. Ethernet variants require IP101 at address 1, external clock on GPIO50, PHY reset on GPIO51, and the RMII pins in `firmware/main/network/network_eth.c`.
 
@@ -201,8 +201,8 @@ If the board already runs this firmware, use [5. Upgrade and roll back firmware]
 
 ### Step 1: Download and verify the release image
 
-1. Open [GitHub Releases](https://github.com/bradsjm/esp32-p4-adsb/releases). If no release matches your board, see [Build from source and maintainer checks](#build-from-source-and-maintainer-checks).
-2. Download `SHA256SUMS.txt` and `adsb-p4-nano-wifi6-db-install.bin` from the same release.
+1. Open [GitHub Releases](https://github.com/bradsjm/esp32-p4-adsb/releases) and find your board prefix in [Supported ESP32-P4 boards](#supported-esp32-p4-boards).
+2. Download `SHA256SUMS.txt` and the matching `<prefix>-install.bin` file (for example `adsb-p4-nano-wifi6-db-install.bin`) from the same release.
 3. Verify the file checksum in your download directory. On macOS, replace `sha256sum -c -` with `shasum -a 256 -c -`.
 
 ```sh
@@ -213,7 +213,7 @@ grep '  adsb-p4-nano-wifi6-db-install\.bin$' SHA256SUMS.txt | sha256sum -c -
 
 ### Step 2: Check the board and back up factory flash
 
-Use only a **Waveshare ESP32-P4-NANO-WIFI6-DB** with an ESP32-C5 running ESP-Hosted 2.12.9. Verify the board markings and coprocessor firmware separately because the P4 chip ID does not identify the board.
+Match the downloaded image to your board hardware. Wi-Fi variants also require ESP-Hosted 2.12.9 on the C5 or C6 coprocessor. Verify the board markings and coprocessor firmware separately because the P4 chip ID does not identify the board.
 
 1. Disconnect the RTL-SDR dongle from the board.
 2. Connect the P4 to your computer with a USB data cable and identify its serial port (`PORT`).
@@ -238,7 +238,7 @@ esptool --chip esp32p4 --port PORT verify-flash 0 factory.bin
 **WARNING:** Stop unless you have a verified 16 MiB `factory.bin` backup and a tested way to restore it. The commands below erase the factory firmware and all stored settings.
 
 1. Recheck the connected board and serial port.
-2. Erase the flash, write the merged installation image at offset `0`, and verify it:
+2. Erase the flash, write your verified `-install.bin` image at offset `0`, and verify it (replace the filename for other variants):
 
 ```sh
 esptool --chip esp32p4 --port PORT erase-flash
@@ -405,8 +405,8 @@ Use over-the-air (OTA) updates only after completing the two-slot wired installa
 
 ### Upgrade in the web interface
 
-1. Download `SHA256SUMS.txt` and `adsb-p4-nano-wifi6-db-ota.bin` from [GitHub Releases](https://github.com/bradsjm/esp32-p4-adsb/releases). Never upload `-install.bin` in the web interface.
-2. Verify the checksum in your download directory:
+1. Download `SHA256SUMS.txt` and the matching `<prefix>-ota.bin` file from [GitHub Releases](https://github.com/bradsjm/esp32-p4-adsb/releases). Never upload `-install.bin` or a different variant.
+2. Verify the checksum in your download directory (replace the filename for other variants):
 
 ```sh
 grep '  adsb-p4-nano-wifi6-db-ota\.bin$' SHA256SUMS.txt | sha256sum -c -
@@ -432,7 +432,7 @@ Install `curl` and `jq`, then run `tools/ota.sh` from the repository root. Repla
 ./tools/ota.sh HOST path/to/adsb-p4-nano-wifi6-db-ota.bin
 ```
 
-Without a second argument, the script uploads `firmware/build/adsb_p4.bin`. For an experimental profile, pass its exact image path (for example `./tools/ota.sh HOST firmware/build-c6/adsb_p4_ev_c6.bin`). The receiver rejects images built for a different profile before writing flash.
+Without a second argument, the script uploads `firmware/build/adsb_p4.bin`. For other variants, pass the matching `-ota.bin` or build image (for example `./tools/ota.sh HOST firmware/build-c6/adsb_p4_ev_c6.bin`). The receiver rejects images built for a different profile before writing flash.
 
 ### Diagnose a startup or trial rollback
 
@@ -496,12 +496,13 @@ Install Git, Bash, Bun, Node.js 22.12 or later, and Docker. Start Docker and run
 | Command | Hardware and network | Application image |
 | --- | --- | --- |
 | `./tools/build.sh c5` (default) | Waveshare ESP32-P4-NANO-WIFI6-DB, Ethernet or dual-band Wi-Fi | `firmware/build/adsb_p4.bin` |
-| `./tools/build.sh c6` | Espressif ESP32-P4-Function-EV-Board v1.5.2, Ethernet or 2.4 GHz Wi-Fi | `firmware/build-c6/adsb_p4_ev_c6.bin` |
-| `./tools/build.sh eth` | P4 with matching IP101 RMII wiring, Ethernet only | `firmware/build-eth/adsb_p4_eth.bin` |
 | `./tools/build.sh c5-wifi` | Same Waveshare board, dual-band Wi-Fi only | `firmware/build-c5-wifi/adsb_p4_c5_wifi.bin` |
+| `./tools/build.sh c6` | Espressif ESP32-P4-Function-EV-Board v1.5.2, Ethernet or 2.4 GHz Wi-Fi | `firmware/build-c6/adsb_p4_ev_c6.bin` |
 | `./tools/build.sh c6-wifi` | Same Function EV board, 2.4 GHz Wi-Fi only | `firmware/build-c6-wifi/adsb_p4_ev_c6_wifi.bin` |
+| `./tools/build.sh eth` | P4 with matching IP101 RMII wiring, Ethernet only | `firmware/build-eth/adsb_p4_eth.bin` |
+| `./tools/build.sh all` | All five board profiles sequentially | All five directories above |
 
-The build verifies the patched RTL-SDR driver, compiles the Preact UI into `ui/dist/index.html.gz`, and embeds it in the ESP-IDF 5.5.4 application. It does not flash the board or update coprocessor firmware.
+Add `--release` to any command above (for example `./tools/build.sh all --release`) to also generate `merged-binary.bin` from clean default settings. The build verifies the patched RTL-SDR driver, compiles the Preact UI into `ui/dist/index.html.gz`, and embeds it in the ESP-IDF 5.5.4 application. It does not flash the board or update coprocessor firmware.
 
 Ethernet builds require the RMII pin mapping in `firmware/main/network/network_eth.c`, IP101 at address 1, external clock on GPIO50, and PHY reset on GPIO51. All profiles expect active-low BOOT on GPIO35 (shared with Ethernet TX) and RESET on EN.
 
@@ -520,12 +521,14 @@ Never mix files across builds or flash a different profile over the air. Check o
 
 ### Maintainer release checks
 
-Pull requests and pushes to `main` build all five profiles in CI. Pushing a tag matching `v` plus `PROJECT_VER` in `firmware/CMakeLists.txt` builds and validates the C5 draft release assets (`-install.bin`, `-ota.bin`, `adsb-p4-source.tar.gz`, and `SHA256SUMS.txt`).
+Pull requests and pushes to `main` build and validate release assets for all five profiles in CI. Pushing a tag matching `v` plus `PROJECT_VER` in `firmware/CMakeLists.txt` builds all five variants in parallel and creates a draft release with all ten `.bin` files, `adsb-p4-source.tar.gz`, and `SHA256SUMS.txt`.
 
 ```sh
 python3 tools/release.py v0.18.0
 (cd firmware/build/release && sha256sum -c SHA256SUMS.txt)
 ```
+
+Pass one or more board names to package a subset locally (for example `python3 tools/release.py v0.18.0 c5`).
 
 Before manual publication:
 
