@@ -1,8 +1,16 @@
 diff --git a/include/esp_rtl_sdr.h b/include/esp_rtl_sdr.h
-index b30de70ea2f26829d4aa0bd061672875839ef6ca..37b289913f96c7b362dc7c2c5b5030eb005e2bfe 100644
+index b30de70ea2f26829d4aa0bd061672875839ef6ca..8bde6673a3a2e3fb566169f376a970b8cee105c7 100644
 --- a/include/esp_rtl_sdr.h
 +++ b/include/esp_rtl_sdr.h
-@@ -472,6 +472,8 @@ typedef struct {
+@@ -405,6 +405,7 @@ typedef struct {
+     char product[48];
+     bool high_speed;
+     bool present; /**< false if no accepted profile currently attached */
++    uint16_t usb_max_power_ma; /**< Report the declared maximum bus current in mA. */
+ } esp_rtl_sdr_device_info_t;
+
+ typedef struct {
+@@ -472,6 +473,8 @@ typedef struct {
      int gain_tenth_db;       /**< last requested tuner gain; 0 if unknown */
      uint32_t bandwidth_hz;   /**< occupied IQ bandwidth (= sample_rate); not analog IF */
      uint32_t flags;          /**< ESP_RTL_SDR_IQ_FLAG_* */
@@ -11,7 +19,7 @@ index b30de70ea2f26829d4aa0bd061672875839ef6ca..37b289913f96c7b362dc7c2c5b5030eb
  } esp_rtl_sdr_iq_block_t;
 
  /** IQ / capture flags (bitmask). Host-time alignment only — not RF coherence. */
-@@ -711,6 +713,10 @@ typedef struct {
+@@ -711,6 +714,10 @@ typedef struct {
       * Normal retunes never halt/flush a healthy endpoint; hard natural-drain limit is 800 ms.
       * Shorter thresholds do not authorize cancellation. Stop/recovery have separate policies. */
      uint32_t retune_drain_grace_ms;
@@ -23,7 +31,7 @@ index b30de70ea2f26829d4aa0bd061672875839ef6ca..37b289913f96c7b362dc7c2c5b5030eb
 
  typedef struct {
 diff --git a/src/esp_rtl_sdr.cpp b/src/esp_rtl_sdr.cpp
-index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..a9cc055f7ba701f78fdde13cf72b321291376232 100644
+index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..4a65392422ce0500486ac9e27f97cb6b3621868e 100644
 --- a/src/esp_rtl_sdr.cpp
 +++ b/src/esp_rtl_sdr.cpp
 @@ -323,6 +323,10 @@ struct IqSlot {
@@ -249,7 +257,16 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..a9cc055f7ba701f78fdde13cf72b3212
      if (profile == RtlProfileId::Unknown && dd->idVendor == kVid && dd->idProduct == kPid) {
          /* ctrl_submit_device pumps client events when probing from client_task. */
          (void)probe_blog_v3_tuner(h, dev, &probe);
-@@ -5270,7 +5303,7 @@ static esp_err_t stop_stream_internal(esp_rtl_sdr_handle *h, uint32_t timeout_ms
+@@ -4007,6 +4040,8 @@ static bool probe_candidate(esp_rtl_sdr_handle *h, uint8_t addr, DeviceCandidate
+         (void)close_probe();
+         return false;
+     }
++    // USB 2.0 encodes the declared maximum current in units of 2 mA.
++    di.usb_max_power_ma = config->bMaxPower * 2u;
+     uint8_t parent_addr = 0;
+     uint8_t hub_port = 0;
+     fill_topology(&info, &parent_addr, &hub_port);
+@@ -5270,7 +5305,7 @@ static esp_err_t stop_stream_internal(esp_rtl_sdr_handle *h, uint32_t timeout_ms
      }
 
      if (drained) {
@@ -258,7 +275,7 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..a9cc055f7ba701f78fdde13cf72b3212
          /* The direct USB producer is lock-free. Only reset after retirement;
           * if draining failed, stream start resets before its first submit. */
          pull_ring_reset(h);
-@@ -5592,6 +5625,9 @@ esp_err_t esp_rtl_sdr_start(esp_rtl_sdr_handle_t handle,
+@@ -5592,6 +5627,9 @@ esp_err_t esp_rtl_sdr_start(esp_rtl_sdr_handle_t handle,
              handle->queue_high_water = 0;
              handle->last_xfer_timestamp_us = 0;
              handle->iq_sequence = 0;
@@ -268,7 +285,7 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..a9cc055f7ba701f78fdde13cf72b3212
              handle->stream_start_ms = started_ms;
          }
          handle->progress.reset(started_ms);
-@@ -7153,6 +7189,58 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+@@ -7153,6 +7191,58 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
      const auto live_batch = [&] {
          return h->streaming && !h->device_gone && !h->destroying && h->control_mailbox.current(batch);
      };
@@ -327,7 +344,7 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..a9cc055f7ba701f78fdde13cf72b3212
      if (!bulk_pause_and_drain(h)) {
          // No flag restoration: only unconsumed, unsuperseded revisions survive.
          (void)h->control_mailbox.finish(batch, 0);
-@@ -7168,7 +7256,13 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+@@ -7168,7 +7258,13 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
          return ESP_RTL_SDR_ERR_NOT_STREAMING;
      }
 
@@ -342,7 +359,7 @@ index 36d7d9773d439d945a6955f5a505fa3c4c3f717a..a9cc055f7ba701f78fdde13cf72b3212
 
      if (!live_batch() && err == ESP_OK) err = ESP_RTL_SDR_ERR_USB;
      if (err == ESP_OK) {
-@@ -7179,6 +7273,12 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
+@@ -7179,6 +7275,12 @@ static esp_err_t apply_pending_sideband_ep0(esp_rtl_sdr_handle *h)
      if (!acquisition_epoch(h, err == ESP_OK ? ESP_RTL_SDR_ACQ_CONTROL : ESP_RTL_SDR_ACQ_CONTROL_FAILED,
                        err == ESP_OK && h->control_configuration_certain.load()) && err == ESP_OK)
          err = ESP_RTL_SDR_ERR_FAULT;

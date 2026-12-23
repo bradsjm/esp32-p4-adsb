@@ -96,6 +96,8 @@ export interface Info {
     // Identify the attachment without relying on a USB address.
     state:'waiting'|'starting'|'streaming'|'stopping'|'retrying'|'unsupported'|'paused'|'disabled';
     // Use null for readings that require an active tuner.
+    // Read the declared USB current in mA, or null when detached.
+    usb_max_power_ma:number|null;
     present:boolean; profile:string|null; gain_tenth_db:number|null; last_error:number|null;
     // Distinguish the requested rate from measured delivery.
     frequency_hz:number; target_sps:number; measured_sps:number;
@@ -150,6 +152,8 @@ export interface Info {
     previous_bssid:string|null; reason?:'weak'|'critical';
   };
   channel:number|null; rssi:number|null; uptime_s:number;
+  // Read the P4 die temperature in degrees Celsius when available.
+  die_temperature_c:number|null;
   heap_free:number; heap_min:number; heap_largest:number; psram_free:number; psram_total:number;
   revision:number; cpu_mhz:number; reset_reason:number; flash:number|null; mac:string|null;
   // Describe the last stored panic, which can predate this boot and this build.

@@ -7,6 +7,8 @@
 void web_start(void);
 // Probe the serialized HTTP task without network traffic.
 void web_probe(void);
+// Read the P4 die sensor on the serialized HTTP task.
+bool die_temperature(float *celsius);
 // Build the complete device snapshot.
 cJSON *diagnostics(void);
 // Return whether the saved Prometheus metrics endpoint is enabled.

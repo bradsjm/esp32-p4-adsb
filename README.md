@@ -448,6 +448,15 @@ Open `/api/startup` on builds with startup diagnostics to inspect the current bo
 
 The Prometheus endpoint is disabled by default. Anyone on your LAN can read `/metrics` without a password when enabled. Do not expose the receiver to the internet.
 
+**Diagnostics > Device and memory** shows the P4 die temperature, not the air temperature. **Receiver > Radio details** shows the maximum USB current the dongle declares (`bMaxPower`), not its actual draw.
+
+| Reading | `/api/info` | `/metrics` gauge |
+|---|---|---|
+| P4 die temperature | `die_temperature_c` (°C) | `adsb_die_temperature_celsius` |
+| Declared USB maximum | `receiver.usb_max_power_ma` (mA) | `adsb_radio_usb_max_power_amperes` (A) |
+
+If the sensor cannot read the temperature or the dongle is absent, the API returns `null` for that reading and Prometheus omits the gauge.
+
 ### Enable and configure scraping
 
 1. Open **Network** on the receiver, turn on **Prometheus endpoint** in the **Monitoring** card, and select **Save**.

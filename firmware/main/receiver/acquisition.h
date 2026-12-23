@@ -33,6 +33,8 @@ typedef struct {
     const char *state, *profile;
     // Report attachment independently of sample delivery.
     bool present;
+    // Keep the declared bus current valid only while the radio is present.
+    uint16_t usb_max_power_ma;
     // A zero gain indicates unknown startup settings after a storage error.
     gain_request_t saved;
     // Keep the requested settings separate from settled samples.

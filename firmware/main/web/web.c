@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "driver/temperature_sensor.h"
 #include "health.h"
 #include "startup.h"
 #include "history.h"
@@ -475,11 +476,28 @@ void web_probe(void)
         pending_probe = false;
 }
 
+// Share one sensor between diagnostics and metrics for the lifetime of the server.
+static temperature_sensor_handle_t sensor;
+
+// Never return a previous sample if the driver fails.
+bool die_temperature(float *celsius)
+{
+    return sensor && temperature_sensor_get_celsius(sensor, celsius) == ESP_OK;
+}
+
 // Publish the server after registering all management routes.
 void web_start(void)
 {
     // Load the saved opt-in once before any request can read it.
     metrics_load();
+    // A sensor failure must not prevent the management server from starting.
+    const temperature_sensor_config_t config = TEMPERATURE_SENSOR_CONFIG_DEFAULT(20, 100);
+    if (temperature_sensor_install(&config, &sensor) != ESP_OK) {
+        sensor = NULL;
+    } else if (temperature_sensor_enable(sensor) != ESP_OK) {
+        temperature_sensor_uninstall(sensor);
+        sensor = NULL;
+    }
     // Only known endpoints can change state.
     const httpd_uri_t routes[] = {
         {"/api/info", HTTP_GET, info, NULL},

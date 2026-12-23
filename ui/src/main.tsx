@@ -86,7 +86,9 @@ function Diagnostics({d,live,stale}:{d:Info;live:Info;stale:boolean}){
     <details><summary>Decoder <small>{!dsp.available?'Unavailable':dsp.active?'Decoding':'Waiting for samples'}. {counts([[dsp.dropped,'dropped blocks']])}</small></summary><Rows values={{'DF17/18 frames':dsp.df17_18.toLocaleString(),'Mode S frames':dsp.frames.toLocaleString(),
       'Decoded blocks':dsp.blocks.toLocaleString(),'Peak queue depth':dsp.queue_peak,'Mean per block':dsp.mean_us===null?null:dsp.mean_us+' µs','Peak per block':dsp.blocks?dsp.peak_us+' µs':null}}/></details>
   </section>
-  <details class="panel"><summary>Device and memory</summary><Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz',...(d.transport==='ethernet'?{'Ethernet MAC':d.mac}:{'Coprocessor firmware':d.coprocessor_version,'Station MAC':d.mac}),'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'ELF SHA-256':d.elf_sha256}}/>
+  <details class="panel"><summary>Device and memory</summary><Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz',
+      'P4 die temperature':d.die_temperature_c==null?null:d.die_temperature_c.toFixed(1)+' °C',
+      ...(d.transport==='ethernet'?{'Ethernet MAC':d.mac}:{'Coprocessor firmware':d.coprocessor_version,'Station MAC':d.mac}),'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'ELF SHA-256':d.elf_sha256}}/>
       <Rows values={{'Free internal memory':memory(d.heap_free),'Minimum free':memory(d.heap_min),'Largest block':memory(d.heap_largest),'Free PSRAM':memory(d.psram_free),'Total PSRAM':memory(d.psram_total),Flash:memory(d.flash)}}/></details>
   {d.last_crash&&<Crash crash={d.last_crash} digest={d.elf_sha256}/>}
   {live.history&&<Storage log={live.history}/>}
@@ -127,6 +129,7 @@ function Dashboard({live,shown,stale}:{live:Info;shown:Reading;stale:boolean}){
       <Receiver reading={shown} stale={stale} locked={locked}/>
         <details class="panel"><summary>Radio details <small>{states[rx.state]}</small></summary>
           <Rows values={{'USB device':rx.present?'Attached':'Not detected',Profile:profiles[rx.profile??'']??rx.profile,
+            'Declared USB current limit':rx.usb_max_power_ma==null?null:rx.usb_max_power_ma+' mA',
             Frequency:rx.frequency_hz/1e6+' MHz','Sample rate':rx.measured_sps.toLocaleString()+' pairs/s','Target rate':rx.target_sps.toLocaleString()+' pairs/s'}}/></details>
     </div>
     <div class={old} hidden={current!=='Decoder'}><Advanced decoder={dsp} options={dsp.options} locked={locked}/></div>

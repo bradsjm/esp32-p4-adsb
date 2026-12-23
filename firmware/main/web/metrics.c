@@ -1,4 +1,5 @@
 #include "metrics.h"
+#include "web.h"
 #include "acquisition.h"
 #include "decoder.h"
 #include "feed.h"
@@ -61,6 +62,10 @@ esp_err_t metrics_send(httpd_req_t *req, const network_t *net)
     const health_state_t health = health_snapshot();
     // Capture radio configuration and transfer faults together.
     const acquisition_t rx = acquisition_snapshot();
+    // Sample before the first socket write and omit failed readings.
+    float celsius;
+    // Preserve a valid zero temperature.
+    const bool temperature_available = die_temperature(&celsius);
     // Read full-width decoder counters under their owner's lock.
     const decoder_stats_t dsp = decoder_snapshot();
     // Match the live forwarding setting and loss boundaries used by history.
@@ -96,6 +101,8 @@ esp_err_t metrics_send(httpd_req_t *req, const network_t *net)
     if (!append(&batch, "# HELP adsb_health_state Current receiver state.\n# TYPE adsb_health_state gauge\n")) return ESP_FAIL;
     for (size_t i = 0; i < sizeof(states) / sizeof(*states); ++i)
         if (!append(&batch, "adsb_health_state{state=\"%s\"} %d\n", states[i], !strcmp(condition, states[i]))) return ESP_FAIL;
+    if (temperature_available)
+        METRIC(die_temperature_celsius, gauge, "ESP32-P4 die temperature in Celsius.", " %.1f", celsius);
     GAUGE(heap_free_bytes, "Free internal heap.", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     GAUGE(heap_minimum_free_bytes, "Minimum free internal heap since boot.", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     GAUGE(heap_largest_block_bytes, "Largest free internal block.", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
@@ -104,6 +111,9 @@ esp_err_t metrics_send(httpd_req_t *req, const network_t *net)
     METRIC(build_info, gauge, "Running firmware version.", "{version=\"%s\"} 1", version);
 
     GAUGE(radio_present, "Whether a supported radio is attached.", health.radio == ATTACHED);
+    if (rx.present)
+        METRIC(radio_usb_max_power_amperes, gauge, "Maximum USB bus current declared by the radio, not measured draw.",
+               " %.3f", rx.usb_max_power_ma / 1000.0);
     if (rx.measured_sps) GAUGE(radio_sample_rate_hertz, "Measured sample rate.", rx.measured_sps);
     // Tuner AGC is a control code, not a measured gain of 59 dB.
     if (rx.gain_known && rx.gain_tenth_db != GAIN_AGC)

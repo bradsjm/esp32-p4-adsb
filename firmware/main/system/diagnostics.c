@@ -246,6 +246,10 @@ cJSON *diagnostics(void)
             cJSON_AddBoolToObject(gain, "automatic_enabled", rx.saved.automatic);
         }
     } else cJSON_AddNullToObject(doc, "saved_gain");
+    // Report the silicon temperature, not the ambient air temperature.
+    float celsius;
+    if (die_temperature(&celsius)) cJSON_AddNumberToObject(doc, "die_temperature_c", celsius);
+    else cJSON_AddNullToObject(doc, "die_temperature_c");
     cJSON_AddNumberToObject(doc, "uptime_s", esp_timer_get_time()/1000000);
     cJSON_AddNumberToObject(doc, "heap_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(doc, "heap_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -260,6 +264,8 @@ cJSON *diagnostics(void)
     }
     cJSON_AddStringToObject(receiver, "state", rx.state);
     cJSON_AddBoolToObject(receiver, "present", rx.present);
+    if (rx.present) cJSON_AddNumberToObject(receiver, "usb_max_power_ma", rx.usb_max_power_ma);
+    else cJSON_AddNullToObject(receiver, "usb_max_power_ma");
     optional(receiver, "profile", rx.profile ? rx.profile : "");
     cJSON_AddNumberToObject(receiver, "frequency_hz", RX_HZ);
     cJSON_AddNumberToObject(receiver, "target_sps", RX_SPS);

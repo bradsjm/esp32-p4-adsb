@@ -417,6 +417,7 @@ static void receive(esp_rtl_sdr_event_t event, const void *payload, void *contex
         interrupted = 0;
         invalidate();
         status.present = false;
+        status.usb_max_power_ma = 0;
         progress_bus.radio = ABSENT;
         status.profile = NULL;
         status.disconnects++;
@@ -608,6 +609,7 @@ static void reconcile(void)
         return;
     }
     status.present = info.present;
+    status.usb_max_power_ma = info.usb_max_power_ma;
     progress_bus.radio = !info.present ? ABSENT : supported ? ATTACHED : FOREIGN_RADIO;
     status.profile = name;
     if (accepting && !paused) {
