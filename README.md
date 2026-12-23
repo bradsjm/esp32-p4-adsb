@@ -1,61 +1,160 @@
-# ADS-B receiver for Ultrafeeder
+<p align="center">
+  <img src="docs/images/hero.png" alt="ESP32-P4 ADS-B Receiver pipeline: RTL-SDR USB to ESP32-P4 SIMD decoder to Ethernet or Wi-Fi 6 to Ultrafeeder" width="100%">
+</p>
 
-Use a Waveshare ESP32-P4-NANO-WIFI6-DB and a supported RTL-SDR dongle to receive aircraft broadcasts at 1090 MHz. The P4 decodes the radio signal and sends Mode S and ADS-B messages over Ethernet or Wi-Fi. [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) runs on a separate host and displays aircraft on its map.
+<p align="center">
+  <a href="https://github.com/bradsjm/esp32-p4-adsb/actions/workflows/build.yml"><img src="https://github.com/bradsjm/esp32-p4-adsb/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
+  <a href="https://github.com/bradsjm/esp32-p4-adsb/releases"><img src="https://img.shields.io/github/v/release/bradsjm/esp32-p4-adsb" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/bradsjm/esp32-p4-adsb" alt="License"></a>
+  <img src="https://img.shields.io/badge/hardware-ESP32--P4-1F63E6" alt="Hardware: ESP32-P4">
+  <img src="https://img.shields.io/badge/output-Beast%20TCP%20%E2%86%92%20Ultrafeeder-09758D" alt="Output: Beast TCP to Ultrafeeder">
+</p>
 
-```text
-1090 MHz antenna → supported RTL-SDR dongle → P4 USB-A → Ethernet or Wi-Fi → Ultrafeeder
-                                             Beast over TCP → port 30004
-```
+# ESP32-P4 ADS-B Receiver for Ultrafeeder
+
+Receive 1090 MHz aircraft broadcasts with a Waveshare ESP32-P4-NANO-WIFI6-DB board and a supported RTL-SDR USB dongle. The board decodes Mode S and ADS-B messages locally and pushes Beast TCP data to [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) on your local network.
+
+The ESP32-P4 is a dual-core 400 MHz microcontroller with USB Host and vector math instructions. It runs one dedicated firmware image directly from internal flash, with no Linux operating system to configure or maintain.
+
+## Table of contents
+
+- [Why use an ESP32-P4 instead of a Raspberry Pi](#why-use-an-esp32-p4-instead-of-a-raspberry-pi)
+- [Hardware requirements](#hardware-requirements)
+  - [Required parts](#required-parts)
+  - [Supported RTL-SDR dongles](#supported-rtl-sdr-dongles)
+  - [Experimental board profiles](#experimental-board-profiles)
+- [Features and architecture](#features-and-architecture)
+  - [Web interface and gain control](#web-interface-and-gain-control)
+- [Performance](#performance)
+- [1. Prepare Ultrafeeder](#1-prepare-ultrafeeder)
+- [2. New firmware installation](#2-new-firmware-installation)
+- [3. Network setup: Ethernet and Wi-Fi](#3-network-setup-ethernet-and-wi-fi)
+  - [Ethernet setup and fixed IP](#ethernet-setup-and-fixed-ip)
+  - [Wi-Fi setup](#wi-fi-setup)
+  - [Wi-Fi latency: identify and reduce delays](#wi-fi-latency-identify-and-reduce-delays)
+  - [Temporary network setup](#temporary-network-setup)
+- [4. Send messages to Ultrafeeder and verify](#4-send-messages-to-ultrafeeder-and-verify)
+  - [Troubleshooting](#troubleshooting)
+- [5. Upgrade and roll back firmware](#5-upgrade-and-roll-back-firmware)
+  - [Diagnose a startup or trial rollback](#diagnose-a-startup-or-trial-rollback)
+- [Monitor with Prometheus](#monitor-with-prometheus)
+- [Build from source and maintainer checks](#build-from-source-and-maintainer-checks)
+- [Third-party libraries and acknowledgments](#third-party-libraries-and-acknowledgments)
+- [License](#license)
+
+## Why use an ESP32-P4 instead of a Raspberry Pi
+
+Place this receiver near your antenna and run Ultrafeeder on your existing server or Docker host. The receiver handles radio capture, decoding, gain control, and network delivery as one self-contained appliance.
+
+| Area | ESP32-P4 receiver | Typical Raspberry Pi feeder |
+| --- | --- | --- |
+| Operating system | None. Runs one firmware image from internal flash. | Linux distribution that requires OS updates and SSH access. |
+| SD card reliability | Optional microSD card stores CSV history only. Power loss cannot corrupt an OS filesystem. | Root filesystem lives on the SD card and wears over time. |
+| Firmware updates | Two-slot over-the-air (OTA) updates with automatic 180-second trial rollback and recovery mode. | Package upgrades or container updates without built-in dual-slot rollback. |
+| Fault recovery | Built-in supervisor monitors USB capture, decoder, Beast sender, network, and HTTP service independently. | Requires external systemd units or manual restarts on stalls. |
+| Initial setup | Join a setup hotspot or plug in Ethernet, then configure in a browser. | Image an SD card, configure SSH or Wi-Fi files, and install decoder software. |
+| Ultrafeeder link | Pushes Beast TCP directly to Ultrafeeder on port `30004`. | Requires local `readsb` or a network connector to forward data. |
+| Wi-Fi diagnostics | Disables modem sleep, supports 5 GHz band locks, and measures gateway latency, jitter, and queue delay in the UI. | Requires command-line tools to diagnose power saving, roaming, and link latency. |
+
+## Hardware requirements
+
+### Required parts
+
+- **Controller board**: Waveshare **ESP32-P4-NANO-WIFI6-DB** with 16 MB flash and P4 silicon revision 3.1 through 3.99. Its ESP32-C5 coprocessor must run ESP-Hosted 2.12.9. This board is the only release target.
+- **RTL-SDR dongle**: One supported USB dongle from the table below.
+- **1090 MHz antenna**: Antenna, coax cable, and SMA adapter for your dongle.
+- **Power and cables**: 5 V USB-C power supply for normal operation, plus a USB data cable for initial flashing.
+- **Ultrafeeder host**: Separate computer or server on the same LAN running Docker and Ultrafeeder.
+- **Optional Ethernet cable**: Standard RJ45 patch cable if you use wired networking.
+- **Optional microSD card**: Stores message rate, gain, and Wi-Fi signal history as CSV files. The receiver operates normally without an SD card.
 
 ### Supported RTL-SDR dongles
 
-The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver recognizes the device profiles in its [PROFILES.md](https://github.com/hardcoreerik/esp-rtl-sdr/blob/master/docs/PROFILES.md). This receiver recognizes each profile and configures the attached dongle for 1090 MHz. Upstream implements each profile. Reception on this receiver is verified with the Blog V3. Reception with the other dongles on this receiver remains unverified:
+The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver recognizes the profiles in [PROFILES.md](https://github.com/hardcoreerik/esp-rtl-sdr/blob/master/docs/PROFILES.md). The driver selects the profile from USB descriptors automatically. A dongle that matches none of these profiles cannot receive aircraft.
 
-| Dongle | Tuner | Driver profile |
-| --- | --- | --- |
-| RTL-SDR Blog V3, V3c | R820T2 or R860 | `blog_v3_r820t2` |
-| RTL-SDR Blog V4 | R828D | `blog_v4_r828d` |
-| RTL-SDR Blog V4 Lite | R828S | `blog_v4l_r828s` |
-| Nooelec NESDR SMArt V5 | R820 family | `nooelec_smart_v5_r820t2` |
-| Nooelec XTR | Elonics E4000 | `e4000_experimental` |
+| Dongle | Tuner | Driver profile | Reception on this receiver |
+| --- | --- | --- | --- |
+| RTL-SDR Blog V3, V3c | R820T2 or R860 | `blog_v3_r820t2` | Verified |
+| RTL-SDR Blog V4 | R828D | `blog_v4_r828d` | Unverified |
+| RTL-SDR Blog V4 Lite | R828S | `blog_v4l_r828s` | Unverified |
+| Nooelec NESDR SMArt V5 | R820 family | `nooelec_smart_v5_r820t2` | Unverified |
+| Nooelec XTR | Elonics E4000 | `e4000_experimental` | Unverified |
 
-The driver selects the profile from the USB descriptors. You do not select a dongle in this receiver. A dongle that matches none of these profiles does not receive aircraft here. The driver adjusts manual gain while streaming on the Blog V3, Nooelec SMART V5 and Blog V4L. It briefly pauses reception and resets the sample buffer for the first gain setting, changes to or from tuner AGC, and gain changes on other profiles. The receiver excludes settling samples before measuring the new gain.
+### Experimental board profiles
 
-The **Receiver** page lists the attached tuner's positive gain steps. Fixed mode uses the nearest available step to the saved request. Fixed with monitoring also reports signal measurements and a suggested step. The gain scale marks the actual gain and the suggested step or automatic target. Automatic mode keeps the manual preference and starts at the step nearest 30 dB. It uses [readsb’s gain algorithm](https://github.com/wiedehopf/readsb/blob/e970d08b560a0d87dd515571865d07a401907f86/readsb.c#L853-L949). Every 19 buffers of 65,536 sample pairs (about 519 ms), it checks noise and loud signals. The first four observations use step multipliers of 8, 4, 2 and 1, even if some observations require no change. Message counts do not control gain. The **Receiver** page shows both noise inputs with their limits: a quiet channel has more than 5% of samples below the quiet level, and a noisy channel has less than 1% of samples below the high-noise level. Loud signals take priority, and a quiet channel does not raise the gain at once.
+Source builds also include experimental profiles for the Espressif ESP32-P4-Function-EV-Board v1.5.2 (`c6`, `c6-wifi`, 2.4 GHz Wi-Fi only), Ethernet-only P4 boards (`eth`), and Wi-Fi-only Waveshare builds (`c5-wifi`). These profiles have no prebuilt releases. See [Build from source and maintainer checks](#build-from-source-and-maintainer-checks) for pin and build requirements.
 
-The receiver uses the P4 decoder’s accepted Mode S frames for sample skips and waits for confirmed gain changes before it resumes measurement. On 29-step tuners with automatic gain control (AGC), the top step enables tuner AGC. The API and history use 590 for this mode, not a measured gain of 59 dB. The API reports an unknown gain as null and a confirmed 0 dB as zero. The existing history format uses zero for both.
+## Features and architecture
 
-**The P4 opens the connection.** Enter the Ultrafeeder host's IPv4 address on the P4. You do not need a USB receiver on the Ultrafeeder host or a connector that polls the P4. Port `30004` is a Beast input. Port `30005` is an output.
+The receiver splits radio work and network work across both ESP32-P4 cores and pushes decoded Beast records to Ultrafeeder. **The P4 opens the TCP connection.** You do not need a USB dongle on the Ultrafeeder host or a polling connector.
 
-If the receiver already runs this firmware, skip [first installation](#2-install-the-firmware). If Ultrafeeder already accepts Beast connections from your LAN, go to [network setup](#3-connect-the-receiver-to-the-network) or [Beast output](#4-send-messages-to-ultrafeeder).
+```mermaid
+flowchart LR
+  ANT["1090 MHz Antenna"] --> SDR["RTL-SDR USB Dongle<br/>2.4 MS/s I/Q"]
+  SDR -->|"USB-A Host"| C0_USB["ESP32-P4 Core 0<br/>USB Capture"]
+  C0_USB -->|"16 KiB blocks"| C1["ESP32-P4 Core 1<br/>PIE SIMD Decoder + Gain"]
+  C1 -->|"Mode S / ADS-B"| C0_NET["ESP32-P4 Core 0<br/>Beast Sender + Web UI + SD History"]
+  C0_NET -->|"Ethernet or Wi-Fi 6<br/>Beast TCP :30004"| UF["Ultrafeeder Host<br/>Map + External Feeds"]
+```
+
+### Web interface and gain control
+
+The embedded Preact interface fits in under 128 KiB compressed and works completely offline. It has six views: **Overview**, **Receiver**, **Decoder**, **Network**, **Diagnostics**, and **Firmware**.
+
+![Overview page showing Signal path, Reception now, Live trend, and Message history](docs/images/ui-overview.png)
+
+- **Signal path**: Shows live state for **Radio**, **Decoder**, **Ethernet** or **Wi-Fi**, and **Beast output** in message order.
+- **Live reception and history**: Shows Mode S message rate, DF17 position rate, and aircraft count. Counts an aircraft after two DF17 messages in one minute. Includes a two-minute **Live trend** and SD card **Message history**.
+- **Automatic and monitored gain**: **Automatic** mode uses [readsb's gain algorithm](https://github.com/wiedehopf/readsb/blob/e970d08b560a0d87dd515571865d07a401907f86/readsb.c#L853-L949). It starts near 30 dB and checks noise every 19 buffers (519 ms). **Fixed with monitoring** reports signal strength and a suggested step. **Fixed** mode disables monitoring.
+- **Live gain changes**: Adjusts manual gain while streaming on Blog V3, Nooelec NESDR SMArt V5, and Blog V4 Lite. Other profiles, initial gain settings, and tuner AGC changes pause reception briefly and exclude settling samples.
+- **Decoder options**: Toggles optional recovery stages (missed messages, weak signals, single-bit repair, Mode A/C). Shows each option's broadcast gain and CPU cost.
+- **Diagnostics and crash records**: Reports USB disconnects, dropped blocks, link disconnects, memory usage, automatic restarts, and persisted crash traces.
+
+![Receiver page showing Receiver gain scale, Automatic gain mode, Message strength, and Noise levels](docs/images/ui-receiver.png)
+
+On 29-step tuners with automatic gain control (AGC), the top step enables tuner AGC. The API and history CSV record `590` for tuner AGC, not 59 dB. The API reports an unknown gain as `null` and a confirmed 0 dB as `0`.
+
+## Performance
+
+At 2.4 million sample pairs per second, the USB capture task delivers one 16 KiB block every 3,413 us.
+
+- **Core 1 (DSP)**: Uses ESP32-P4 PIE 128-bit vector instructions (`modes_mag_pie.S` and `modes_scan_pie.S`). Computes magnitudes, scans preambles, counts clipped pairs, and sums gain windows.
+- **Core 0 (System)**: Handles USB transfers, Ethernet or ESP-Hosted Wi-Fi, the Beast client, SD history, and the HTTP server.
+
+In a live 400 MHz run with decoder mask `51` and readsb automatic gain (over 108,000 blocks):
+
+| Metric | Measured result |
+| --- | --- |
+| Block arrival interval | 3,413 us (16 KiB at 2.4 MS/s) |
+| Mean processing time per block | 720 us (21% of the interval), including 244 us for gain measurement |
+| Dropped blocks, gaps, USB errors, overruns | 0 |
+| Peak decoder queue depth | 2 blocks |
+
+Live elapsed times include CPU wait time on Core 1.
 
 ## 1. Prepare Ultrafeeder
 
-Use a stable LAN address for the Docker host. A DHCP reservation works well. This guide uses `192.168.1.50` as an example. Replace it with your host's address throughout. The receiver must be able to reach that address from the selected network. The C5 scans all channels for the saved network and ranks access points by signal strength. It prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. If the saved Wi-Fi network is unavailable, the setup hotspot opens after 60 seconds offline.
+Give your Docker host a stable LAN IPv4 address, such as a DHCP reservation. The examples below use `192.168.1.50`. Replace it with your Docker host address. Port `30004` is the Beast input port. Port `30005` is an output port.
 
-At each Wi-Fi station start, the receiver requests `WIFI_PS_NONE` to disable modem sleep. In `/api/info`, `wifi_power_save` reports `before`, `requested` and `effective` for that start. A failed read returns `null` for that mode. `before_error`, `set_error` and `read_error` are ESP-IDF status codes (0 means success). The receiver still tries to connect if a power setting or read fails.
+If Ultrafeeder already accepts Beast TCP connections on your LAN, go to [2. New firmware installation](#2-new-firmware-installation) or [3. Network setup: Ethernet and Wi-Fi](#3-network-setup-ethernet-and-wi-fi).
 
-The receiver checks for another access point only after the current and smoothed signals stay below −75 dBm for 15 seconds or below −82 dBm for 5 seconds. It scans in the background before it disconnects. A handover requires a compatible alternative at −70 dBm or better, at least 10 dB stronger, that beats the current access point after band preference. The driver then ranks the network again without locking to an access point. This can briefly interrupt Beast output. The receiver waits two minutes after an unsuccessful check and five minutes after a successful switch before scanning again.
+### Option A: Existing Ultrafeeder installation
 
-Use `/api/info` to check the connected access point (`bssid`), band, channel and signal. The `roaming` object reports the last scan, candidate, handover reason and counters since boot.
-
-### Existing Ultrafeeder installation
-
-For Docker bridge networking, add this entry to the existing `ports:` list under the Ultrafeeder service. Keep the existing map port, volumes and feed settings.
+For Docker bridge networking, add this port mapping under the Ultrafeeder service `ports:` list. Keep your existing map port, volumes, and feed settings.
 
 ```yaml
 ports:
   - "192.168.1.50:30004:30004/tcp"
 ```
 
-- If the port is already published on the LAN, do not add it again.
-- With `network_mode: host`, omit the port mapping. Ultrafeeder listens on the host directly.
-- If you changed `READSB_NET_BEAST_INPUT_PORT`, use a configured input port on the container side. The P4 uses the host port. For example, `192.168.1.50:31004:30004/tcp` means the P4 sends to `31004`.
-- If the P4 replaces the host's USB dongle, disconnect the old dongle. Then remove its `READSB_DEVICE_TYPE` setting and USB mapping. Keep both settings if the dongle is still in use.
+- If port `30004` is already published on the LAN, do not add it again.
+- If you use `network_mode: host`, omit the `ports:` mapping because Ultrafeeder listens on the host directly.
+- If you changed `READSB_NET_BEAST_INPUT_PORT`, match the container port on the right and enter the host port on the P4. For example, `192.168.1.50:31004:30004/tcp` means the P4 sends to port `31004`.
+- If the P4 replaces a USB dongle on the Docker host, unplug the old dongle. Remove its `READSB_DEVICE_TYPE` setting and USB mapping.
 
-### New Ultrafeeder installation
+### Option B: New Ultrafeeder installation
 
-For a local map, save this as `compose.yaml` in a new directory on the Docker host. Set your local time zone and replace the example IP address, latitude, longitude and antenna altitude above sea level. Use the antenna location, not the Docker host's location.
+Save this file as `compose.yaml` in a new directory on your Docker host. Set your time zone, host IPv4 address, and antenna coordinates (use the antenna location, not the server location).
 
 ```yaml
 services:
@@ -72,11 +171,11 @@ services:
       ALT: "35m"
 ```
 
-This example does not configure external feeds or multilateration (MLAT). See the [Ultrafeeder configuration guide](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder#readme) for those services.
+This example starts a local map without external feeds or multilateration (MLAT). See the [Ultrafeeder configuration guide](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder#readme) to add external feeds.
 
-### Apply the configuration
+### Apply the Ultrafeeder configuration
 
-From the Compose directory, run the following commands. Substitute your service name if it differs from `ultrafeeder`.
+1. From the Compose directory, validate and start the container:
 
 ```sh
 docker compose config --quiet
@@ -84,48 +183,53 @@ docker compose up -d ultrafeeder
 docker compose ps ultrafeeder
 ```
 
-Open `http://192.168.1.50:8080/` or your existing map URL. The map can be empty until messages arrive. Allow TCP `30004` from the receiver on your LAN. Do not forward this port from the internet.
+2. Open `http://192.168.1.50:8080/` in a browser. The map stays empty until the P4 sends messages.
+3. Allow TCP port `30004` from the P4 on your LAN firewall. Do not forward port `30004` from the internet.
 
-## 2. Install the firmware
+## 2. New firmware installation
 
-Already running this firmware? [Update over the network](#update-a-working-receiver) instead of erasing the receiver.
+If the board already runs this firmware, use [5. Upgrade and roll back firmware](#5-upgrade-and-roll-back-firmware) instead of erasing flash.
 
-### Download firmware
+### Step 1: Download and verify the release image
 
-Open [GitHub Releases](https://github.com/bradsjm/esp32-p4-adsb/releases). If no matching release exists, [build from source](#build-on-your-computer). Download `SHA256SUMS.txt` and **one** file from the same release:
-
-| Purpose | File |
-| --- | --- |
-| First USB installation | `adsb-p4-nano-wifi6-db-install.bin` |
-| Firmware tab update | `adsb-p4-nano-wifi6-db-ota.bin` |
-
-Check the selected file in your download directory. For an update, replace `install` with `ota`. On macOS, use `shasum -a 256 -c -` instead of `sha256sum -c -`.
+1. Open [GitHub Releases](https://github.com/bradsjm/esp32-p4-adsb/releases). If no release matches your board, see [Build from source and maintainer checks](#build-from-source-and-maintainer-checks).
+2. Download `SHA256SUMS.txt` and `adsb-p4-nano-wifi6-db-install.bin` from the same release.
+3. Verify the file checksum in your download directory. On macOS, replace `sha256sum -c -` with `shasum -a 256 -c -`.
 
 ```sh
 grep '  adsb-p4-nano-wifi6-db-install\.bin$' SHA256SUMS.txt | sha256sum -c -
 ```
 
-Stop unless the selected filename shows `OK`. This check detects corruption, not replacement of both files.
+4. Stop unless the output shows `OK`.
 
-### First USB installation from a release
+### Step 2: Check the board and back up factory flash
 
-Use only the **Waveshare ESP32-P4-NANO-WIFI6-DB** with a C5 running ESP-Hosted 2.12.9. Check the board markings and coprocessor firmware separately. The P4 chip ID does not identify the board. Disconnect the dongle. Connect the P4 with a USB data cable. Use [standalone esptool v5](https://github.com/espressif/esptool/releases) and replace `PORT` with the P4 serial port. Run each command separately. Stop on any error.
+Use only a **Waveshare ESP32-P4-NANO-WIFI6-DB** with an ESP32-C5 running ESP-Hosted 2.12.9. Verify the board markings and coprocessor firmware separately because the P4 chip ID does not identify the board.
+
+1. Disconnect the RTL-SDR dongle from the board.
+2. Connect the P4 to your computer with a USB data cable and identify its serial port (`PORT`).
+3. Install [standalone esptool v5](https://github.com/espressif/esptool/releases).
+4. Run each inspection command separately and stop on any error:
 
 ```sh
 esptool --chip esp32p4 --port PORT flash-id
 esptool --chip esp32p4 --port PORT get-security-info
 ```
 
-Require P4 revision 3.1 through 3.99 and 16 MB detected flash. Stop if secure boot, flash encryption or download restrictions are active or uncertain.
-
-Use a new, private directory for the backup. Protect it like a password. Copy the verified installation file there.
+5. Confirm that the output reports P4 revision 3.1 through 3.99 and 16 MB flash. Stop if secure boot, flash encryption, or download restrictions are active or uncertain.
+6. Create a new private directory for the factory backup, copy `adsb-p4-nano-wifi6-db-install.bin` into it, and back up the full 16 MiB flash:
 
 ```sh
 esptool --chip esp32p4 --port PORT read-flash 0 ALL factory.bin
 esptool --chip esp32p4 --port PORT verify-flash 0 factory.bin
 ```
 
-**WARNING: Stop unless you have a verified 16 MiB backup and a proven way to restore it.** The next commands erase the factory application and all settings. Writing the merged image alone leaves old data in the second application slot. Recheck the board and port before erasing.
+### Step 3: Erase flash and write the installation image
+
+**WARNING:** Stop unless you have a verified 16 MiB `factory.bin` backup and a tested way to restore it. The commands below erase the factory firmware and all stored settings.
+
+1. Recheck the connected board and serial port.
+2. Erase the flash, write the merged installation image at offset `0`, and verify it:
 
 ```sh
 esptool --chip esp32p4 --port PORT erase-flash
@@ -133,156 +237,213 @@ esptool --chip esp32p4 --port PORT write-flash 0 adsb-p4-nano-wifi6-db-install.b
 esptool --chip esp32p4 --port PORT verify-flash 0 adsb-p4-nano-wifi6-db-install.bin
 ```
 
-Restart the board. Attach the antenna and dongle, then [connect to the network](#3-connect-the-receiver-to-the-network).
+3. Restart the board and connect the 1090 MHz antenna to the dongle. Plug the dongle into the P4 USB-A port.
 
-**Recovery only:** To replace the installation and all current settings with the same board's verified backup, use:
+**Factory recovery only:** To restore the same board from its verified backup, run:
 
 ```sh
 esptool --chip esp32p4 --port PORT write-flash 0 factory.bin
 esptool --chip esp32p4 --port PORT verify-flash 0 factory.bin
 ```
 
-### Build on your computer
+## 3. Network setup: Ethernet and Wi-Fi
 
-Install Git, Bash, Bun, Node.js 22.12 or later and Docker. Start Docker. Run the command for your board from the repository root.
+On dual-interface boards, the receiver selects its network once at startup. **Restart the board to switch between Ethernet and Wi-Fi.** Plugging or unplugging an Ethernet cable after startup does not switch interfaces.
 
-| Command | Hardware and network | Application image |
-| --- | --- | --- |
-| `./tools/build.sh c5` (default) | Waveshare ESP32-P4-NANO-WIFI6-DB, Ethernet or dual-band Wi-Fi | `firmware/build/adsb_p4.bin` |
-| `./tools/build.sh c6` | Espressif ESP32-P4-Function-EV-Board v1.5.2, Ethernet or 2.4 GHz Wi-Fi | `firmware/build-c6/adsb_p4_ev_c6.bin` |
-| `./tools/build.sh eth` | P4 with matching IP101 wiring, Ethernet only | `firmware/build-eth/adsb_p4_eth.bin` |
-| `./tools/build.sh c5-wifi` | Same Waveshare board, dual-band Wi-Fi only | `firmware/build-c5-wifi/adsb_p4_c5_wifi.bin` |
-| `./tools/build.sh c6-wifi` | Same Function EV board, 2.4 GHz Wi-Fi only | `firmware/build-c6-wifi/adsb_p4_ev_c6_wifi.bin` |
-
-The script checks the RTL-SDR driver, builds the web interface and embeds it in the ESP-IDF 5.5.4 application. It does not flash the board or update coprocessor firmware. Only the default C5 profile on the Waveshare board is a release target. Other profiles are experimental. The new network startup behavior has not been verified on hardware.
-
-Check the board revision, not just the radio model. Ethernet requires the RMII pin mapping in `firmware/main/network/network_eth.c`, IP101 at address 1, external clock on GPIO50 and PHY reset on GPIO51. All profiles expect active-low BOOT on GPIO35 and RESET on EN. GPIO35 also carries Ethernet transmit data.
-
-### First wired installation from a source build
-
-**Do not write `adsb_p4.bin` alone to a factory board.** The factory partition layout differs from this firmware's two application slots. Always write the complete manifest from one profile build. Never mix files from different builds, and never install a different profile's image over the air. Verify the board revision and flash size before you continue. Wi-Fi builds also require ESP-Hosted slave firmware 2.12.9.
-
-1. Connect the P4 to your computer with a USB data cable. Identify the P4 serial port.
-2. Back up the entire flash and verify that you can restore it. Stop if you cannot verify the backup.
-3. For a factory conversion, start with clean nonvolatile settings and an empty second application slot. The normal flash command does not erase unused regions. **A full erase removes the factory application and all settings.** Only erase after you verify the backup and target device.
-4. Use the ESP-IDF 5.5.4 `esptool.py` on the computer connected to the board. Replace `PORT` with the P4 serial port. Run the command from the selected profile's build directory so the paths in `flash_args` resolve. Use only files from the application image directory in the table.
-
-```sh
-cd firmware/<profile-build-dir> && esptool.py --chip esp32p4 --port PORT --baud 460800 write_flash @flash_args
+```mermaid
+flowchart TD
+  BOOT["Power on or reset"] --> GESTURE{"BOOT pressed for 1 s<br/>during first 2 s?"}
+  GESTURE -->|"Yes"| TEMP["Temporary setup:<br/>ADSB-P4-XXXX hotspot<br/>(or DHCP on eth-only)"]
+  GESTURE -->|"No"| ETHCHK{"Live Ethernet link<br/>within 5 s?"}
+  ETHCHK -->|"Yes"| ETH["Start Ethernet<br/>(DHCP or saved fixed IP)"]
+  ETHCHK -->|"No"| WIFICFG{"Wi-Fi credentials<br/>saved?"}
+  WIFICFG -->|"Yes"| STA["Connect Wi-Fi station<br/>(hotspot opens after 60 s offline)"]
+  WIFICFG -->|"No"| AP["Start ADSB-P4-XXXX<br/>setup hotspot"]
 ```
 
-Replace `<profile-build-dir>` with the directory name from the table, for example `build-c6-wifi`. The `flash_args` file must come from that same build. The `&&` chain stops the flash if the directory change fails.
+### Ethernet setup and fixed IP
 
-The generated `flash_args` specifies the bootloader, partition table, initial OTA data and application. Check the offsets against `flasher_args.json` from the same build. Do not reuse offsets from the factory firmware.
+#### First connection with DHCP
 
-Connect the antenna to the dongle and plug the dongle into the board's USB-A port. Restart the P4 if it does not start automatically. You can configure Wi-Fi without the dongle, but you need it to receive aircraft.
+1. Connect an Ethernet cable between the board's RJ45 port and a powered switch on a network with DHCP.
+2. Power on or restart the board. The receiver detects the live link within five seconds and starts the dashboard directly without Wi-Fi setup.
+3. Open `http://adsb-p4-XXXX.local/` (where `XXXX` is the last four hex digits of the Ethernet MAC address), or check your router's DHCP leases. The serial log also prints the assigned IPv4 address.
+4. Open **Network** and expand **Device name** to change the display name or hostname. The display name applies immediately. The hostname applies after a restart.
 
-## 3. Connect the receiver to the network
+#### Configure a fixed Ethernet IP address
 
-On dual boards the receiver checks for a live Ethernet link for up to five seconds after the BOOT check. Connect the cable to a powered switch before startup. A live link selects Ethernet even if DHCP fails. Otherwise the receiver starts Wi-Fi. **Restart to change networks.** Plugging or unplugging a cable later does not switch between Ethernet and Wi-Fi. An Ethernet boot accepts a restored link. The Ethernet-only profile also accepts a cable connected after startup.
+1. Open **Network**, find **Ethernet address**, and expand **Change address**.
+2. Select **Fixed address**.
+3. Enter an unused IPv4 address outside your router's DHCP pool, the subnet mask, and the gateway. For example, if your DHCP pool is `192.168.1.100` to `192.168.1.200`, enter:
+   - **IP address**: `192.168.1.60`
+   - **Subnet mask**: `255.255.255.0`
+   - **Gateway**: `192.168.1.1` (leave blank on an isolated network)
+4. Select **Save**.
+5. Restart the receiver from **Diagnostics** (**Restart receiver**) or press RESET on the board.
 
-### Ethernet
+The receiver uses the gateway for DNS and time synchronization. If the gateway does not provide DNS or time access, history records use boot number and uptime instead of UTC timestamps.
 
-1. Connect an Ethernet cable between the board's RJ45 port and a network with a DHCP server.
-2. Find the receiver's address in the router's DHCP leases, or open `http://adsb-p4-XXXX.local/` where `XXXX` is the last four digits of the Ethernet MAC address. The serial log prints the assigned address.
-3. Open the web interface and select **Network → Device name** to change the device name or hostname. The name applies immediately. The hostname applies after you restart the receiver.
+To return to DHCP later, select **DHCP**, select **Save**, and restart. On a dual board, you can also unplug Ethernet and restart into Wi-Fi to fix a wrong static address.
 
-The first Ethernet boot uses DHCP and opens the dashboard without Wi-Fi setup or a hotspot. Without a lease, reception can start but the network is unavailable. The Ethernet-only profile requires DHCP for first access.
+#### Pre-configure Wi-Fi while on Ethernet
 
-On a dual board, use **Network → Wi-Fi settings** to save a network name and a new password, or select **Open network**. On C5, save the band separately. The receiver does not scan, test the credentials or interrupt Ethernet. Disconnect the cable and restart to use Wi-Fi. Connect the cable and restart to return to Ethernet. Both settings remain saved.
+On a dual board connected over Ethernet, open **Network** and use **Wi-Fi settings**. Save a network name, password (or **Open network**), and Wi-Fi band separately. Saving does not scan or interrupt Ethernet. Unplug the Ethernet cable and restart to switch to Wi-Fi.
 
-### Fixed Ethernet address
+### Wi-Fi setup
 
-Open **Network → Ethernet address → Change address**. Select **Fixed address**, enter the address and subnet mask, and select **Save**. For example, on a network with a DHCP pool of 192.168.1.100–192.168.1.200, use an unused address such as 192.168.1.60, mask 255.255.255.0 and gateway 192.168.1.1. The receiver uses the gateway for DNS. If the gateway does not provide DNS or the network cannot reach a time server, history may lack UTC timestamps. Leave the gateway blank on an isolated network.
+1. Make sure no live Ethernet cable is connected, then power on the board.
+2. Join the `ADSB-P4-XXXX` Wi-Fi hotspot from a phone or computer with password `987654321`. Stay connected even if your device reports no internet access.
+3. Open `http://192.168.254.1/` if the setup page does not open automatically.
+4. Enter a device name and hostname (for example `adsb-p4`), then select **Next**.
+5. Select your Wi-Fi network, enter its password, and select **Connect**. Dual-band C5 boards join 2.4 GHz or 5 GHz automatically. C6 boards support 2.4 GHz only.
+6. Reconnect your device to your normal Wi-Fi network. Open `http://adsb-p4.local/` or use the IPv4 address from your router's DHCP leases.
+7. Select **Confirm network** within **three minutes**. If you do not confirm, the receiver restores its previous settings.
 
-The saved address takes effect on the next Ethernet startup, without a trial or automatic rollback. Wi-Fi always uses DHCP. To remove the fixed address, select **DHCP** and save. Restart from **Diagnostics → Restart receiver** or reset the board. Open the saved address or check the router's DHCP leases.
+If the receiver cannot join the saved network, wait 30 seconds and rejoin the setup hotspot to check the network name and password. Wi-Fi always uses DHCP.
 
-On a dual board you can disconnect Ethernet, restart and correct the address from Wi-Fi. The automatic setup hotspot also offers **Ethernet address** before Wi-Fi setup. You can save a fixed address there, connect the cable and reset without entering Wi-Fi credentials.
+### Wi-Fi latency: identify and reduce delays
+
+Wireless congestion, modem sleep, and weak access point links cause queued Beast records to stall or expire. The receiver includes built-in controls to lower Wi-Fi latency and live metrics to locate where delays occur.
+
+![Network page showing Output now delay gauge, Wi-Fi link latency and signal metrics, and Wi-Fi band settings](docs/images/ui-network-wifi.png)
+
+#### Options that reduce Wi-Fi latency
+
+- **Modem sleep disabled automatically (`WIFI_PS_NONE`)**: At every Wi-Fi station start, the receiver disables power saving to prevent packet buffering delays. Check **Network** > **Wi-Fi link** > **Connection details** (**Wi-Fi power saving: Off**) or `/api/info` (`wifi_power_save`).
+- **5 GHz band selection**: Open **Network** > **Wi-Fi settings** > **Wi-Fi band** on dual-band C5 boards. The 5 GHz band usually has less interference and lower latency than 2.4 GHz.
+  - **Automatic** (default): Prefers 5 GHz whenever its signal is within 10 dB of the strongest 2.4 GHz signal.
+  - **Prefer 5 GHz**: Tries 5 GHz for 15 seconds first, then falls back to 2.4 GHz if needed.
+  - **5 GHz only**: Locks the receiver to 5 GHz. If 5 GHz disappears, it alternates between one minute of retries and three minutes of 2.4 GHz hotspot access.
+  - **Prefer 2.4 GHz** / **2.4 GHz only**: Use only when 5 GHz cannot reach the antenna site.
+  - Changing the band interrupts Beast output and requires **Confirm network** within three minutes on the new connection.
+- **Controlled background roaming**: The receiver does not roam on brief signal dips. It scans in the background if signal stays below `-75 dBm` for 15 s or `-82 dBm` for 5 s. It switches only if another access point is `-70 dBm` or better and 10 dB stronger. After a scan, it waits two minutes on no switch and five minutes after a switch.
+
+#### Measurements that identify Wi-Fi and output latency
+
+Open **Network** and compare **Wi-Fi link** (right column) against **Output now** (left column):
+
+| Measurement | Where to find it | What it tells you |
+| --- | --- | --- |
+| **Gateway latency** and **Ping loss** | **Wi-Fi link** | 5-minute mean round-trip time and loss from 5-second pings to your router. High values point to wireless interference or a weak link. Some routers block pings, so zero replies alone does not prove a fault. |
+| **Latency variation** (jitter) | **Wi-Fi link** > **Connection details** | Mean absolute change between successive gateway replies. High variation indicates airtime contention even when average latency looks low. |
+| **Signal** and **Wi-Fi signal history** | **Wi-Fi link** and chart below | Current dBm, 5-minute min/max range, and SD card history plotted against the `-75 dBm` weak-signal line. |
+| **Longest delay** and **Expired** | **Output now** | Maximum time from Beast enqueue to local TCP socket acceptance over the last 5 minutes. Queued records expire after `1,000 ms`. |
+| **Records lost** and **Connections and queue** | **Output now** disclosures | Separates losses by cause (**Not connected**, **Expired**, **Queue full**, **Send failed**, **Connection closed**). Shows peak queue depth and last disconnect cause. |
+
+#### Automated latency and link warnings
+
+The UI flags conditions automatically on **Overview** (**Signal path**) and **Network**:
+
+| Warning | Trigger condition | Likely cause and next check |
+| --- | --- | --- |
+| **Slow gateway** | Mean gateway latency `>= 50 ms` or ping loss `>= 5%` after 12 probes | Wireless congestion or router delay. If **Output now** shows delay `>= 250 ms`, check channel load or switch to **Prefer 5 GHz**. |
+| **Delayed** (Beast output) | Socket acceptance delay `>= 250 ms` in last 5 minutes | If **Gateway latency** is low, check the Ultrafeeder host CPU, disk, or firewall. |
+| **Records expired** | Any Beast record exceeded `1,000 ms` in the queue in the last 5 minutes | Sustained network stall or unresponsive Ultrafeeder host. Check **Connections and queue** and Ultrafeeder logs. |
+| **Weak signal** | Signal stayed below `-75 dBm` for 15 s or `-82 dBm` for 5 s | Move the antenna or board, adjust access point placement, or switch to Ethernet. |
+| **Power saving not set** / **unknown** | Coprocessor did not confirm `WIFI_PS_NONE` | Modem sleep may add latency spikes. Inspect **Connection details** for IDF error codes and verify ESP-Hosted 2.12.9. |
 
 ### Temporary network setup
 
-1. Leave BOOT released. Tap RESET and release it.
-2. During the first two seconds of application startup, press BOOT for one second and release it. The serial log shows the start of the window. **Do not press BOOT during reset, programming, firmware updates or Ethernet operation.** If the downloader starts or BOOT stays low for four seconds, release BOOT and tap RESET. Ethernet cannot start with BOOT held.
-3. On Wi-Fi-capable boards, join the `ADSB-P4-XXXX` hotspot with password `987654321` and open <http://192.168.254.1/>. Even with a cable connected, only the hotspot runs. Save each change separately. The station does not connect or test the credentials. On Ethernet-only boards the same gesture temporarily selects DHCP. Find the receiver in the router's leases.
-4. Restart without pressing BOOT to leave temporary setup. If you save nothing, the receiver uses the previous settings. This is not firmware recovery. Trial and recovery boots ignore the gesture.
+Use this procedure if you cannot reach the receiver on its saved network or need to reset a wrong static Ethernet address without erasing flash.
 
-If an Ethernet-only board has a fixed address and no DHCP server, read the address and mask from the serial log with a live link. Isolate the board and connect a computer directly. Give the computer a different usable address in that subnet. Open the receiver's address, save DHCP, then reconnect to a DHCP network and restart.
+1. Leave the **BOOT** button released, then tap and release **RESET**.
+2. During the first two seconds of application startup, hold **BOOT** for one second and release it. Do not press **BOOT** during reset, flashing, updates, or normal Ethernet use.
+3. On Wi-Fi-capable boards, join `ADSB-P4-XXXX` (password `987654321`) and open `http://192.168.254.1/`. Only the hotspot runs, even with Ethernet connected. Save Wi-Fi or Ethernet changes separately.
+4. On Ethernet-only boards, the same gesture temporarily selects DHCP so you can find the board in your router's leases.
+5. Restart without pressing **BOOT** to exit temporary setup. If you save nothing, the previous settings remain active.
 
-### Wi-Fi builds
+## 4. Send messages to Ultrafeeder and verify
 
-1. Join the receiver's `ADSB-P4-XXXX` hotspot with the default password `987654321`. Stay connected even if your phone reports no internet access.
-2. Open <http://192.168.254.1/> if the setup page does not appear.
-3. Enter a device name and a hostname, for example `adsb-p4`. Select **Next**.
-4. Select your **Wi-Fi** network, enter its password and select **Connect**. The receiver joins 2.4 GHz or 5 GHz automatically. C6 boards have 2.4 GHz only, so a 5 GHz-only network cannot join there. After the station connects, the setup hotspot may move to the station channel or disappear.
-5. Join the selected network on your phone or computer. Open `http://adsb-p4.local/` using the hostname you chose. If `.local` does not resolve, use the receiver's address from your router's DHCP leases.
-6. Select **Confirm network** within **three minutes**. Otherwise the receiver restores the previous settings.
+### Configure Beast output on the P4
 
-If the receiver cannot join the network, try the setup hotspot again after 30 seconds. Check the network name and password. On C6 builds, use a 2.4 GHz network.
+1. Open the receiver's web interface and select **Network**.
+2. In the **Beast output** card, enter your Ultrafeeder host details:
 
-### Choose a Wi-Fi band and check the connection
-
-On a dual-band receiver, open **Network → Wi-Fi settings** after initial setup. **Automatic** prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. A preferred band gets the first 15 seconds to connect before the receiver tries either band. An exclusive mode cannot use the other band, even if the signal is weak.
-
-Changing the band while Wi-Fi is active interrupts Beast output. Reconnect without entering the password again. Open the receiver at its `.local` name or new IP address and confirm within three minutes. If you cannot confirm, the receiver restores the previous mode. If an access point later stops providing the saved band, join the setup hotspot and select **Automatic**. In **5 GHz only** mode, the receiver alternates between one minute of station retries and three minutes of hotspot access because the hotspot uses 2.4 GHz.
-
-**Wi-Fi link** shows the signal, its range and the gateway measurements. **Connection details** shows the access point address (BSSID). The receiver pings the gateway every five seconds. The five-minute window starts again on a new connection. Latency is the mean round-trip time. Variation is the mean absolute change between successive replies. A gateway can block pings, so no replies alone do not indicate a Wi-Fi failure.
-
-**Wi-Fi signal history** shows the signal at the end of each interval from the SD card. A gap means that the receiver had no Wi-Fi connection or no usable record.
-
-Under **Output now**, compare the send rate, expired records and the longest delay from enqueue to local TCP socket acceptance. The browser averages the send rate over about ten seconds. Do not compare it with **Messages**, because Beast records can include Mode A/C and experimental replies. The delay does not measure arrival at Ultrafeeder. A strong Wi-Fi signal does not rule out congestion or a slow receiving host.
-
-**Records lost** lists the losses since restart by cause. **Not connected** counts records decoded while the output had no connection, for example during startup. **Connections and queue** shows the last disconnect and the queue depth.
-
-## 4. Send messages to Ultrafeeder
-
-Open the **receiver's** web interface, not the Ultrafeeder map. Select **Network → Beast output**.
-
-| Setting | Example | What to enter |
+| Field | Example | Value to enter |
 | --- | --- | --- |
-| Server IPv4 address | `192.168.1.50` | Docker host's LAN IPv4 address, without `http://`, a port or a path |
-| TCP port | `30004` | Host port published for Beast input |
-| Forward messages | On | Enable the outgoing stream |
+| **Server IPv4 address** | `192.168.1.50` | Docker host LAN IPv4 address (no `http://`, port, or path) |
+| **TCP port** | `30004` | Host port published for Beast input |
+| **Forward messages** | On | Enable outbound Beast streaming |
 
-Select **Save**. The receiver saves the destination and forwarding state for the next boot. Saving the settings does not prove that the connection succeeded.
+3. Select **Save**. The receiver stores the destination across reboots.
 
-## 5. Verify reception from antenna to map
+### Verify reception from antenna to map
 
-1. On the P4, open **Receiver**. Check that the USB device is attached and the profile identifies your dongle in [Supported RTL-SDR dongles](#supported-rtl-sdr-dongles). Leave gain and decoder settings at their defaults for the first check.
-2. Open **Overview**. **Signal path** shows the state of the radio, decoder, network and Beast output. With nearby traffic, **Messages** should rise above zero.
-3. Check that **Beast output** shows **Sent in last 10 s** while messages arrive. **Connected** means that the TCP connection is open but the page observed no recent send. Neither state proves that the map received the data. **Records expired** or **Delayed** describes the last five minutes, so it can remain after the output recovers.
-4. Open the Ultrafeeder map. Look for fresh aircraft updates. Not every Mode S message contains a position. If you have other inputs, map activity alone does not verify this P4.
+1. Open **Receiver** on the P4. Confirm that **Radio details** shows **USB device: Attached** and a matching dongle profile. Leave gain on **Automatic** for the first check.
+2. Open **Overview**. Check **Signal path** for green checks across **Radio**, **Decoder**, **Ethernet** or **Wi-Fi**, and **Beast output**.
+3. Wait at least 10 seconds with nearby air traffic. Confirm that **Messages** rises above zero and **Beast output** shows **Sent in last 10 s**.
+4. Open the Ultrafeeder map (`http://192.168.1.50:8080/`) and confirm that aircraft appear. Note that not every Mode S message contains position coordinates.
 
-Overview counts an aircraft after two valid DF17 messages from its address in the same minute of decoded samples. Gain changes do not restart the count or the message rates. The receiver excludes settling samples. A stream restart or sample loss starts a new window.
-
-**Live trend** shows the message rate for the last two minutes. Each point is an average of about ten seconds, so wait at least that long after you move the antenna or change the gain. The line breaks when readings are missing and starts again after a sample loss or a stream restart. The browser keeps this trend only while the page is open.
-
-**Message history** shows the average rate and the gain at the end of each interval from the SD card. Select an interval by pointer, touch, slider or the **Previous** and **Next** buttons. A gap means that no usable record exists. A short bar at the baseline means zero messages. Times use the browser's time zone. Records written before the receiver synchronized its clock show the boot number and uptime instead. The range above the chart compares the current rate with the last 60 intervals.
-
-When readings are paused, delayed or disconnected, the page shows the age of the last reading in the header.
-
-Message history records the Beast state at the end of each interval. The CSV `feed` column uses 1 for connected, 2 for disabled and 3 for enabled but disconnected. Older records use 0 when there was no connection and the setting was unknown. Only 3 marks a disconnection on the chart.
+**Note on readings:** **Connected** means the TCP socket is open with no recent send observed. Neither **Connected** nor **Sent in last 10 s** proves that Ultrafeeder accepted the packets into its map. If readings pause or disconnect, the page header displays the age of the last reading and turns live values gray.
 
 ### Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
-| No networks appear | Check coverage at the antenna site. Enter the name manually for a hidden network. On C6 builds, only 2.4 GHz networks can join. |
-| **Waiting for samples** | Check the USB-A connection, dongle profile and receiver power before changing Docker settings. |
-| Messages stay at zero | Check the antenna, cable and local traffic. A TCP connection cannot supply missing radio data. |
-| **Connecting** | Verify the Docker host IP, published TCP port and firewall. Guest Wi-Fi isolation can block access to LAN devices. |
-| Records increase but the map is empty | Check the map URL and Ultrafeeder logs. Verify the antenna coordinates and allow time for aircraft position reports. |
+| No Wi-Fi networks appear | Check signal coverage at the antenna site. Enter hidden SSIDs manually. C6 builds see 2.4 GHz networks only. |
+| **Waiting for RTL-SDR** or **Waiting for samples** | Check the USB-A cable, 5 V USB-C power, and [Supported RTL-SDR dongles](#supported-rtl-sdr-dongles). Do this before changing Docker settings. |
+| Messages stay at zero | Check the 1090 MHz antenna, coax connector, and local air traffic. |
+| Beast output stays on **Connecting** | Check the Docker host IPv4 address, published TCP port `30004`, host firewall, and guest Wi-Fi client isolation. |
+| Records sent increase but map stays empty | Check Ultrafeeder logs (`docker compose logs --tail=100 ultrafeeder`) and coordinates. Run `docker compose port ultrafeeder 30004` to confirm LAN binding. |
 
-For a bridge-networked service, run `docker compose port ultrafeeder 30004` in the Compose directory to see the published address. A binding to `127.0.0.1` is not reachable from the P4. Use `docker compose logs --tail=100 ultrafeeder` to check startup and input errors.
+## 5. Upgrade and roll back firmware
 
-## Monitor the receiver with Prometheus
+Use over-the-air (OTA) updates only after completing the two-slot wired installation. If an Ethernet address change is pending, restart first. Keep the Ethernet cable state unchanged during upload, restart, verification, and confirmation.
 
-The endpoint is off by default. On a trusted LAN, open **Network → Monitoring**, turn on **Prometheus endpoint** and select **Save**. The setting applies immediately and survives a restart. Anyone who can reach the receiver on the LAN can read the metrics without a password. Do not expose the receiver to the internet.
+**Upgrading older Wi-Fi-only firmware to the dual profile:** Unplug the Ethernet cable before uploading and leave it unplugged until confirmation finishes. Otherwise the new image can boot on Ethernet, lose the browser session, and trigger an automatic rollback.
 
-### Configure the scrape job
+![Firmware page showing Running firmware, Previous firmware restore button, and Application image upload](docs/images/ui-firmware.png)
 
-Copy the endpoint URL from **Monitoring**. For example, `http://192.168.1.60/metrics` translates to target `192.168.1.60:80` and path `/metrics`. Use the receiver's LAN address, not the Ultrafeeder host's address. Reserve it in DHCP so it does not change.
+### Upgrade in the web interface
 
-Add the following configuration to `prometheus.yml`. If the file already contains `scrape_configs:`, append only the list item starting with `- job_name:`. Align it with the other jobs. Replace `192.168.1.60` with your receiver's IP address.
+1. Download `SHA256SUMS.txt` and `adsb-p4-nano-wifi6-db-ota.bin` from [GitHub Releases](https://github.com/bradsjm/esp32-p4-adsb/releases). Never upload `-install.bin` in the web interface.
+2. Verify the checksum in your download directory:
+
+```sh
+grep '  adsb-p4-nano-wifi6-db-ota\.bin$' SHA256SUMS.txt | sha256sum -c -
+```
+
+3. Open **Firmware** on the receiver and choose the verified `-ota.bin` file under **Application image (.bin)**.
+4. Select **Install firmware** and keep the browser tab open through **Upload**, **Restart**, **Verify**, and **Confirm**.
+5. Check the new version and build date under **Running firmware**, then verify **Sent in last 10 s** on **Overview**.
+
+If the new image fails to boot cleanly or is not confirmed within 180 seconds, the receiver rolls back to the previous slot automatically.
+
+### Roll back manually
+
+1. Open **Firmware**.
+2. Under **Previous firmware**, select **Restore previous firmware** and confirm the prompt.
+3. Wait for the restart and verification steps to complete. To return to the newer firmware later, upload it again.
+
+### Upgrade from the command line
+
+Install `curl` and `jq`, then run `tools/ota.sh` from the repository root. Replace `HOST` with the receiver's hostname or IPv4 address (not the Ultrafeeder host).
+
+```sh
+./tools/ota.sh HOST path/to/adsb-p4-nano-wifi6-db-ota.bin
+```
+
+Without a second argument, the script uploads `firmware/build/adsb_p4.bin`. For an experimental profile, pass its exact image path (for example `./tools/ota.sh HOST firmware/build-c6/adsb_p4_ev_c6.bin`). The receiver rejects images built for a different profile before writing flash.
+
+### Diagnose a startup or trial rollback
+
+Open `/api/startup` on builds with startup diagnostics to inspect the current boot, previous recorded boot, and most recent trial. Compare `elf_sha256` and `boot_id` to separate builds and restarts.
+
+- `first_ms`: Milliseconds since boot when each milestone first occurred.
+- Wi-Fi milestones: Compare station starts, stops, connect calls, `associated`, `last_bssid`, `last_channel`, `got_ip`, and `lease_check` (`verified` confirms IP, SSID, and lease generation). Ethernet boots report `lease_check: "not_checked"`.
+- `http_ticks`, `info_request`, `trial_ready`: Local server probes, status requests, and trial confirmation readiness.
+- `health_reason`: `0` OK, `1` acquisition, `2` decoder, `3` sender, `4` network, `5` HTTP, `6` USB disabled, `7` unsupported radio, `8` manual restart.
+- Checkpoints write to NVS (not the SD card) near 10 s, 45 s, and 165 s in trial mode. A nonzero `storage_error` means incomplete diagnostics.
+
+## Monitor with Prometheus
+
+The Prometheus endpoint is disabled by default. Anyone on your LAN can read `/metrics` without a password when enabled. Do not expose the receiver to the internet.
+
+### Enable and configure scraping
+
+1. Open **Network** on the receiver, turn on **Prometheus endpoint** in the **Monitoring** card, and select **Save**.
+2. Copy the displayed endpoint URL (for example `http://192.168.1.60/metrics`). Reserve the receiver's IPv4 address in DHCP.
+3. Add this job under `scrape_configs:` in `prometheus.yml`, replacing `192.168.1.60` with your receiver's address:
 
 ```yaml
 scrape_configs:
@@ -294,9 +455,7 @@ scrape_configs:
       - targets: ['192.168.1.60:80']
 ```
 
-### Verify collection
-
-From the Prometheus host, check the configuration and the receiver's response. Use your configuration file path and endpoint URL:
+4. Validate the configuration and metrics output from the Prometheus host, then reload Prometheus:
 
 ```bash
 set -o pipefail
@@ -304,107 +463,100 @@ promtool check config prometheus.yml
 curl -fsS http://192.168.1.60/metrics | promtool check metrics
 ```
 
-If both checks pass, reload Prometheus. Open **Status → Targets** and find `adsb_receiver`. After the first scrape, its state should be **UP**. You can also run `up{job="adsb_receiver"}` and check for a value of `1`.
+5. Check **Status** > **Targets** in Prometheus and confirm that `adsb_receiver` is **UP** (`up{job="adsb_receiver"} == 1`). For HTTP 404, verify that monitoring is enabled and the receiver is outside recovery mode.
 
-If the target is **DOWN**, check the last scrape error. For HTTP 404, verify that monitoring is enabled and the receiver is on its confirmed LAN, outside recovery mode. For a timeout, check that the Prometheus host or container can reach the receiver on TCP port 80.
+### Useful health queries
 
-### Check receiver health
+| PromQL query | What it checks |
+| --- | --- |
+| `adsb_health_state == 1` | Active state: `starting`, `waiting`, `running`, `degraded`, or `recovering`. |
+| `adsb_radio_present` and `adsb_decoder_active` | Both equal `1` during active reception, even with zero aircraft in range. |
+| `rate(adsb_messages_total[5m])` | Validated Mode S messages per second over 5 minutes. |
+| `increase(adsb_decoder_dropped_blocks_total[5m])` | Sample blocks dropped because the decoder queue filled. |
+| `adsb_beast_enabled == 1 and adsb_beast_connected == 0` | Beast output is enabled but currently disconnected. |
+| `increase(adsb_beast_records_lost_total[5m])` | Beast records lost before local socket acceptance. |
 
-A successful scrape confirms that Prometheus can read the endpoint. The receiver still serves metrics when reception fails. Use these PromQL queries to check the signal path:
+Counters reset to zero on reboot and can wrap at 32 bits. Apply `rate` or `increase` per receiver before aggregating. Unavailable readings (such as gain during tuner AGC or Wi-Fi metrics on Ethernet) are omitted.
 
-| PromQL | What to check |
-|---|---|
-| `adsb_health_state == 1` | The active state is `starting`, `waiting`, `running`, `degraded` or `recovering`. A healthy receiver can be `waiting` without a radio. |
-| `adsb_radio_present` and `adsb_decoder_active` | Both should be 1 during reception, even with no aircraft in range. |
-| `rate(adsb_messages_total[5m])` | Validated messages per second over five minutes. |
-| `increase(adsb_decoder_dropped_blocks_total[5m])` | Blocks dropped because the decoder queue was full. |
-| `adsb_beast_enabled == 1 and adsb_beast_connected == 0` | Beast output is enabled but disconnected. |
-| `increase(adsb_beast_records_lost_total[5m])` | Records lost before the socket accepted them. A successful send does not confirm delivery to the map. |
+## Build from source and maintainer checks
 
-Counters start at zero after a reboot. Radio and Beast counters can also wrap at 32 bits. Use `rate` or `increase` on each receiver before aggregating. The endpoint omits unavailable measurements, including gain during tuner AGC and Wi-Fi readings on Ethernet.
+### Build prerequisites and profiles
 
-## Update a working receiver
+Install Git, Bash, Bun, Node.js 22.12 or later, and Docker. Start Docker and run `./tools/build.sh` from the repository root.
 
-Use over-the-air (OTA) updates only after the wired installation with the two-slot layout. If Ethernet address changes are pending, restart first. Keep the Ethernet connection unchanged throughout installation, confirmation or restore.
+| Command | Hardware and network | Application image |
+| --- | --- | --- |
+| `./tools/build.sh c5` (default) | Waveshare ESP32-P4-NANO-WIFI6-DB, Ethernet or dual-band Wi-Fi | `firmware/build/adsb_p4.bin` |
+| `./tools/build.sh c6` | Espressif ESP32-P4-Function-EV-Board v1.5.2, Ethernet or 2.4 GHz Wi-Fi | `firmware/build-c6/adsb_p4_ev_c6.bin` |
+| `./tools/build.sh eth` | P4 with matching IP101 RMII wiring, Ethernet only | `firmware/build-eth/adsb_p4_eth.bin` |
+| `./tools/build.sh c5-wifi` | Same Waveshare board, dual-band Wi-Fi only | `firmware/build-c5-wifi/adsb_p4_c5_wifi.bin` |
+| `./tools/build.sh c6-wifi` | Same Function EV board, 2.4 GHz Wi-Fi only | `firmware/build-c6-wifi/adsb_p4_ev_c6_wifi.bin` |
 
-**Upgrading older Wi-Fi-only firmware to the dual profile with the same project name:** unplug Ethernet before uploading. Leave it unplugged through confirmation. Otherwise the new image can select Ethernet, the browser or script can lose the original address and the trial can roll back. Reconnect Ethernet and restart after confirmation. Older images ignore the saved Ethernet key and may use another network or DHCP on restore.
+The build verifies the patched RTL-SDR driver, compiles the Preact UI into `ui/dist/index.html.gz`, and embeds it in the ESP-IDF 5.5.4 application. It does not flash the board or update coprocessor firmware.
 
-1. [Download and verify](#download-firmware) `adsb-p4-nano-wifi6-db-ota.bin` for the supported board. Never upload `-install.bin`.
-2. Open **Firmware** on the receiver. Select the verified file under **Application image (.bin)**.
-3. Select **Install firmware**. Keep the page open through the **Upload**, **Restart**, **Verify** and **Confirm** steps. A completed upload does not mean that the update succeeded.
-4. Check the version and build date under **Running firmware**. On **Overview**, check that **Beast output** shows **Sent in last 10 s** again.
+Ethernet builds require the RMII pin mapping in `firmware/main/network/network_eth.c`, IP101 at address 1, external clock on GPIO50, and PHY reset on GPIO51. All profiles expect active-low BOOT on GPIO35 (shared with Ethernet TX) and RESET on EN.
 
-To return to the previous firmware, select **Restore previous firmware**. The page shows its version and build date. To return to the newer firmware, upload it again.
+### First wired install from a source build
 
-For a source build, select the same profile's application instead. To update from the command line, install `curl` and `jq`. From the repository root, replace `HOST` with the **P4's** hostname or IP address, not the Ultrafeeder host.
+**Do not flash `adsb_p4.bin` alone to a factory board.** Factory boards use a different partition layout than this firmware's two-slot layout.
+
+1. Back up and verify the full 16 MiB flash, then erase flash as shown in [2. New firmware installation](#2-new-firmware-installation).
+2. Flash the complete profile manifest from its build directory with ESP-IDF 5.5.4 `esptool.py`, replacing `<profile-build-dir>` (for example `build` or `build-c6-wifi`) and `PORT`:
 
 ```sh
-./tools/ota.sh HOST path/to/verified-ota.bin
+cd firmware/<profile-build-dir> && esptool.py --chip esp32p4 --port PORT --baud 460800 write_flash @flash_args
 ```
 
-The script uploads `firmware/build/adsb_p4.bin` by default and confirms the trial image after the receiver reports the expected image in the new slot and signals readiness. For an experimental profile, pass its image explicitly, for example `./tools/ota.sh HOST firmware/build-c6/adsb_p4_ev_c6.bin`. Upload only an image built for the same profile as the running firmware. The receiver rejects other images before it touches flash. After the restart, check that **Records sent** increases again.
+Never mix files across builds or flash a different profile over the air. Check offsets against `flasher_args.json` from the same build.
 
-### Diagnose a startup or trial rollback
+### Maintainer release checks
 
-Open `/api/startup` on a build with startup diagnostics. The response shows the current startup, the previous recorded boot and the most recent earlier trial. Compare `elf_sha256` and `boot_id` to distinguish builds and restarts. A trial record means the image started in trial mode, not that it failed.
-
-- `first_ms` gives the first observation of each milestone in milliseconds since boot. An absent milestone was not observed by the checkpoint.
-- On Wi-Fi builds, compare station starts, stops, connect calls and `associated` with the access point log. `last_bssid` and `last_channel` come from the station event, before DHCP.
-- On Wi-Fi builds, `got_ip` means the host received an IPv4 address. `lease_check` shows the latest verification step. `verified` means the address, SSID and lease generation passed the station check.
-- `http_ticks` counts local server probes. `info_request` means a request reached the status handler, not that the client received a reply. `trial_ready` means the device met the confirmation criteria.
-- `health_reason` identifies the service at the checkpoint: 0 no reported fault, 1 acquisition, 2 decoder, 3 sender, 4 network, 5 HTTP, 6 USB disabled, 7 unsupported radio, 8 manual restart. A zero alone does not prove readiness.
-
-Ethernet boots do not record station or address milestones. On these boots, `lease_check: "not_checked"` does not indicate a DHCP failure.
-
-The receiver saves trial identity before radio startup and takes checkpoints near 10 and 45 seconds, then at 165 seconds if still in trial. `saved_ms` identifies the latest successful write this boot. A nonzero `storage_error` indicates incomplete diagnostics. If storage fails, the receiver continues to collect startup events in RAM. It leaves unreadable records intact. The last checkpoint can precede the failure. The records use a separate key in nonvolatile storage, not the SD card. Older firmware cannot display them after rollback. The next diagnostic build can read the prior trial. Builds without this feature cannot record evidence retroactively.
-
-## Maintainer release checks
-
-### Automated checks
-
-Pull requests and pushes to `main` build all profiles. Only C5 produces a release package. From a clean checkout, use Python 3.10 or later and the source build prerequisites. Replace `v0.18.0` with `v` followed by `PROJECT_VER` from `firmware/CMakeLists.txt`.
+Pull requests and pushes to `main` build all five profiles in CI. Pushing a tag matching `v` plus `PROJECT_VER` in `firmware/CMakeLists.txt` builds and validates the C5 draft release assets (`-install.bin`, `-ota.bin`, `adsb-p4-source.tar.gz`, and `SHA256SUMS.txt`).
 
 ```sh
 python3 tools/release.py v0.18.0
 (cd firmware/build/release && sha256sum -c SHA256SUMS.txt)
 ```
 
-A matching version tag triggers a **draft**, not publication. The workflow checks the application identity, flash layout and merged bytes. It does not verify hardware or distribution rights.
+Before manual publication:
 
-### Before manual publication
+1. Download the draft assets and verify all hashes. Extract `adsb-p4-source.tar.gz`, not GitHub's automatic source archive.
+2. Follow `third-party/SOURCES.txt` to rebuild and compare the patched driver. Check lockfiles, notices, and the **Firmware** tab source link.
+3. On an approved spare 16 MB NANO-WIFI6-DB, prove factory backup restoration. Run the release USB erase and install procedure, then confirm slot 1 is erased (`0xff`) before OTA:
 
-1. Download the draft assets. Verify all three hashes. Extract `adsb-p4-source.tar.gz`, not GitHub's automatic source archive.
-2. Follow `third-party/SOURCES.txt` to rebuild and compare the patched driver. Check the lockfiles, component sources, notices and redistribution rights. Resolve missing materials before publication. Confirm that the Firmware tab links to the source for that version.
-3. Obtain explicit approval for a spare 16 MB NANO-WIFI6-DB and each destructive test. Prove factory backup restoration and boot on that board.
-4. Start with a populated second slot. Follow the release USB procedure, including full erase. Read back slot 1 before OTA. Require exactly 6 MiB of `0xff`:
+```sh
+esptool --chip esp32p4 --port PORT read-flash 0x830000 0x600000 slot1.bin
+python3 -c 'from pathlib import Path; import sys; sys.exit(Path("slot1.bin").read_bytes() != b"\xff" * 0x600000)'
+```
 
-   ```sh
-   esptool --chip esp32p4 --port PORT read-flash 0x830000 0x600000 slot1.bin
-   python3 -c 'from pathlib import Path; import sys; sys.exit(Path("slot1.bin").read_bytes() != b"\xff" * 0x600000)'
-   ```
+4. Verify Wi-Fi setup, Blog V3 reception, and Beast output. Test OTA upgrade from a prior build and automatic rollback without confirmation.
+5. Before enabling ESP Web Tools, test a disposable HTTPS page on the same board. Use one merged image at offset `0`, `new_install_improv_wait_time: 0`, explicit erase confirmation, and slot 1 readback.
 
-5. Check Wi-Fi setup, Blog V3 reception and Beast output. Test the draft OTA image from a previous valid build. Check the new slot and confirmation. On a separate trial, withhold confirmation and verify automatic rollback after the trial timeout.
-6. Withhold failed drafts. Restore the verified backup only with approval. After publication approval, publish only the tested draft bytes. Download them again and compare hashes with the tested files.
+### Source layout
 
-### Qualify browser installation separately
+- `firmware/main/`: Single ESP-IDF component starting at `app_main.c`, organized into `receiver`, `decoder`, `output`, `history`, `network`, `web`, and `system`.
+- `firmware/patches/esp_rtl_sdr/receiver.patch`: Project patch applied to `esp-rtl-sdr` v0.99. Edit the patch, not `firmware/components/esp_rtl_sdr/`.
+- `ui/`: Preact web interface. Run `(cd ui && bun install --frozen-lockfile && bun run build)` to type-check and build `ui/dist/index.html.gz`.
+- `tools/`: Build (`build.sh`), CLI update (`ota.sh`), and release packaging (`release.py`) scripts.
 
-Before adding GitHub Pages, test a disposable HTTPS or localhost page on the same approved NANO board and USB bridge. Pin the ESP Web Tools version under test. Use one merged installation image at offset `0` for `ESP32-P4`. Set `new_install_improv_wait_time` to `0` and omit `new_install_prompt_erase`. Require a verified backup and explicit erase confirmation. Check cancellation, full erase with slot 1 readback, write, reset and setup in desktop Chrome or Edge. Do not offer browser installation unless these checks pass. A later Pages workflow must fetch the explicit published tag, verify the hashes and serve the same image without rebuilding.
+## Third-party libraries and acknowledgments
 
-## Decoder performance
+This project builds on the following open-source libraries, drivers, and tools:
 
-At 2.4 million sample pairs per second, the receiver gets a 16 KiB block every 3,413 µs. Core 1 uses ESP32-P4 vector instructions to convert magnitudes, scan for preambles, count clipped samples and sum gain-measurement windows. Core 0 handles USB, networking and the web interface.
-
-In a live 400 MHz run with decoder mask 51 and readsb automatic gain (over 108,000 blocks), processing averaged 720 µs of elapsed time per block (21% of the interval), including 244 µs for gain measurement. The receiver reported no dropped blocks, gaps, USB errors or overruns and a peak queue depth of 2. Live elapsed times include time when the decoder waits for the CPU.
-
-## Source layout
-
-- `firmware/main/` is one ESP-IDF component. `app_main.c` starts the receiver. Subdirectories group acquisition and gain control, decoding, output, history, networking, web services and system management.
-- `firmware/patches/esp_rtl_sdr/receiver.patch` contains the receiver changes for `esp-rtl-sdr` v0.99. Do not edit the generated driver in `firmware/components/`.
-- `ui/` contains the Preact interface. Run `bun install --frozen-lockfile` and `bun run build` there to check and package the UI separately.
-- `tools/` contains the build and update scripts.
+| Component | Purpose | License |
+| --- | --- | --- |
+| [ESP-IDF](https://github.com/espressif/esp-idf) (v5.5.4) | Real-time OS, USB Host, Ethernet EMAC, HTTP server, NVS, and dual-slot OTA framework | Apache-2.0 |
+| [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) (v0.99 + `receiver.patch`) | USB RTL-SDR driver and tuner profiles for ESP32 | GPL-2.0 |
+| [ESP-Hosted](https://components.espressif.com/components/espressif/esp_hosted) (`esp_hosted` 2.12.9, `esp_wifi_remote` 1.6.5, `wifi_remote_over_eppp`, `eppp_link`, `esp_serial_slave_link`) | Dual-band Wi-Fi 6 networking over the ESP32-C5/C6 coprocessor | Apache-2.0 |
+| [espressif/mdns](https://components.espressif.com/components/espressif/mdns) (1.14.1) | Local `.local` hostname discovery | Apache-2.0 |
+| [readsb](https://github.com/wiedehopf/readsb) | Reference automatic gain control algorithm | GPL-3.0 |
+| [Preact](https://preactjs.com/) (11.3.0) and [@preact/signals](https://github.com/preactjs/signals) (2.12.0) | Embedded offline web interface | MIT |
+| [Lucide Icons](https://lucide.dev/) (v0.525.0) | Inline SVG interface icons in `ui/src/icons.ts` | ISC |
+| [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) | Target ADS-B aggregator, map, and feed container | GPL-3.0 |
+| [esptool](https://github.com/espressif/esptool) | Serial flash inspection, backup, erase, and installation tool | GPL-2.0 |
 
 ## License
 
 This project is licensed under the GNU Affero General Public License version 3. See [LICENSE](LICENSE) for the full text.
 
-Third-party components keep their own licenses. See the license files in their directories, such as `firmware/components/esp_rtl_sdr/LICENSE` and the managed components under `firmware/managed_components/`. The Lucide icons embedded in `ui/src/icons.ts` keep their ISC terms, as stated in that file.
+Third-party components keep their own licenses. See the license files in their directories, including `firmware/components/esp_rtl_sdr/LICENSE`, `firmware/managed_components/`, and the ISC notice in `ui/src/icons.ts`.
