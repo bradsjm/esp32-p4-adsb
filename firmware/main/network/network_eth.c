@@ -63,6 +63,11 @@ void network_load_ethernet(void)
     esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &h);
     if (!err) {
         err = nvs_get_blob(h, address_key, &value, &size);
+        // A typed lookup can also miss a key stored under the wrong type.
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            err = nvs_find_key(h, address_key, NULL);
+            if (!err) err = ESP_ERR_NVS_TYPE_MISMATCH;
+        }
         nvs_close(h);
     }
     if (err == ESP_ERR_NVS_NOT_FOUND) return;
