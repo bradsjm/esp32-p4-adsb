@@ -25,10 +25,29 @@ typedef struct {
     uint8_t data[BEAST_MAX];
 } record_t;
 
+// Retain one whole second of Beast queue observations for the five-minute window.
+typedef struct {
+    // Identify the absolute whole second so stale slots never contribute.
+    uint32_t second;
+    // Count records dropped at the one-second expiry limit in this second.
+    uint32_t expired;
+    // Count records whose final byte the socket accepted in this second.
+    uint32_t sent;
+    // Retain the largest queue-to-socket delay in whole milliseconds.
+    uint32_t delay_ms;
+    // Retain the largest FIFO occupancy observed in this second.
+    uint32_t peak;
+} window_bucket_t;
+
+// Keep enough one-second slots to cover the recent five minutes.
+enum { WINDOW_SECONDS = 300 };
+
 // Limit the critical section to one record or an index reset.
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 // Use a bounded FIFO with oldest-first eviction.
 static record_t fifo[512];
+// Keep the recent five-minute diagnostics in bounded whole-second buckets.
+static window_bucket_t window[WINDOW_SECONDS];
 // Protect both cursors with the same lock because either task can evict.
 static unsigned head, count, peak;
 // Identify the stream allowed to enqueue new frames.
@@ -53,6 +72,30 @@ static void departed(const char *cause, int error)
     portENTER_CRITICAL(&lock);
     departure = (struct departure){cause, error, now};
     portEXIT_CRITICAL(&lock);
+}
+
+// Select the bucket for an absolute second while the caller holds the lock.
+static window_bucket_t *window_bucket(uint32_t second)
+{
+    // Reset only a slot that belongs to an older second.
+    window_bucket_t *slot = &window[second % WINDOW_SECONDS];
+    if (slot->second != second) *slot = (window_bucket_t){.second = second};
+    return slot;
+}
+
+// Fold a monotonic microsecond reading into the bounded second bucket.
+static window_bucket_t *window_slot(int64_t now_us)
+{
+    return window_bucket((uint32_t)(now_us / 1000000));
+}
+
+// Convert a positive monotonic wait to whole milliseconds without wrapping.
+static uint32_t elapsed_ms(int64_t wait_us)
+{
+    if (wait_us <= 0) return 0;
+    // Report the completed whole milliseconds so a threshold claim stays true.
+    const int64_t ms = wait_us / 1000;
+    return ms > UINT32_MAX ? UINT32_MAX : (uint32_t)ms;
 }
 // Capture and configuration transitions retire the socket independently.
 static atomic_bool active, enabled;
@@ -104,12 +147,17 @@ void feed_submit(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t sign
     // Keep the temporary bytes on the producer's stack.
     record_t r = {.queued = esp_timer_get_time()};
     r.size = beast_encode(r.data, msg, length, ticks, signal);
+    // Convert the enqueue time outside the critical section.
+    const uint32_t queued_s = (uint32_t)(r.queued / 1000000);
     portENTER_CRITICAL(&lock);
     if (lease != network_lease() || connected != lease || generation != epoch || !r.size) unavailable++;
     else {
         if (count == 512) { head++; count--; overflow++; }
         fifo[(head + count) % 512] = r;
         if (++count > peak) peak = count;
+        // Refresh the rolling queue-depth peak for the current second.
+        window_bucket_t *slot = window_bucket(queued_s);
+        if (count > slot->peak) slot->peak = count;
     }
     portEXIT_CRITICAL(&lock);
 }
@@ -118,7 +166,7 @@ void feed_submit(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t sign
 enum { BATCH_RECORDS = 256 };
 
 // Copy a batch without removing records that are still eligible for eviction.
-static unsigned stage(uint8_t *data, uint16_t *ends, unsigned clock)
+static unsigned stage(uint8_t *data, uint16_t *ends, int64_t *queued, unsigned clock)
 {
     // The head must stay unchanged until the batch is claimed for send.
     unsigned first = 0, records = 0, used = 0;
@@ -133,14 +181,26 @@ static unsigned stage(uint8_t *data, uint16_t *ends, unsigned clock)
         }
         r = fifo[(first + records) % 512];
         portEXIT_CRITICAL(&lock);
-        if (!records && esp_timer_get_time() - r.queued >= 1000000) {
-            portENTER_CRITICAL(&lock);
-            if (head == first && count && clock == epoch) { head++; count--; expired++; }
-            portEXIT_CRITICAL(&lock);
-            continue;
+        if (!records) {
+            // Check expiry once on the oldest record, which bounds the rest.
+            const int64_t now = esp_timer_get_time();
+            if (now - r.queued >= 1000000) {
+                portENTER_CRITICAL(&lock);
+                if (head == first && count && clock == epoch) {
+                    head++;
+                    count--;
+                    expired++;
+                    // Count the drop in the rolling five-minute expiry window.
+                    window_slot(now)->expired++;
+                }
+                portEXIT_CRITICAL(&lock);
+                continue;
+            }
         }
         memcpy(data + used, r.data, r.size);
         used += r.size;
+        // Keep the original enqueue time for end-to-end delay measurement.
+        queued[records] = r.queued;
         ends[records++] = used;
     }
     portENTER_CRITICAL(&lock);
@@ -150,8 +210,8 @@ static unsigned stage(uint8_t *data, uint16_t *ends, unsigned clock)
     return records;
 }
 
-// Put untouched records back ahead of new arrivals after a short write.
-static void restore(unsigned records, unsigned clock)
+// Put untouched records back and merge accepted delays into the rolling window.
+static void restore(unsigned records, unsigned clock, unsigned accepted, uint32_t delay, int64_t now_us)
 {
     portENTER_CRITICAL(&lock);
     // Only the oldest slots could have been reused during the system call.
@@ -164,6 +224,14 @@ static void restore(unsigned records, unsigned clock)
     head -= records;
     count += records;
     if (count > peak) peak = count;
+    // Update the rolling peak and completed-delay maximum under the same lock.
+    if (records || accepted) {
+        // Select the bucket for the completion time, not the queue removal time.
+        window_bucket_t *slot = window_slot(now_us);
+        if (count > slot->peak) slot->peak = count;
+        slot->sent += accepted;
+        if (delay > slot->delay_ms) slot->delay_ms = delay;
+    }
     portEXIT_CRITICAL(&lock);
 }
 
@@ -213,8 +281,12 @@ static void stream(int fd, unsigned lease, unsigned clock)
     static uint8_t data[4096];
     // Track each record boundary across partial writes.
     static uint16_t ends[BATCH_RECORDS];
+    // Keep each staged record's enqueue time for delay measurement.
+    static int64_t stamps[BATCH_RECORDS];
     // Retain only the unfinished suffix of a single in-flight record.
     unsigned offset = 0, remaining = 0;
+    // Preserve the original enqueue time of the partially written record.
+    int64_t inflight = 0;
     // Preserve the original deadline while blocked or finishing a record.
     int64_t deadline = 0;
     while (current(fd, lease, clock)) {
@@ -225,9 +297,13 @@ static void stream(int fd, unsigned lease, unsigned clock)
         const int64_t now = esp_timer_get_time();
         if (deadline && now >= deadline) { departed("deadline", 0); break; }
         // The suffix remains in the staging buffer until fully transmitted.
-        const unsigned records = remaining ? 1 : stage(data, ends, clock);
+        const unsigned records = remaining ? 1 : stage(data, ends, stamps, clock);
         if (!records) { if (deadline) vTaskDelay(pdMS_TO_TICKS(5)); continue; }
-        if (remaining) ends[0] = offset + remaining;
+        // Continue the current record with its original enqueue time.
+        if (remaining) {
+            ends[0] = offset + remaining;
+            stamps[0] = inflight;
+        }
         if (clock != epoch || lease != network_lease()) {
             departed(clock != epoch ? "session" : "lease", 0);
             // A partial record has already started transmission, unlike a fresh batch.
@@ -239,7 +315,7 @@ static void stream(int fd, unsigned lease, unsigned clock)
         // Count a record only after the socket accepts its final byte.
         const int n = send(fd, data + offset, ends[records-1] - offset, 0);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            if (!remaining) restore(records, clock);
+            if (!remaining) restore(records, clock, 0, 0, now);
             vTaskDelay(pdMS_TO_TICKS(5));
             continue;
         }
@@ -248,17 +324,29 @@ static void stream(int fd, unsigned lease, unsigned clock)
             unsent += records;
             return;
         }
+        // Read the acceptance time after the socket accepts the bytes.
+        const int64_t done = esp_timer_get_time();
         offset += n;
         // Return every untouched record to the same FIFO eviction order.
         unsigned complete = 0;
         while (complete < records && ends[complete] <= offset) complete++;
         sent += complete;
         if (complete) progress_bus.events[SENT_RECORD] += complete;
+        // Measure the longest wait among records completed by this send.
+        uint32_t delayed = 0;
+        for (unsigned i = 0; i < complete; i++) {
+            const uint32_t took = elapsed_ms(done - stamps[i]);
+            if (took > delayed) delayed = took;
+        }
         if (complete && ends[complete-1] == offset) {
             remaining = offset = 0;
             deadline = 0;
-        } else remaining = ends[complete] - offset;
-        restore(records - complete - (remaining != 0), clock);
+        } else {
+            remaining = ends[complete] - offset;
+            // Preserve the in-progress record's original enqueue time.
+            if (remaining) inflight = stamps[complete];
+        }
+        restore(records - complete - (remaining != 0), clock, complete, delayed, done);
     }
     if (remaining) unsent++;
 }
@@ -370,6 +458,8 @@ void feed_report(cJSON *doc)
     // Allocate JSON outside the short producer lock.
     cJSON *out = cJSON_AddObjectToObject(doc, "beast");
     if (!out) return;
+    // Sample the current whole second for the rolling five-minute summary.
+    const uint32_t second = (uint32_t)(esp_timer_get_time() / 1000000);
     portENTER_CRITICAL(&lock);
     // Snapshot queue occupancy and configuration together.
     const unsigned queued = count, high = peak;
@@ -377,6 +467,23 @@ void feed_report(cJSON *doc)
     const struct departure end = departure;
     // The web service is the only configuration writer.
     const feed_config_t cfg = config;
+    // Fold only buckets that still match their retained absolute second.
+    uint32_t recent_peak = 0, expired_recent = 0, delayed = 0;
+    // Distinguish no completed send from a zero-millisecond delay.
+    bool has_delay = false;
+    for (unsigned age = 0; age < WINDOW_SECONDS; age++) {
+        const uint32_t at = second - age;
+        const window_bucket_t seen = window[at % WINDOW_SECONDS];
+        if (seen.second != at) continue;
+        expired_recent += seen.expired;
+        if (seen.peak > recent_peak) recent_peak = seen.peak;
+        if (seen.sent) {
+            has_delay = true;
+            if (seen.delay_ms > delayed) delayed = seen.delay_ms;
+        }
+    }
+    // Include the current occupancy even when no new record has arrived.
+    if (queued > recent_peak) recent_peak = queued;
     portEXIT_CRITICAL(&lock);
     if (saved_known) {
         // Report the authorized destination separately from the active socket.
@@ -410,4 +517,9 @@ void feed_report(cJSON *doc)
     }
     cJSON_AddNumberToObject(out, "queued", queued);
     cJSON_AddNumberToObject(out, "peak", high);
+    // Report recent delivery timing and queue behavior separately from boot totals.
+    if (has_delay) cJSON_AddNumberToObject(out, "delay_ms", delayed);
+    else cJSON_AddNullToObject(out, "delay_ms");
+    cJSON_AddNumberToObject(out, "peak_5m", recent_peak);
+    cJSON_AddNumberToObject(out, "expired_5m", expired_recent);
 }
