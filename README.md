@@ -362,10 +362,10 @@ The receiver saves trial identity before radio startup and takes checkpoints nea
 
 ### Automated checks
 
-Pull requests and pushes to `main` build all profiles. Only C5 produces a release package. From a clean checkout, use Python 3.10 or later and the source build prerequisites. Replace `v0.17.0` with `v` followed by `PROJECT_VER` from `firmware/CMakeLists.txt`.
+Pull requests and pushes to `main` build all profiles. Only C5 produces a release package. From a clean checkout, use Python 3.10 or later and the source build prerequisites. Replace `v0.18.0` with `v` followed by `PROJECT_VER` from `firmware/CMakeLists.txt`.
 
 ```sh
-python3 tools/release.py v0.17.0
+python3 tools/release.py v0.18.0
 (cd firmware/build/release && sha256sum -c SHA256SUMS.txt)
 ```
 
