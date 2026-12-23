@@ -13,6 +13,15 @@ export interface Info {
   boot_id?:number;
   // Count station disconnects separately from TCP retries.
   station_disconnects?:number;
+  // Older firmware does not report socket capacity.
+  sockets?:{
+    // Distinguish the global descriptor limit from the HTTP client budget.
+    limit:number; http_limit:number;
+    // Include the status request itself when the server can count sessions.
+    http_clients?:number;
+    // Count failed probes since boot and retain the last error number.
+    probe_failures:number; last_errno:number;
+  };
   // Report supervisor state when the snapshot is available.
   health?:{
     // Describe the local pipeline independently of WiFi availability.

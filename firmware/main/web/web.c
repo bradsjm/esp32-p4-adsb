@@ -18,7 +18,19 @@
 #include "network_eth.h"
 #endif
 #include "lwip/sockets.h"
+#include <errno.h>
 #include <string.h>
+#include <unistd.h>
+
+// Evict idle HTTP clients before they consume the shared socket pool.
+#define HTTP_CLIENT_LIMIT 4
+// Budget for three HTTP internals, Beast, gateway ping and one spare descriptor.
+_Static_assert(CONFIG_LWIP_MAX_SOCKETS >= HTTP_CLIENT_LIMIT + 6, "Insufficient socket headroom");
+
+// Only the HTTP task runs the probe and publishes these per-boot counters.
+static unsigned socket_probe_failures;
+// Preserve the last failed probe's errno after the pool recovers.
+static int socket_probe_errno;
 
 // Independent NVS key for the metrics opt-in, separate from the credential blob.
 #define METRICS_NVS_KEY "metrics_v1"
@@ -69,7 +81,23 @@ static esp_err_t json(httpd_req_t *req, cJSON *doc)
 static esp_err_t info(httpd_req_t *req)
 {
     startup_note(INFO_REQUEST, 0, NULL);
-    return json(req, diagnostics());
+    // Count live clients on the server task, including this request.
+    int clients[HTTP_CLIENT_LIMIT];
+    // Supply the array capacity and receive the number of active sessions.
+    size_t count = HTTP_CLIENT_LIMIT;
+    // Attach socket evidence to the normal status snapshot.
+    cJSON *doc = diagnostics();
+    // Keep client counts separate from the system-wide socket limit.
+    cJSON *sockets = cJSON_AddObjectToObject(doc, "sockets");
+    if (sockets) {
+        cJSON_AddNumberToObject(sockets, "limit", CONFIG_LWIP_MAX_SOCKETS);
+        cJSON_AddNumberToObject(sockets, "http_limit", HTTP_CLIENT_LIMIT);
+        if (httpd_get_client_list(req->handle, &count, clients) == ESP_OK)
+            cJSON_AddNumberToObject(sockets, "http_clients", count);
+        cJSON_AddNumberToObject(sockets, "probe_failures", socket_probe_failures);
+        cJSON_AddNumberToObject(sockets, "last_errno", socket_probe_errno);
+    }
+    return json(req, doc);
 }
 
 // Keep startup evidence accessible even if the normal status request stalls on network state.
@@ -455,11 +483,18 @@ static _Atomic(httpd_handle_t) probe_server;
 // Never build up control messages while the server is busy.
 static atomic_bool pending_probe;
 
-// Record execution on the HTTP thread, not successful submission.
+// Require both HTTP task progress and room for a fresh TCP socket.
 static void probe_complete(void *context)
 {
     (void)context;
-    progress_bus.events[HTTP_TICK]++;
+    // Release the unconnected socket before this task can accept another client.
+    const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd < 0 || close(fd) != 0) {
+        socket_probe_errno = errno;
+        socket_probe_failures++;
+    } else {
+        progress_bus.events[HTTP_TICK]++;
+    }
     pending_probe = false;
 }
 
@@ -520,6 +555,7 @@ void web_start(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 12288;
     cfg.max_uri_handlers = sizeof(routes) / sizeof(*routes);
+    cfg.max_open_sockets = HTTP_CLIENT_LIMIT;
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     // Keep the server active for this boot.

@@ -441,9 +441,13 @@ Open `/api/startup` on builds with startup diagnostics to inspect the current bo
 
 - `first_ms`: Milliseconds since boot when each milestone first occurred.
 - Wi-Fi milestones: Compare station starts, stops, connect calls, `associated`, `last_bssid`, `last_channel`, `got_ip`, and `lease_check` (`verified` confirms IP, SSID, and lease generation). Ethernet boots report `lease_check: "not_checked"`.
-- `http_ticks`, `info_request`, `trial_ready`: Local server probes, status requests, and trial confirmation readiness.
+- `http_ticks`, `info_request`, `trial_ready`: Successful local TCP socket probes on the HTTP task, status requests, and trial confirmation readiness.
 - `health_reason`: `0` OK, `1` acquisition, `2` decoder, `3` sender, `4` network, `5` HTTP, `6` USB disabled, `7` unsupported radio, `8` manual restart.
 - Checkpoints write to NVS (not the SD card) near 10 s, 45 s, and 165 s in trial mode. A nonzero `storage_error` means incomplete diagnostics.
+
+Check `/api/info` under `sockets`. The server accepts four HTTP clients at a time (`http_limit`). The count (`http_clients`) includes your request. The system limit (`limit`) also covers three server sockets, Beast output, Wi-Fi gateway checks and a spare socket.
+
+`probe_failures` counts failed socket probes since boot. `last_errno` retains the last error (23 means no socket slot was available). During normal operation, the supervisor restarts the receiver after 30 seconds without a successful probe. A successful probe does not verify external network access.
 
 ## Monitor with Prometheus
 
