@@ -103,6 +103,21 @@ static esp_err_t join_station(void)
     return err;
 }
 
+// Read the modem setting from the coprocessor rather than inferring it from the request.
+static const char *modem_mode(esp_err_t *error)
+{
+    // Ignore the returned value on a failed RPC.
+    wifi_ps_type_t mode;
+    *error = esp_wifi_get_ps(&mode);
+    if (*error) return "";
+    switch (mode) {
+        case WIFI_PS_NONE: return "none";
+        case WIFI_PS_MIN_MODEM: return "min_modem";
+        case WIFI_PS_MAX_MODEM: return "max_modem";
+        default: return "unknown";
+    }
+}
+
 // Start a new radio session so an old association cannot confirm a proposal.
 static esp_err_t connect_to(const settings_t *cfg, bool restart)
 {
@@ -132,6 +147,13 @@ static esp_err_t connect_to(const settings_t *cfg, bool restart)
 #if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
     if (!err) err = esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
 #endif
+    // Keep power policy failures separate from association and recovery.
+    network_state.ps_before = network_state.ps_effective = NULL;
+    if (!err) {
+        network_state.ps_before = modem_mode(&network_state.ps_before_error);
+        network_state.ps_set_error = esp_wifi_set_ps(WIFI_PS_NONE);
+        network_state.ps_effective = modem_mode(&network_state.ps_read_error);
+    }
     if (!err && *cfg->wifi_ssid) err = join_station();
     started = offline = esp_timer_get_time();
     retry_at = started + 1000000;

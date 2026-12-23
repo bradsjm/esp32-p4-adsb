@@ -156,6 +156,18 @@ cJSON *diagnostics(void)
     // The radio target exists only on Wi-Fi builds.
     optional(doc, "coprocessor_target", net.coprocessor_target);
     optional(doc, "coprocessor_version", net.c5);
+    if (net.ps_effective) {
+        // Return the station-start snapshot without querying the radio on each HTTP request.
+        cJSON *ps = cJSON_AddObjectToObject(doc, "wifi_power_save");
+        if (ps) {
+            cJSON_AddStringToObject(ps, "requested", "none");
+            optional(ps, "before", net.ps_before);
+            optional(ps, "effective", net.ps_effective);
+            cJSON_AddNumberToObject(ps, "before_error", net.ps_before_error);
+            cJSON_AddNumberToObject(ps, "set_error", net.ps_set_error);
+            cJSON_AddNumberToObject(ps, "read_error", net.ps_read_error);
+        }
+    }
     cJSON_AddNumberToObject(doc, "station_disconnects", net.disconnects);
     cJSON_AddNumberToObject(doc, "station_last_reason", net.reason);
     cJSON_AddNumberToObject(doc, "lease_generation", net.generation);
