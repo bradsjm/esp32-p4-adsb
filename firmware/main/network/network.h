@@ -11,6 +11,8 @@ typedef struct {
     char hotspot[20]; // Setup network.
     char ip[16]; // Station lease.
     char c5[32]; // Coprocessor version on C5 builds.
+    const char *wifi_band; // Saved band policy literal, or NULL on single-band hardware.
+    const char *wifi_band_pending; // Proposed band literal only during a band-only stage.
     const char *ps_before, *ps_effective; // Static mode names before and after the latest modem request.
     esp_err_t ps_before_error, ps_set_error, ps_read_error; // Hosted results in request order.
     char transport[10]; // "wifi" or "ethernet".
