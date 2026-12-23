@@ -1,9 +1,17 @@
 <!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>P4 recovery</title>
-<h1>P4 recovery</h1><pre id="info"></pre><input id="image" type="file" accept=".bin"><button id="install">Install</button><button id="reboot">Restart receiver</button><p id="result" role="status"></p>
+<h1>P4 recovery</h1><pre id="info"></pre><input id="image" type="file" accept=".bin"><button id="install" disabled>Install</button><button id="reboot">Restart receiver</button><p id="result" role="status"></p>
 <script>
 // Fetch the bootloader state without using a cached response.
 async function statusInfo(){return (await fetch('/api/info',{cache:'no-store',signal:AbortSignal.timeout(5000)})).json()}
-statusInfo().then(s=>info.textContent=JSON.stringify(s,null,2)).catch(e=>result.textContent=e.message);
+// Preserve the address lock after an unsuccessful request.
+let pending=true;
+statusInfo().then(s=>{
+  info.textContent=JSON.stringify(s,null,2);
+  pending=!!s.ethernet?.pending;
+  install.disabled=pending;
+  if(pending)result.textContent='Restart to apply Ethernet settings before installing firmware.';
+  else if(s.ethernet&&s.coprocessor_target)result.textContent='Do not change the Ethernet connection during the update.';
+}).catch(e=>result.textContent=e.message);
 // Keep recovery available if a restart request fails.
 reboot.onclick=async()=>{
   if(!confirm('Restart receiver? Settings for this boot will expire.'))return;
@@ -14,6 +22,14 @@ reboot.onclick=async()=>{
     // Request one restart without retrying a lost response.
     const response=await fetch('/api/restart',{method:'POST',signal:AbortSignal.timeout(5000)}).catch(()=>null);
     if(response&&!response.ok)throw Error(await response.text());
+    // Do not wait for the old address when restart changes it.
+    const manual=before.transport==='wifi'&&before.setup_override,eth=before.ethernet;
+    if(manual||eth?.pending){
+      result.textContent=(response?'Restart request accepted. ':'No response to the restart request. ')+
+        (manual?'Reconnect to the selected network and open '+before.hostname+'.local.':
+          eth.dhcp?'Find the receiver in the router’s DHCP leases.':'Open http://'+eth.ip+'/');
+      return;
+    }
     result.textContent='Waiting for restart.';
     // Bound the wait even if the device never comes back.
     const end=Date.now()+60000;
@@ -25,8 +41,9 @@ reboot.onclick=async()=>{
         if(next.boot_id!=null&&next.boot_id!==before.boot_id){location.href='/';return}
       }catch{}
     }
-    throw Error('Restart not confirmed. Reload the page to check the receiver.');
-  }catch(e){result.textContent=e.message;install.disabled=reboot.disabled=false}
+    throw Error((response?'Restart request accepted but restart not confirmed. ':'No response to the restart request. ')+(before.ethernet&&before.coprocessor_target?
+      'Check which network the receiver selected at startup.':'Reload the page to check the receiver.'));
+  }catch(e){result.textContent=e.message;install.disabled=pending;reboot.disabled=false}
 };
 // Keep this page open until the new build confirms its identity.
 install.onclick=async()=>{

@@ -84,6 +84,10 @@ async function change(info:Info,file?:File){
 async function restart(info:Info){
   if(busy.value||!confirm('Restart receiver? Reception and forwarding will stop during the restart.'))return;
   busy.value=true;notice.value='';
+  // Suppress background requests when this origin is no longer the expected destination.
+  let reconnect=false;
+  // Distinguish a lost reply from an accepted restart at timeout.
+  let accepted=false;
   operation.value={label:'Restarting receiver',steps:[],step:0,error:null};
   try{
     // Reserve enough time for each bounded request before polling again.
@@ -96,6 +100,16 @@ async function restart(info:Info){
       // A reset can close the socket before its reply. Never repeat the POST.
       const response=await fetch('/api/restart',{method:'POST',signal:controller.signal}).catch(()=>null);
       if(response&&!response.ok)throw Error(await response.text());
+      accepted=!!response;
+      // The hotspot disappears on restart. A pending wired address also changes the destination.
+      const manual=info.transport==='wifi'&&info.setup_override,eth=info.ethernet;
+      if(manual||eth?.pending){
+        reconnect=true;
+        notice.value=(response?'Restart request accepted. ':'No response to the restart request. ')+
+          (manual?'Reconnect to the selected network and open '+info.hostname+'.local.':
+            eth?.dhcp?'Find the receiver in the router’s DHCP leases.':'Open http://'+eth?.ip+'/');
+        return;
+      }
     }finally{clearTimeout(timer)}
     while(Date.now()+6000<=end){
       await new Promise(resolve=>setTimeout(resolve,1000));
@@ -105,13 +119,14 @@ async function restart(info:Info){
       if(next.boot_id==null||next.boot_id===info.boot_id)continue;
       acceptInfo(next);notice.value='Receiver restarted.';return;
     }
-    notice.value='Restart not confirmed. Check the receiver status.';
-  }catch(e){notice.value=String(e)}finally{operation.value=null;busy.value=false}
+    notice.value=(accepted?'Restart request accepted but restart not confirmed. ':'No response to the restart request. ')+(info.ethernet&&info.coprocessor_target?
+      'Check which network the receiver selected at startup.':'Check the receiver status.');
+  }catch(e){notice.value=String(e)}finally{operation.value=null;busy.value=reconnect}
 }
 // Group the application upload and verified fallback controls.
 export function FirmwareUpdate({info}:{info:Info}){
   // Preserve trial, WiFi and operation locks for both firmware actions.
-  const locked=busy.value||offline.value||!info.valid||!info.ip;
+  const locked=busy.value||offline.value||!info.valid||!info.ip||!!info.ethernet?.pending;
   return <><div class="cols"><section><h2>Running firmware</h2><strong class="version">{info.version}</strong><p>{info.running}, built {info.build}</p>
     <p><a href={`https://github.com/bradsjm/esp32-p4-adsb/releases/download/v${encodeURIComponent(info.version)}/adsb-p4-source.tar.gz`}>Source code</a>
       {' · '}<a href="https://github.com/bradsjm/esp32-p4-adsb">Repository for unpublished builds</a></p>
@@ -119,6 +134,8 @@ export function FirmwareUpdate({info}:{info:Info}){
     {info.previous&&<section><h2>Previous firmware</h2><strong class="version">{info.previous}</strong>
       <p>Other slot{info.previous_build?', built '+info.previous_build:''}</p>
       <footer><button class="danger" disabled={locked} onClick={()=>change(info)}>Restore previous firmware</button></footer></section>}</div>
+    {info.ethernet?.pending&&<p role="status">Restart to apply Ethernet settings before installing or restoring firmware.</p>}
+    {info.ethernet&&info.coprocessor_target&&<p>Do not change the Ethernet connection during the update.</p>}
     {operation.value&&operation.value.steps.length>0&&<Steps {...operation.value}/>}
     <form onSubmit={e=>{e.preventDefault();
       // Require a nonempty file before starting the upload.

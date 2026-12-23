@@ -62,7 +62,7 @@ export function EthernetAddress({info,locked}:{info:Info;locked:boolean}){
       }}><fieldset disabled={form.disabled}>
         <fieldset class="modes"><legend>Method</legend>
           {[true,false].map(mode=><label key={String(mode)}><input type="radio" name="dhcp" checked={v.dhcp===mode}
-            onChange={()=>{check({});form.edit({...v,dhcp:mode})}}/>{mode?'DHCP':'Fixed address'}</label>)}
+            onChange={()=>{check({});form.edit(mode?{dhcp:true,ip:'',netmask:'',gateway:''}:{dhcp:false,ip,netmask,gateway})}}/>{mode?'DHCP':'Fixed address'}</label>)}
         </fieldset>
         {!v.dhcp&&<div class="fields">{keys.map(k=>{
           // Associate each visible error with its own field.

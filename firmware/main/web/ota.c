@@ -156,6 +156,10 @@ esp_err_t ota_request(httpd_req_t *req)
         httpd_resp_set_type(req, "application/json");
         return httpd_resp_sendstr(req, "{\"ok\":true}");
     }
+#if ADSB_HAS_ETH
+    // Confirmation stays available, but a new update must return to the same address.
+    if (net.ethernet_pending) return reject(req, 409, "Restart to apply Ethernet settings before updating firmware.");
+#endif
     // The initial wired image is valid even when the second slot is blank.
     const esp_partition_t *running = esp_ota_get_running_partition();
     // No operation may select the current slot as a write target.
