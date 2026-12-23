@@ -2,6 +2,8 @@ import {useLayoutEffect,useRef} from 'preact/hooks';
 import {saveSettings,type Info,type Reading} from '../api';
 import {useSettings} from './Settings';
 import {LiveTrend} from './LiveTrend';
+import {Icon} from './Icon';
+import {warn} from '../icons';
 
 // Format tuner steps in tenths of a decibel, including steps ending in zero.
 export function db(step:number|null){return step===null?'Unavailable':step===590?'Tuner AGC':(step/10).toFixed(1)+' dB'}
@@ -36,7 +38,7 @@ export function Receiver({reading,stale,locked}:{reading:Reading;stale:boolean;l
       return r.requested_tenth_db===v.gain_tenth_db&&r.shadow_enabled===v.shadow_enabled&&
         r.automatic_enabled===v.automatic_enabled&&matches(v,d.saved_gain);
     }))}}><fieldset disabled={form.disabled}>
-      <div class="pair"><h2>Receiver gain</h2><strong class={stale?'off':undefined}>{adjusting?'Adjusting…':db(rx.gain_tenth_db)}</strong></div>
+      <div class="pair"><h2>Receiver gain</h2><strong>{adjusting?'Adjusting…':db(rx.gain_tenth_db)}</strong></div>
       <GainScale rx={rx}/>
       {rx.shadow_enabled&&<Advice rx={rx} stale={stale} selected={v.gain_tenth_db===rx.decoder.shadow?.recommended_tenth_db&&!v.automatic_enabled&&v.shadow_enabled}
         select={step=>form.edit({gain_tenth_db:step,shadow_enabled:true,automatic_enabled:false})}/>}
@@ -70,7 +72,7 @@ function Advice({rx,stale,selected,select}:{rx:Info['receiver'];stale:boolean;se
   if(!s)return <div class="advice"><p>{stale?'Gain advice requires current readings.':'Waiting for continuous samples.'}</p></div>;
   // Both conditions mean that signals exceed the loud limit.
   const loud=s.reason==='loud'||s.reason==='severe';
-  return <div class={loud?'advice pair loud':'advice pair'}><div><strong>{reasons[s.reason]}</strong>
+  return <div class={loud?'advice pair loud':'advice pair'}><div><strong class="state">{loud&&<Icon i={warn}/>}{reasons[s.reason]}</strong>
     {loud&&<p>{s.loud_windows} loud windows in the last observation. Severe overload starts at 6.</p>}</div>
     {!rx.automatic_enabled&&step!=null&&step!==rx.requested_tenth_db&&rx.gains_tenth_db.includes(step)&&
       <button type="button" disabled={selected} onClick={()=>select(step)}>Select {db(step)}</button>}</div>;
@@ -124,7 +126,7 @@ function Strength({rx,stale}:{rx:Info['receiver'];stale:boolean}){
     <div class="stats">
       <div>Noise floor<b>{s?.noise_dbfs.toFixed(1)??'…'} <small>dBFS</small></b></div>
       <div>Clipped pairs<b>{s?.clip_ppm.toFixed(1)??'…'} <small>ppm</small></b></div>
-      <div>Loud windows<b class={live?.loud_windows&&!stale?'warn':undefined}>{s?.loud_windows??'…'}</b></div>
+      <div>Loud windows<b>{s?.loud_windows??'…'}</b></div>
     </div>
     {s&&<Noise s={s}/>}
     <details><summary>Measurement details</summary>
@@ -152,6 +154,16 @@ function Noise({s}:{s:Shadow}){
     <div class="pair ends"><small>{text}</small><small>{share>10?'Beyond 10% scale':'Scale to 10%'}</small></div></div>)}</div>;
 }
 
+// Show one headline reading with its period or source. A missing value is not zero.
+export function Stat({label,value,unit,note}:{label:string;value:string|number|null|undefined;unit?:string;note?:string}){
+  return <div>{label}{value==null?<b class="missing">Unavailable</b>:<b>{value}{unit&&<small> {unit}</small>}</b>}{note}</div>;
+}
+// Name each nonzero count. Counts since restart do not describe the current state.
+export function counts(list:[number|null|undefined,string][],none='No faults since restart'){
+  // Keep the names separate, because one event can advance several counters.
+  const found=list.filter(([n])=>n).map(([n,name])=>name+' '+n!.toLocaleString());
+  return found.length?'Since restart: '+found.join(', '):none;
+}
 // Render labeled readings without treating unavailable values as zero.
 export function Rows({values}:{values:Record<string,string|number|null>}){
   return <dl>{Object.entries(values).map(([name,value])=><div class="row" key={name}><dt>{name}</dt><dd>{value??'Unavailable'}</dd></div>)}</dl>;

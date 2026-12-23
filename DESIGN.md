@@ -50,7 +50,7 @@ Use the CSS variables, not the hex values. Each variable resolves to the correct
 
 - **Text** (`#1D1F23` / `#ECEDEF`, `--text`): Headings, values, button labels and chart reference marks.
 - **Text Secondary** (`#4B5059` / `#B9BDC4`, `--text-2`): Paragraphs, labels, captions and inactive navigation.
-- **Text Muted** (`#60666F` / `#8D939C`, `--text-3`): Old readings, stages that are off, field borders and switch-off tracks. It is the lightest gray permitted for text.
+- **Text Muted** (`#60666F` / `#8D939C`, `--text-3`): Old readings and their data graphics, stages that are off, field borders and switch-off tracks. It is the lightest gray permitted for text.
 - **Disabled**: Keep the normal color and set opacity to `.55` for buttons or `.5` for switches.
 
 ### Surfaces and borders
@@ -73,7 +73,8 @@ Use the text variants for words and symbols. All of them have at least 4.7:1 con
 ### Data
 
 - **Data Teal** (`#09758D` / `#4CC3E0`, `--data`): Chart fills, trend lines, gauge fills, the actual gain marker and the "Moderate" strength segment. Do not use it for actions.
-- **Weak segment**: `--text-3`. **Strong segment**: `--text`. Together with teal, these differ in lightness as well as hue.
+- **Weak segment**: `--text-3`. **Strong segment** and **extra broadcasts**: `--text`. Together with teal, these differ in lightness as well as hue.
+- **Old readings**: The `.stale` class sets `--data` to `--text-3` for a whole page. Recorded history keeps its color.
 
 ### Shadows
 
@@ -142,7 +143,8 @@ There is no ghost button outside the segmented control. Use a secondary button o
 - **Card** (`section`, `fieldset`, `.panel`): `--panel` background, 1px `--line` border, 12px radius, 18px padding, 14px vertical margin and `--shadow-1`. Padding is 14px at 600px and below.
 - **Nested fieldset**: No border, background, padding or shadow. Never place a card inside a card.
 - **Card header** (`.pair`): Title on the left, current value or period on the right. It wraps when space is short.
-- **Advice** (`.advice`): `--fill` background, 12px padding and 8px radius. The `.loud` variant uses `--warn-soft` with a `--warn-text` title.
+- **Advice** (`.advice`): `--fill` background, 12px padding and 8px radius. The `.loud` variant uses `--warn-soft` with a `--warn-text` title and a triangle.
+- **Concerns** (`.concerns`): A `.advice.loud` list at the top of a measurement card, with one item per condition. Each item has a toned symbol, the effect and the next check. Omit the list for old readings.
 - **Warning link** (`.warning`): Card shape with a `--warn-soft` background and `--warn-text`. It states the effect and the next check, and links to the relevant page.
 - **Empty state** (`.empty`): `--well` background, 8px radius, centered text and 120px minimum height. Use `.tall` (430px) for the history chart to prevent a layout shift.
 
@@ -159,6 +161,8 @@ There is no ghost button outside the segmented control. Use a secondary button o
 
 Edits remain drafts until the user saves. Show "Saved" only after the receiver returns the new values.
 
+A change that reconnects Wi-Fi replaces **Save** with **Reconnect Wi-Fi** or **Connect**. The user must then select **Confirm network** over the new connection within three minutes. Otherwise the receiver restores the previous settings.
+
 ### Navigation
 
 - **Desktop**: Six equal columns in one `--panel` bar with a 12px radius, 4px padding and 4px gaps. Each link stacks a 20px icon over a 14px label.
@@ -174,22 +178,39 @@ A symbol, a short sentence and an optional link sit below the device name. Readi
 |------|--------|-------|---------|
 | `ok` | Check | `--ok-text` | Receiving. Beast output: sent in last 10 s |
 | `warn` | Triangle | `--warn-text` | Readings delayed |
-| `bad` | Circled X | `--bad-text` | Connection lost |
+| `bad` | Circled X | `--bad-text` | Receiving. Beast output: records expired |
 | `off` | Circle | `--text-3` | Readings paused |
+
+A Beast concern changes the status line. A Wi-Fi concern changes only its stage, because a weak link does not prove that output is affected.
 
 ### Signal path
 
-Four linked stages show Radio, Decoder, Network and Beast output in the order that messages travel. Each stage has an icon, a name, a state with its symbol, and one line of measurements. A fault adds its effect and the next check. A 2px `--line-strong` connector runs vertically on small screens and horizontally from 960px.
+Four linked stages show Radio, Decoder, Network and Beast output in the order that messages travel. Each stage has an icon, a name, a state with its symbol, and one line of measurements. The Wi-Fi line gives the network name, signal and band. The Beast line gives the send rate and destination. A fault or concern adds its effect and the next check. `State` renders the same symbol and word in the header of each measurement card on Network.
+
+The stage shows the first concern. Network lists all of them.
+
+| Stage | Condition | State | Tone |
+|-------|-----------|-------|------|
+| Wi-Fi | Below -75 dBm for 15 s, or below -82 dBm for 5 s | Weak signal | `warn` |
+| Wi-Fi | 3 or more disconnects in 5 minutes | Repeated disconnects | `warn` |
+| Wi-Fi | Mean gateway latency of 50 ms or more, or ping loss of 5% or more, after 12 probes with a reply | Slow gateway | `warn` |
+| Wi-Fi | Power saving not confirmed or not applied | Power saving unknown, Power saving not set | `warn` |
+| Beast output | A record expired in the last 5 minutes | Records expired | `bad` |
+| Beast output | A delay of 250 ms or more in the last 5 minutes | Delayed | `warn` | A 2px `--line-strong` connector runs vertically on small screens and horizontally from 960px.
 
 ### Data graphics
 
-- **Statistics** (`.stats`): Three equal columns with 1px dividers. Label above, value below. They become rows at 380px and below.
+- **Statistics** (`.stats`): Three equal columns with 1px dividers. Label above, value below, then the period or source. `Stat` shows a missing value as "Unavailable" at 15px. Use "…" only while a first measurement is in progress. They become rows at 380px and below.
 - **Gain scale**: 12px `--well` track with 1px ticks at the tuner's real steps. A 6px by 22px teal bar marks the actual gain. A 12px outlined diamond marks the target. The text legend repeats both values.
 - **Gauge**: 8px `--well` track, `--data` fill and a 2px `--text` limit mark that extends 4px beyond each edge. State the limit in text.
+- **Proportion bar** (`.bar`): 10px `--well` track with a `--data` fill. Decoder uses it for broadcasts, with `--text` for extra broadcasts, and for block time. A mean above the block time turns the fill `--bad-text` and adds a circled X to the value.
+- **History range** (`.range`): A full-width teal gauge for the lowest to highest recorded rate. A 4px `--text` mark shows the current rate.
 - **Strength bar**: 16px split bar with 2px gaps, ordered weak, moderate, strong. The legend gives limits, counts and percentages.
 - **Live trend**: 100px plot with a 3px teal line. Break the line at missing readings. Never join across a gap.
 - **Message history**: 120px bar plot above a 60px gain line with a 2px stroke. A 2px `--text` cursor marks the selection. Provide a slider, **Previous** and **Next** as alternatives to pointing.
-- **Wi-Fi bars**: Four 5px bars at 6, 10, 14 and 18px height. Always show the quality word and dBm value.
+- **Wi-Fi signal history**: 100px plot with a 3px teal step line on a fixed scale from -30 to -90 dBm. A 1px `--text` line marks the weak limit, -75 dBm. Text gives the range and the limit. The chart has no selection.
+- **History conditions** (`.band`): 8px `--warn-text` marks below a history plot, one row per condition, with its name and interval numbers. Omit a condition that did not occur.
+- **Wi-Fi bars**: Four 5px bars at 6, 10, 14 and 18px height. Always show the quality word and dBm value. The words are Strong from -55 dBm, Good from -67 dBm, Fair from -75 dBm, then Weak.
 - **CPU cost**: Segments of 14px by 8px with a 2px gap and a text label.
 
 ### Rows and disclosures
@@ -235,6 +256,13 @@ The layout uses small even steps rather than a strict multiple of 4.
 
 The layout is compact because the page is used for repeated checks. Spend space between groups, not inside a reading. Order each page by urgency: state, current measurements, controls, history, then technical details in disclosures.
 
+### Placement
+
+- The page that controls a service shows its current measurements. Receiver, Decoder and Network each own their stages of the signal path.
+- On Network, put a measurement card before the settings card for each service. Show the state in the card header, then concerns, three statistics and one graphic or range.
+- Keep since-restart totals of a service in disclosures on its page. Give each loss its cause, because records discarded without a connection are not a queue fault.
+- Diagnostics shows faults since restart, health, device details and exports.
+
 ### Border radius
 
 | Radius | Use |
@@ -267,7 +295,7 @@ The layout is compact because the page is used for repeated checks. Spend space 
 ### Do
 
 - Pair every status color with a symbol and a state word.
-- Turn old readings gray and show their age.
+- Turn old readings gray with `.stale` on the page container, and show their age.
 - State the effect and the next check for each fault, for example "No reception. Check the RTL-SDR cable and power."
 - Use blue for actions and selection, and teal for measurements.
 - Show gaps, missing values and zero as three different things.
@@ -345,7 +373,7 @@ The layout is compact because the page is used for repeated checks. Spend space 
 
 **Reading card**
 
-> Add a Preact card for USB temperature. Use a `section` with an 18px `h2` and a `.stats` group of three readings. Put each label in regular `--text-2` and each value in bold `--text` at 21px, with its unit in `small`. Show "Unavailable" when a value is null. When readings are old, add the `off` class so the values use `--text-3`.
+> Add a Preact card for USB temperature. Use a `section` with an 18px `h2` and a `.stats` group of three readings. Put each label in regular `--text-2` and each value in bold `--text` at 21px, with its unit in `small`. Show "Unavailable" when a value is null. Use `Stat` for each reading. The `.stale` page container turns old values gray.
 
 **Settings form**
 

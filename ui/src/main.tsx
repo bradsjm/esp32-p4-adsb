@@ -1,17 +1,15 @@
-import {render} from 'preact';
+import {render,type ComponentChildren} from 'preact';
 import {signal} from '@preact/signals';
 import {device,offline,notice,poll,busy,type Info,type Reading} from './api';
 import {SetupWizard,Beast,EthernetIdentity} from './components/SetupWizard';
 import {Advanced} from './components/Advanced';
-import {Receiver,Rows} from './components/Receiver';
-import {History,Storage} from './components/History';
+import {Receiver,Rows,Stat,counts} from './components/Receiver';
+import {History,SignalHistory,Storage} from './components/History';
 import {FirmwareUpdate,Restart,operation} from './components/FirmwareUpdate';
 import {LiveTrend} from './components/LiveTrend';
-import {SignalPath,STALE,ago,currentFault,summarize,symbols} from './components/SignalPath';
-import {WifiSignal} from './components/WifiPicker';
+import {SignalPath,STALE,State,ago,currentFault,stages,summarize,symbols} from './components/SignalPath';
 import {BandForm} from './components/WifiBand';
-import {Concerns,Roaming,WifiQuality} from './components/LinkHealth';
-import {beastConcerns,wifiConcerns} from './wifiHealth';
+import {OutputNow,WifiLink} from './components/LinkHealth';
 import {Icon} from './components/Icon';
 import {activity,cpu,wifi,upload,radio,history,pause,play} from './icons';
 import '../style.css';
@@ -51,22 +49,16 @@ function Overview({reading,stale}:{reading:Reading;stale:boolean}){
   // Show a missing observation differently from a quiet interval.
   const d=reading.info,rx=d.receiver,s=rx.decoder.traffic;
   return <><SignalPath reading={reading} now={stale?reading.receivedAt:clock.value} stale={stale}/>
-  <div class="cols"><section><h2>{stale?'Last reception reading':'Reception now'}</h2>
-    {s?<><div class={stale?'stats live off':'stats live'}><div>Messages<b>{s.messages_s.toFixed(1)} <small>/s</small></b>Mode S</div>
-      <div>Positions<b>{s.positions_s.toFixed(1)} <small>/s</small></b>DF17 airborne</div>
-      <div>Aircraft<b>{s.aircraft_minute===undefined?'…':s.aircraft_minute??'N/A'}</b>Last full minute</div></div>
+  <div class={stale?'cols stale':'cols'}><section><h2>{stale?'Last reception reading':'Reception now'}</h2>
+    {s?<><div class="stats live"><Stat label="Messages" value={s.messages_s.toFixed(1)} unit="/s" note="Mode S"/>
+      <Stat label="Positions" value={s.positions_s.toFixed(1)} unit="/s" note="DF17 airborne"/>
+      <Stat label="Aircraft" value={s.aircraft_minute===undefined?'…':s.aircraft_minute} note="Last full minute"/></div>
       <small>Rates cover {s.seconds.toFixed(1)} seconds. {s.aircraft_minute===undefined?'Counting aircraft for the first minute of samples.':s.aircraft_minute===null?'Too many aircraft addresses to count reliably.':'Aircraft need two DF17 messages in the same minute.'}</small></>:
       <p>{!rx.shadow_enabled?<a href="#/receiver">Enable monitoring in Receiver for live rates.</a>:'Waiting for continuous samples.'}</p>}
   </section><LiveTrend reading={reading} stale={stale}/></div>
   {d.history&&<History log={d.history} rate={stale?null:s?.messages_s??null}/>}</>;
 }
 
-// Name each nonzero count. Counts since restart do not describe the current state.
-function counts(list:[number|null|undefined,string][]){
-  // Keep the names separate, because one event can advance several counters.
-  const found=list.filter(([n])=>n).map(([n,name])=>name+' '+n!.toLocaleString());
-  return found.length?'Since restart: '+found.join(', '):'No faults since restart';
-}
 // Keep a stored panic separate from the current boot.
 function Crash({crash:c,digest}:{crash:NonNullable<Info['last_crash']>;digest:string}){
   // Program counters resolve only against the build that crashed.
@@ -77,11 +69,11 @@ function Crash({crash:c,digest}:{crash:NonNullable<Info['last_crash']>;digest:st
       'Core 0 trace':c.core0?.join(' ')||null,'Core 1 trace':c.core1?.join(' ')||null}}/></details>;
 }
 // Separate interval history and service health from cumulative fault counts.
-function Diagnostics({d,live}:{d:Info;live:Info}){
+function Diagnostics({d,live,stale}:{d:Info;live:Info;stale:boolean}){
   // Read counters from one diagnostics snapshot.
-  const h=d.health,rx=d.receiver,dsp=rx.decoder,feed=d.beast;
-  return <><section><div class="pair"><h2>Since restart</h2><span>{Math.floor(d.uptime_s/3600)} h {Math.floor(d.uptime_s/60)%60} min</span></div>
-    <div class="stats"><div>Beast connections<b>{feed?.connections??'N/A'}</b></div><div>Records lost<b>{feed?.lost.toLocaleString()??'N/A'}</b></div><div>Dropped blocks<b>{dsp.dropped.toLocaleString()}</b></div></div>
+  const h=d.health,rx=d.receiver,dsp=rx.decoder;
+  return <div class={stale?'stale':undefined}><section><div class="pair"><h2>Since restart</h2><span>{Math.floor(d.uptime_s/3600)} h {Math.floor(d.uptime_s/60)%60} min</span></div>
+    <div class="stats"><Stat label="USB disconnects" value={rx.disconnects.toLocaleString()}/><Stat label="Dropped blocks" value={dsp.dropped.toLocaleString()}/><Stat label="Link disconnects" value={d.station_disconnects?.toLocaleString()}/></div>
     {h&&<details><summary>Health and restarts <small>{conditions[h.state]}{h.reason?', '+(causes[h.reason]??h.reason):''}. {counts([[h.automatic_restarts,'automatic restarts'],[d.station_disconnects,'link disconnects']])}</small></summary><Rows values={{'Receiver state':conditions[h.state],...(h.reason&&{'Affected service':causes[h.reason]}),
       'Last restart':h.last_restart_reason?causes[h.last_restart_reason]:null,'Last sample':age(h.sample_age_s),'Last decoded block':age(h.decode_age_s),
       'Last Beast send':age(h.send_age_s),'Consecutive failures':h.failure_streak,'Automatic restarts':h.automatic_restarts,'Link disconnects':d.station_disconnects??null}}/></details>}
@@ -90,15 +82,22 @@ function Diagnostics({d,live}:{d:Info;live:Info}){
         Overruns:rx.overruns,'Last error code':rx.last_error}}/></details>
     <details><summary>Decoder <small>{!dsp.available?'Unavailable':dsp.active?'Decoding':'Waiting for samples'}. {counts([[dsp.dropped,'dropped blocks']])}</small></summary><Rows values={{'DF17/18 frames':dsp.df17_18.toLocaleString(),'Mode S frames':dsp.frames.toLocaleString(),
       'Decoded blocks':dsp.blocks.toLocaleString(),'Peak queue depth':dsp.queue_peak,'Mean per block':dsp.mean_us===null?null:dsp.mean_us+' µs','Peak per block':dsp.blocks?dsp.peak_us+' µs':null}}/></details>
-    {feed&&<details><summary>Beast output <small>{!feed.available?'Unavailable':!feed.enabled?'Off':feed.connected?'Connected':'Not connected'}. {counts([[feed.lost,'records lost']])}</small></summary><Rows values={{'TCP attempts':feed.attempts,'Records sent':feed.sent.toLocaleString(),
-      'Records queued now':feed.queued,'Peak records queued':feed.peak,'Lost: expired':feed.lost_expired??null,'Lost: queue full':feed.lost_overflow??null,
-      'Lost: send failed':feed.lost_unsent??null,'Lost: stream closed':feed.lost_retired??null,'Lost: not connected':feed.lost_unavailable??null}}/></details>}
   </section>
   <details class="panel"><summary>Device and memory</summary><Rows values={{'P4 revision':(d.revision/100).toFixed(2),'CPU frequency':d.cpu_mhz+' MHz',...(d.transport==='ethernet'?{'Ethernet MAC':d.mac}:{'Coprocessor firmware':d.coprocessor_version,'Station MAC':d.mac}),'Reset reason (IDF)':d.reset_reason,'ESP-IDF':d.idf,'ELF SHA-256':d.elf_sha256}}/>
       <Rows values={{'Free internal memory':memory(d.heap_free),'Minimum free':memory(d.heap_min),'Largest block':memory(d.heap_largest),'Free PSRAM':memory(d.psram_free),'Total PSRAM':memory(d.psram_total),Flash:memory(d.flash)}}/></details>
   {d.last_crash&&<Crash crash={d.last_crash} digest={d.elf_sha256}/>}
   {live.history&&<Storage log={live.history}/>}
-  <Restart info={live}/></>;
+  <Restart info={live}/></div>;
+}
+
+// Show the wired link with its settings. It has no signal or gateway measurements.
+function Ethernet({reading,now,stale,children}:{reading:Reading;now:number;stale:boolean;children:ComponentChildren}){
+  // The network stage names the state and the next check.
+  const d=reading.info,stage=stages(reading,now)[2];
+  return <section><div class="pair"><h2>Ethernet</h2><State stage={stage} stale={stale}/></div>
+    {!stale&&stage.help&&<p>{stage.help}</p>}
+    <Rows values={{'IP address':d.ip,Hostname:d.hostname}}/>
+    <details><summary>Device name</summary>{children}</details></section>;
 }
 
 // Preserve setting drafts across routes. Remount them on device reboot or setup.
@@ -108,31 +107,30 @@ function Dashboard({live,shown,stale}:{live:Info;shown:Reading;stale:boolean}){
   // Paused readings cannot be used to overwrite newer settings.
   const locked=live.trial||live.health?.state==='recovery'||!!frozen.value;
   // Keep controls mounted while switching views, without fetching hidden history.
-  const current=view.value;
+  const current=view.value,old=stale?'stale':undefined;
+  // Judge an old reading at its own time.
+  const now=stale?shown.receivedAt:clock.value;
   return <>
     {current==='Overview'&&<Overview reading={shown} stale={stale}/>}
-    <div hidden={current!=='Receiver'}>
+    <div class={old} hidden={current!=='Receiver'}>
       <Receiver reading={shown} stale={stale} locked={locked}/>
         <details class="panel"><summary>Radio details <small>{states[rx.state]}</small></summary>
           <Rows values={{'USB device':rx.present?'Attached':'Not detected',Profile:profiles[rx.profile??'']??rx.profile,
             Frequency:rx.frequency_hz/1e6+' MHz','Sample rate':rx.measured_sps.toLocaleString()+' pairs/s','Target rate':rx.target_sps.toLocaleString()+' pairs/s'}}/></details>
     </div>
-    <div hidden={current!=='Decoder'}><Advanced decoder={dsp} options={dsp.options} locked={locked}/></div>
-    <div class="cols" hidden={current!=='Network'}>
-      {d.beast&&<Beast feed={d.beast} concerns={stale?[]:beastConcerns(d)} locked={locked||stale}/>}
+    <div class={old} hidden={current!=='Decoder'}><Advanced decoder={dsp} options={dsp.options} locked={locked}/></div>
+    <div class={old} hidden={current!=='Network'}><div class="cols">
+      {d.beast&&<div><OutputNow reading={shown} now={now} stale={stale}/><Beast feed={d.beast} locked={locked||stale}/></div>}
       {d.transport==='ethernet'
-        ?<section><h2>Ethernet</h2><Rows values={{Link:d.link?'Connected':'No cable','IP address':d.ip,Hostname:d.hostname}}/>
-          <details><summary>Device name</summary>
-            <EthernetIdentity info={live} locked={locked||!!frozen.value}/></details></section>
-        :<section><h2>Wi-Fi</h2><div class="row"><span>Signal</span><WifiSignal rssi={d.rssi} channel={d.channel}/></div>
-          <Rows values={{'Wi-Fi network':d.ssid,'IP address':d.ip}}/>
-          {!stale&&<Concerns list={wifiConcerns(d)}/>}
+        ?<Ethernet reading={shown} now={now} stale={stale}>
+          <EthernetIdentity info={live} locked={locked||!!frozen.value}/></Ethernet>
+        :<div><WifiLink reading={shown} now={now} stale={stale}/>
+          <section><h2>Wi-Fi settings</h2>
           <BandForm info={live} actual={stale||!d.ip?null:d.band} locked={locked||stale||!!live.roaming?.active}/>
-          <WifiQuality d={d}/><Roaming d={d}/>
           <details><summary>Wi-Fi and device name</summary><p>Changing either name reconnects Wi-Fi.</p>
-            <SetupWizard info={live} finish={home} paused={!!frozen.value}/></details></section>}
-    </div>
-    {current==='Diagnostics'&&<Diagnostics d={d} live={live}/>}
+            <SetupWizard info={live} finish={home} paused={!!frozen.value}/></details></section></div>}</div></div>
+    {current==='Network'&&d.transport==='wifi'&&d.history&&<SignalHistory log={d.history}/>}
+    {current==='Diagnostics'&&<Diagnostics d={d} live={live} stale={stale}/>}
     {current==='Firmware'&&<FirmwareUpdate info={live}/>}
   </>;
 }
@@ -156,7 +154,7 @@ function App(){
   const op=operation.value?.error===null?operation.value:null;
   // Judge the receiver from the live reading and describe measurements from the shown reading.
   const status=summarize(shown,current,now,{operation:op&&op.label,offline:offline.value,paused});
-  // Give the action for a current fault unless the signal path already shows it.
+  // Give the action for a current fault unless the page already shows it.
   const problem=setup||op||offline.value||now-current.receivedAt>STALE?null:currentFault(d);
   return <><a class="skip" href="#content" onClick={e=>{e.preventDefault();document.querySelector('h1')?.focus()}}>Skip to content</a>
     <header><span class="logo"><Icon i={radio}/></span><div><strong>{d.name}</strong><p>{d.hostname}.local</p></div>
@@ -172,7 +170,7 @@ function App(){
       {notice.value&&<p role="status">{notice.value}</p>}
       {d.trial&&<p role="status">Trial firmware. Keep the upload page open until it confirms the update.</p>}
       {paused&&<p role="status">Resume readings to edit settings.</p>}
-      {problem&&(view.value!=='Overview'||paused||problem.stage===undefined)&&<a class="warning" href={'#/'+problem.to}>{problem.help}</a>}
+      {problem&&(paused||problem.stage===undefined||!(view.value==='Overview'||view.value==='Network'&&problem.stage>1))&&<a class="warning" href={'#/'+problem.to}>{problem.help}</a>}
       {setup?<SetupWizard info={d} finish={d.wifi_band_pending?network:home}/>:<Dashboard key={d.boot_id} live={d} shown={shown} stale={stale}/>}
     </main></>;
 }

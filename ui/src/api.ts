@@ -38,6 +38,8 @@ export interface Info {
     delay_ms?:number|null; peak_5m?:number; expired_5m?:number;
     // Lifetime loss categories are not evidence of a current fault.
     lost_expired?:number; lost_overflow?:number; lost_unsent?:number; lost_retired?:number; lost_unavailable?:number;
+    // Describe the last closed connection. The firmware omits these until one closes.
+    last_exit?:string; exit_errno?:number; exit_uptime_s?:number;
   };
   // Report receiver state even when the radio is absent.
   receiver:{
@@ -153,6 +155,8 @@ export interface Info {
 }
 // Keep one traffic observation, or null where the line must break.
 type TrendPoint={at:number;rate:number|null};
+// Keep one reading of the sent record counter.
+type SendPoint={at:number;sent:number};
 // Bind a snapshot to the browser time and to the facts derived from earlier snapshots.
 export type Reading={
   // Keep the wire format separate from browser observations.
@@ -163,6 +167,8 @@ export type Reading={
   lastSendAt:number|null;
   // Retain up to two minutes of message rates from one continuous stream.
   trend:readonly TrendPoint[];
+  // Retain recent counter readings from uninterrupted polls of one boot.
+  sends:readonly SendPoint[];
 };
 // Break comparisons when more than two ordinary polls are missing.
 const POLL_GAP=3000;
@@ -170,6 +176,10 @@ const POLL_GAP=3000;
 export const TREND_SPAN=120000;
 // Show a send observation long enough to bridge sparse traffic.
 export const SEND_HOLD=10000;
+// Fit ten poll intervals of slightly more than one second, to match the message rate window.
+const SEND_SPAN=11000;
+// Batches make a shorter average unstable.
+const SEND_MIN=5000;
 // Identify one live Beast connection, or null while no connection is usable.
 function session({boot_id,beast:b}:Info){
   return boot_id!=null&&b?.enabled&&b.available&&b.connected?[boot_id,b.host,b.port,b.connections].join():null;
@@ -188,6 +198,24 @@ function lastSend(prev:Reading,next:Info,at:number,continuous:boolean):number|nu
   if(added<0)return null;
   if(continuous&&added)return at;
   return prev.lastSendAt!==null&&at-prev.lastSendAt<=SEND_HOLD?prev.lastSendAt:null;
+}
+// Extend the counter readings. A missed poll or a restart starts them again.
+function extendSends(prev:Reading|null,next:Info,at:number,continuous:boolean):readonly SendPoint[]{
+  // Recovery omits the output service.
+  const sent=next.beast?.sent;
+  if(sent===undefined)return [];
+  // Compare counters only within one boot. A wrapped counter also starts again.
+  const joined=prev&&continuous&&prev.info.boot_id===next.boot_id&&sent>=(prev.info.beast?.sent??0);
+  return [...(joined?prev.sends.filter(p=>p.at>=at-SEND_SPAN):[]),{at,sent}];
+}
+// Average the records that the socket accepted, or return null until the window is long enough.
+export function sendRate({sends}:Reading):{rate:number;seconds:number}|null{
+  // Measure from the oldest to the newest retained poll.
+  const first=sends[0],last=sends[sends.length-1];
+  if(!first||last.at-first.at<SEND_MIN)return null;
+  // Use the actual span, because polls are not evenly spaced.
+  const seconds=(last.at-first.at)/1000;
+  return {rate:(last.sent-first.sent)/seconds,seconds};
 }
 // Extend the message rate series without joining unrelated streams.
 function extend(prev:Reading|null,next:Info,at:number,continuous:boolean):readonly TrendPoint[]{
@@ -208,7 +236,8 @@ function advance(prev:Reading|null,next:Info,at:number,outage:boolean):Reading{
   const gap=prev?at-prev.receivedAt:0;
   // Compare counters only between uninterrupted polls.
   const continuous=!outage&&gap>=0&&gap<=POLL_GAP;
-  return {info:next,receivedAt:at,lastSendAt:prev&&gap>=0?lastSend(prev,next,at,continuous):null,trend:extend(prev,next,at,continuous)};
+  return {info:next,receivedAt:at,lastSendAt:prev&&gap>=0?lastSend(prev,next,at,continuous):null,trend:extend(prev,next,at,continuous),
+    sends:extendSends(prev,next,at,continuous)};
 }
 // Preserve the last reading during a network transition.
 export const device=signal<Reading|null>(null);

@@ -1,6 +1,8 @@
 import {useState} from 'preact/hooks';
 import {offline,saveSettings,type DecoderOptions,type Info} from '../api';
 import {useSettings} from './Settings';
+import {Icon} from './Icon';
+import {fault} from '../icons';
 
 // Compare per-option decode times in timing-p4.csv with all options off, or single-bit repair for two-bit repair.
 const choices=[
@@ -62,7 +64,7 @@ export function Advanced({decoder,options:o,locked}:Props){
         <input type="checkbox" role="switch" aria-labelledby={'name'+i} aria-describedby={'help'+i+' cost'+i}
           checked={!!(mask&bit)} disabled={blocked} onChange={e=>edit(e.currentTarget.checked?mask|bit:mask&~(i===4?80:bit))}/>
         <small id={'help'+i}>{description}{blocked?' Requires single-bit repair.':''}</small>
-        <span class="worth"><Cost id={'cost'+i} cost={cost}/>{ready&&!!(o.active&bit)&&<span class="ok">{w.counts[i].toLocaleString()} {unit}
+        <span class="worth"><Cost id={'cost'+i} cost={cost}/>{ready&&!!(o.active&bit)&&<span>{w.counts[i].toLocaleString()} {unit}
           {w.es_counts[i]>0&&w.es_counts[i]!==w.counts[i]?', '+w.es_counts[i].toLocaleString()+' broadcasts':''}
           {gain(w.es_counts[i],w.stock_es)}</span>}</span>
       </label>;
@@ -74,11 +76,11 @@ export function Advanced({decoder,options:o,locked}:Props){
     </div></div>
     {ready?<>
       {(period==='session'||o.elapsed_s<(period==='m15'?900:3600))&&<p>Session: {Math.floor(o.elapsed_s/60)} min {o.elapsed_s%60} s</p>}
-      <div class="pair metric"><strong>{w.stock_es.toLocaleString()} normal</strong><strong class="ok">{w.extra_es.toLocaleString()} extra{gain(w.extra_es,w.stock_es)}</strong></div>
+      <div class="pair metric"><strong>{w.stock_es.toLocaleString()} normal</strong><strong>{w.extra_es.toLocaleString()} extra{gain(w.extra_es,w.stock_es)}</strong></div>
       <div class="bar">{w.stock_es>0&&<i style={{flex:w.stock_es}}/>}{w.extra_es>0&&<i class="extra" style={{flex:w.extra_es}}/>}</div>
     </>:<p role="status">{pending?'Waiting for samples to activate the selection.':waiting?'Waiting for receiver.':'Collecting data…'}</p>}
     <div class="pair metric timing"><span>Mean processing time per block</span>
-      <strong class={over?'bad':undefined}>{budget!==null?budget.toFixed(1)+'% of block time':waiting?'Unavailable':'Measuring…'}</strong></div>
+      <strong class={over?'state bad':undefined}>{over&&<Icon i={fault}/>}{budget!==null?budget.toFixed(1)+'% of block time':waiting?'Unavailable':'Measuring…'}</strong></div>
     <div class="bar" aria-hidden="true"><i class={over?'over':undefined} style={{width:Math.min(100,budget??0)+'%'}}/></div>
     <p>{budget===null?'Block interval: 3,413 µs':decoder.mean_us+' of 3,413 µs'}{over&&'. Processing exceeds the block time. Turn off a decoder option.'}</p>
   </section>

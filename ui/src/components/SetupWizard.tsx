@@ -3,8 +3,6 @@ import {api,busy,notice,offline,saveSettings,type Info} from '../api';
 import {useSettings} from './Settings';
 import {WifiPicker} from './WifiPicker';
 import {PendingBand} from './WifiBand';
-import {Concerns,OutputDelay} from './LinkHealth';
-import type {beastConcerns} from '../wifiHealth';
 
 // Restore the finish step from the radio when the browser changes origin.
 export function SetupWizard({info,finish,paused}:{info:Info;finish:()=>void;paused?:boolean}){
@@ -66,7 +64,7 @@ export function EthernetIdentity({info,locked}:{info:Info;locked:boolean}){
 }
 
 // Save output permission and the destination together, independently of WiFi.
-export function Beast({feed,concerns,locked}:{feed:NonNullable<Info['beast']>;concerns:ReturnType<typeof beastConcerns>;locked:boolean}){
+export function Beast({feed,locked}:{feed:NonNullable<Info['beast']>;locked:boolean}){
   // Compare the entire destination including permission to forward.
   const current={host:feed.host,port:String(feed.port),enabled:feed.enabled};
   // Keep edits to the port as text until native numeric validation passes.
@@ -74,8 +72,6 @@ export function Beast({feed,concerns,locked}:{feed:NonNullable<Info['beast']>;co
     locked||!feed.available);
   // Preserve incomplete input across polls and route changes.
   const v=form.value;
-  // Identify connection issues separately from configuration errors.
-  const status=!feed.available?'Unavailable':feed.enabled&&!feed.connected?'Connecting':null;
   // Match the firmware's canonical IPv4 and unicast address requirements.
   const [checked,check]=useState(false);
   // Empty addresses are valid only when output is off.
@@ -94,8 +90,7 @@ export function Beast({feed,concerns,locked}:{feed:NonNullable<Info['beast']>;co
       return b?.host===host&&b.port===port&&b.enabled===enabled&&b.saved?.host===host&&b.saved.port===port&&b.saved.enabled===enabled;
     }));
   }}><fieldset disabled={form.disabled}>
-    <div class="pair"><h2>Beast output</h2>{status&&<span>{status}</span>}</div>
-    <Concerns list={concerns}/>
+    <h2>Beast output</h2>
     <div class="fields"><label>Server IPv4 address<input name="host" inputMode="decimal" aria-invalid={checked&&!valid} aria-describedby={checked&&!valid?'host-error':undefined} onBlur={()=>check(true)}
       value={v.host} onInput={e=>form.edit({...v,host:e.currentTarget.value.trim()})}/>
       {checked&&!valid&&<small id="host-error" role="alert">Enter the server's IPv4 address without leading zeros.</small>}</label>
@@ -107,6 +102,5 @@ export function Beast({feed,concerns,locked}:{feed:NonNullable<Info['beast']>;co
         }}/></label></div>
     <label class="option">Forward messages<input type="checkbox" role="switch" checked={v.enabled} onChange={e=>form.edit({...v,enabled:e.currentTarget.checked})}/></label>
     {form.actions}
-    <OutputDelay feed={feed}/>
   </fieldset></form>;
 }

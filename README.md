@@ -196,13 +196,17 @@ If the receiver cannot join the network, try the setup hotspot again after 30 se
 
 ### Choose a Wi-Fi band and check the connection
 
-On a dual-band receiver, open **Network → Wi-Fi** after initial setup. **Automatic** prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. A preferred band gets the first 15 seconds to connect before the receiver tries either band. An exclusive mode cannot use the other band, even if the signal is weak.
+On a dual-band receiver, open **Network → Wi-Fi settings** after initial setup. **Automatic** prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. A preferred band gets the first 15 seconds to connect before the receiver tries either band. An exclusive mode cannot use the other band, even if the signal is weak.
 
 Changing the band interrupts Beast output. Reconnect without entering the password again. Open the receiver at its `.local` name or new IP address and confirm within three minutes. If you cannot confirm, the receiver restores the previous mode. If an access point later stops providing the saved band, join the setup hotspot and select **Automatic**. In **5 GHz only** mode, the receiver alternates between one minute of station retries and three minutes of hotspot access because the hotspot uses 2.4 GHz.
 
-**Connection quality** shows the access point address (BSSID), signal range and gateway measurements. The receiver pings the gateway every five seconds. The five-minute window starts again on a new connection. Latency is the mean round-trip time. Variation is the mean absolute change between successive replies. A gateway can block pings, so no replies alone do not indicate a Wi-Fi failure.
+**Wi-Fi link** shows the signal, its range and the gateway measurements. **Connection details** shows the access point address (BSSID). The receiver pings the gateway every five seconds. The five-minute window starts again on a new connection. Latency is the mean round-trip time. Variation is the mean absolute change between successive replies. A gateway can block pings, so no replies alone do not indicate a Wi-Fi failure.
 
-Under **Beast output**, compare recent queue depth, expired records and the longest delay from enqueue to local TCP socket acceptance. This delay does not measure arrival at Ultrafeeder. A strong Wi-Fi signal does not rule out congestion or a slow receiving host.
+**Wi-Fi signal history** shows the signal at the end of each interval from the SD card. A gap means that the receiver had no Wi-Fi connection or no usable record.
+
+Under **Output now**, compare the send rate, expired records and the longest delay from enqueue to local TCP socket acceptance. The browser averages the send rate over about ten seconds. Do not compare it with **Messages**, because Beast records can include Mode A/C and experimental replies. The delay does not measure arrival at Ultrafeeder. A strong Wi-Fi signal does not rule out congestion or a slow receiving host.
+
+**Records lost** lists the losses since restart by cause. **Not connected** counts records decoded while the output had no connection, for example during startup. **Connections and queue** shows the last disconnect and the queue depth.
 
 ## 4. Send messages to Ultrafeeder
 
@@ -220,7 +224,7 @@ Select **Save**. The receiver saves the destination and forwarding state for the
 
 1. On the P4, open **Receiver**. Check that the USB device is attached and the profile identifies your dongle in [Supported RTL-SDR dongles](#supported-rtl-sdr-dongles). Leave gain and decoder settings at their defaults for the first check.
 2. Open **Overview**. **Signal path** shows the state of the radio, decoder, network and Beast output. With nearby traffic, **Messages** should rise above zero.
-3. Check that **Beast output** shows **Sent in last 10 s** while messages arrive. **Connected** means that the TCP connection is open but the page observed no recent send. Neither state proves that the map received the data.
+3. Check that **Beast output** shows **Sent in last 10 s** while messages arrive. **Connected** means that the TCP connection is open but the page observed no recent send. Neither state proves that the map received the data. **Records expired** or **Delayed** describes the last five minutes, so it can remain after the output recovers.
 4. Open the Ultrafeeder map. Look for fresh aircraft updates. Not every Mode S message contains a position. If you have other inputs, map activity alone does not verify this P4.
 
 Overview counts an aircraft after two valid DF17 messages from its address in the same minute of decoded samples. Gain changes do not restart the count or the message rates. The receiver excludes settling samples. A stream restart or sample loss starts a new window.

@@ -1,4 +1,5 @@
-import {SEND_HOLD,type Info,type Reading} from '../api';
+import {SEND_HOLD,sendRate,type Info,type Reading} from '../api';
+import {beastConcerns,wifiConcerns} from '../wifiHealth';
 import {check,circle,cpu,fault as faultIcon,radio,send,warn,wifi} from '../icons';
 import {Icon} from './Icon';
 import {db} from './Receiver';
@@ -62,21 +63,25 @@ function decoderStage(d:Info):Stage{
 function networkStage(d:Info):Stage{
   // Ethernet has no network name.
   const wired=d.transport==='ethernet',base={name:wired?'Ethernet':'Wi-Fi',to:'network',icon:wifi};
-  if(d.ip)return {...base,state:'Connected',tone:'ok',detail:wired?d.ip:d.ssid+', '+d.ip};
+  if(d.ip)return {...base,state:'Connected',tone:'ok',detail:wired?d.ip:[d.ssid,d.rssi===null?null:d.rssi+' dBm',d.band].filter(Boolean).join(', ')};
   if(d.link)return {...base,state:'Waiting for address',tone:'warn',detail:wired?null:d.ssid,help:'Messages are not forwarded. Check the DHCP server.'};
   return {...base,state:wired?'No cable':'Not connected',tone:'warn',detail:wired?null:d.ssid,
     help:wired?'Messages are not forwarded. Check the network cable.':'Messages are not forwarded. Check the Wi-Fi network and signal.'};
 }
 // Describe TCP forwarding. An open connection does not prove delivery to a map.
-function beastStage(d:Info,sent:boolean):Stage{
+function beastStage(r:Reading,now:number):Stage{
   // Keep an unreported service separate from output that is off.
-  const b=d.beast,base={name:'Beast output',to:'network',icon:send};
+  const d=r.info,b=d.beast,base={name:'Beast output',to:'network',icon:send};
   if(!b)return {...base,state:'Not reported',tone:'off',detail:null};
   // The destination is empty until the user configures it.
   const detail=b.host?b.host+':'+b.port:null;
   if(!b.available)return {...base,state:'Unavailable',tone:'bad',detail,help:'Messages are not forwarded. Check Diagnostics.'};
   if(!b.enabled)return {...base,state:'Off',tone:'off',detail};
-  if(b.connected)return {...base,state:sent?'Sent in last 10 s':'Connected',tone:'ok',detail};
+  if(b.connected){
+    // Omit the rate until the first average is complete.
+    const sent=sendRate(r);
+    return {...base,state:sentRecently(r,now)?'Sent in last 10 s':'Connected',tone:'ok',detail:(sent?sent.rate.toFixed(0)+' records/s, ':'')+detail};
+  }
   if(!d.ip)return {...base,state:'Waiting for network',tone:'off',detail};
   if(!d.receiver.decoder.active)return {...base,state:'Waiting for samples',tone:'off',detail};
   return {...base,state:'Connecting',tone:'warn',detail,help:'Messages are not reaching the server. Check its address, port and firewall.'};
@@ -84,11 +89,21 @@ function beastStage(d:Info,sent:boolean):Stage{
 // Report whether this session sent records recently, measured at the displayed time.
 function sentRecently(r:Reading,now:number){return r.lastSendAt!==null&&now-r.lastSendAt<=SEND_HOLD}
 // Order the stages as messages travel through the receiver.
-function stages(r:Reading,now:number):Stage[]{
+export function stages(r:Reading,now:number):Stage[]{
   // Attach a current service fault to the stage that owns it.
   const d=r.info,problem=currentFault(d);
-  return [radioStage(d),decoderStage(d),networkStage(d),beastStage(d,sentRecently(r,now))].map((stage,i)=>
-    problem?.stage===i&&stage.tone!=='bad'?{...stage,state:stage.tone==='ok'?'Fault':stage.state,tone:'bad',help:problem.help}:stage);
+  return [radioStage(d),decoderStage(d),networkStage(d),beastStage(r,now)].map((stage,i)=>{
+    if(problem?.stage===i&&stage.tone!=='bad')return {...stage,state:stage.tone==='ok'?'Fault':stage.state,tone:'bad',help:problem.help};
+    // A working connection can still lose or delay records. The Network page lists every concern.
+    const concern=stage.tone!=='ok'?undefined:i===2?wifiConcerns(d)[0]:i===3?beastConcerns(d)[0]:undefined;
+    return concern?{...stage,state:concern.state,tone:concern.tone,help:concern.text}:stage;
+  });
+}
+// Show a state with its symbol. Old readings lose their color.
+export function State({stage,stale}:{stage:Stage;stale:boolean}){
+  // Keep the state word, because the page also shows the reading age.
+  const tone=stale?'off':stage.tone;
+  return <strong class={'state '+tone}><Icon i={symbols[tone]}/>{stage.state}</strong>;
 }
 // Summarize the receiver in one line. Conditions that invalidate later ones come first.
 export function summarize(shown:Reading,live:Reading,now:number,flags:{operation:string|null;offline:boolean;paused:boolean}):{text:string;tone:Tone;to?:string}{
@@ -122,9 +137,9 @@ export function ago(ms:number){
 // Show each stage with its link, state and measurements.
 export function SignalPath({reading,now,stale}:{reading:Reading;now:number;stale:boolean}){
   return <section class="path"><h2>{stale?'Signal path, last reading':'Signal path'}</h2>
-    <ol>{stages(reading,now).map(s=><li key={s.name} class={stale?'off':s.tone}>
+    <ol>{stages(reading,now).map(s=><li key={s.name}>
       <a href={'#/'+s.to}><Icon i={s.icon}/><span>{s.name}</span></a>
-      <strong><Icon i={symbols[stale?'off':s.tone]}/>{s.state}</strong>
+      <State stage={s} stale={stale}/>
       {s.detail&&<small>{s.detail}</small>}
       {!stale&&s.help&&<p>{s.help}</p>}</li>)}</ol>
   </section>;

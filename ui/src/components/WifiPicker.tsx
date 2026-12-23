@@ -6,9 +6,11 @@ type Network={ssid:string; channel:number; rssi:number; secure:boolean};
 // Describe the observed band without pinning the radio to it.
 function band(channel:number){return channel<=14?'2.4 GHz':'5 GHz'}
 // Estimate link quality for display. These limits do not control the radio.
-function quality(rssi:number){
+export function quality(rssi:number){
   return rssi>=-55?{bars:4,name:'Strong'}:rssi>=-67?{bars:3,name:'Good'}:rssi>=-75?{bars:2,name:'Fair'}:{bars:1,name:'Weak'};
 }
+// Name a signal range, or one level if it did not change.
+export function levels(low:number,high:number){return (low===high?'':low+' to ')+high+' dBm'}
 // Show the estimate with the measurement, channel and band that support it.
 export function WifiSignal({rssi,channel}:{rssi:number|null;channel:number|null}){
   // Omit the bars without a measurement.
