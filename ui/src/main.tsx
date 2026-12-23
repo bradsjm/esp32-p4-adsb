@@ -127,7 +127,7 @@ function Dashboard({live,shown,stale}:{live:Info;shown:Reading;stale:boolean}){
         :<section><h2>Wi-Fi</h2><div class="row"><span>Signal</span><WifiSignal rssi={d.rssi} channel={d.channel}/></div>
           <Rows values={{'Wi-Fi network':d.ssid,'IP address':d.ip}}/>
           {!stale&&<Concerns list={wifiConcerns(d)}/>}
-          <BandForm info={live} actual={stale||!d.ip?null:d.band} locked={locked||stale}/>
+          <BandForm info={live} actual={stale||!d.ip?null:d.band} locked={locked||stale||!!live.roaming?.active}/>
           <WifiQuality d={d}/><Roaming d={d}/>
           <details><summary>Wi-Fi and device name</summary><p>Changing either name reconnects Wi-Fi.</p>
             <SetupWizard info={live} finish={home} paused={!!frozen.value}/></details></section>}
