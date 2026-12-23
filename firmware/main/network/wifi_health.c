@@ -329,7 +329,7 @@ static esp_ping_handle_t create_ping_session(unsigned lease, uint32_t gateway, u
     // Build an IPv4 target from the station gateway in network byte order.
     ip_addr_t target;
     memset(&target, 0, sizeof(target));
-    ip_addr_set_ip4_u32(&target, gateway);
+    ip_addr_set_ip4_u32_val(target, gateway);
     // One probe per start keeps the task lifetime and callbacks bounded.
     const esp_ping_config_t config = {
         .count = 1,
