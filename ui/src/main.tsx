@@ -47,6 +47,15 @@ const states={waiting:'Waiting for RTL-SDR',starting:'Starting',streaming:'Strea
 // Name each driver device profile for the radio details panel.
 const profiles:Record<string,string>={blog_v4_r828d:'Blog V4 (R828D)',blog_v4l_r828s:'Blog V4 Lite (R828S)',blog_v3_r820t2:'Blog V3 (R820T2)',nooelec_smart_v5_r820t2:'Nooelec NESDR SMArt V5 (R820 family)',e4000_experimental:'Nooelec XTR (E4000)'};
 
+// Warn when the processor runs hot. The limits are monitoring thresholds, not manufacturer ratings.
+function Heat({celsius:t}:{celsius:number|null}){
+  // Firmware without a sensor reading supplies no value.
+  if(t==null||t<70)return null;
+  // Reserve the fault tone for the highest severity. Its text needs the plain panel for contrast.
+  const tone=t>=90?'bad':'warn';
+  return <a class={tone==='bad'?'panel bad':'warning'} href="#/diagnostics"><strong class={'state '+tone}><Icon i={symbols[tone]}/>P4 die temperature {t>=90?'critical':t>=80?'warning':'elevated'}: {t.toFixed(1)+'\u00a0°C'}</strong>
+    <p>Check the airflow around the receiver.</p></a>;
+}
 // Lead with observed traffic, not since-boot totals or experimental candidates.
 function Overview({reading,stale}:{reading:Reading;stale:boolean}){
   // Show a missing observation differently from a quiet interval.
@@ -178,8 +187,10 @@ function App(){
   const op=operation.value?.error===null?operation.value:null;
   // Judge the receiver from the live reading and describe measurements from the shown reading.
   const status=summarize(shown,current,now,{operation:op&&op.label,offline:offline.value,paused});
+  // Raise live warnings only from a current reading, even while the display is paused.
+  const fresh=!setup&&!op&&!offline.value&&now-current.receivedAt<=STALE;
   // Give the action for a current fault unless the page already shows it.
-  const problem=setup||op||offline.value||now-current.receivedAt>STALE?null:currentFault(d);
+  const problem=fresh?currentFault(d):null;
   return <><a class="skip" href="#content" onClick={e=>{e.preventDefault();document.querySelector('h1')?.focus()}}>Skip to content</a>
     <header><span class="logo"><Icon i={radio}/></span><div><strong>{d.name}</strong><p>{d.hostname}.local</p></div>
       {!setup&&<button class="pause" disabled={busy.value&&!paused} aria-label={paused?'Resume readings':'Pause readings'} title={paused?'Resume readings':'Pause readings'}
@@ -195,6 +206,7 @@ function App(){
       {d.trial&&<p role="status">Trial firmware. Keep the upload page open until it confirms the update.</p>}
       {paused&&<p role="status">Resume readings to edit settings.</p>}
       {problem&&(paused||problem.stage===undefined||!(view.value==='Overview'||view.value==='Network'&&problem.stage>1))&&<a class="warning" href={'#/'+problem.to}>{problem.help}</a>}
+      {fresh&&view.value==='Overview'&&<Heat celsius={d.die_temperature_c}/>}
       {manual?<div key={d.boot_id}>
         <p>Restart to leave this hotspot and use the saved settings.</p>
         <WifiSettings info={d} locked={locked}/>
