@@ -5,6 +5,8 @@ export type WifiBand='auto'|'prefer_5'|'prefer_24'|'only_5'|'only_24';
 
 // Shape of GET /api/info. Nullable measurements are unavailable.
 export interface Info {
+  // Report the saved Prometheus setting independently of LAN access.
+  metrics_enabled:boolean;
   // Recovery omits SD history.
   history?:{state:string; first:number; last:number; invalid:number};
   // Identify restarts independently of the firmware version.
@@ -312,6 +314,11 @@ export type DecoderOptions={
   // Include the current partial minute in each rolling window.
   m15:DecoderWindow;h1:DecoderWindow;session:DecoderWindow;
 };
+// Verify the independent monitoring preference against a fresh receiver snapshot.
+export async function saveMetrics(enabled:boolean):Promise<void>{
+  await saveSettings('/api/metrics',{enabled},info=>info.metrics_enabled===enabled,false);
+}
+
 // Save one complete configuration and verify both the request and its durable copy.
 // The persist flag is optional because the Ethernet identity endpoint rejects it.
 export async function saveSettings(path:string,settings:object,verified:(info:Info)=>boolean,persist=true){
