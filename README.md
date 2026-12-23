@@ -253,7 +253,11 @@ For a bridge-networked service, run `docker compose port ultrafeeder 30004` in t
 
 The endpoint is off by default. On a trusted LAN, open **Network → Monitoring**, turn on **Prometheus endpoint** and select **Save**. The setting applies immediately and survives a restart. Anyone who can reach the receiver on the LAN can read the metrics without a password. Do not expose the receiver to the internet.
 
-Copy the endpoint URL from **Monitoring**. Reserve the receiver's IP address in DHCP so it does not change. In this example, replace `192.168.1.60` with the receiver's address, not the Ultrafeeder host's address. Add the job to `scrape_configs` in `prometheus.yml`:
+### Configure the scrape job
+
+Copy the endpoint URL from **Monitoring**. For example, `http://192.168.1.60/metrics` translates to target `192.168.1.60:80` and path `/metrics`. Use the receiver's LAN address, not the Ultrafeeder host's address. Reserve it in DHCP so it does not change.
+
+Add the following configuration to `prometheus.yml`. If the file already contains `scrape_configs:`, append only the list item starting with `- job_name:`. Align it with the other jobs. Replace `192.168.1.60` with your receiver's IP address.
 
 ```yaml
 scrape_configs:
@@ -265,7 +269,23 @@ scrape_configs:
       - targets: ['192.168.1.60:80']
 ```
 
-Reload Prometheus. Check that `up{job="adsb_receiver"}` is 1. This confirms a successful scrape. The receiver still serves metrics when reception fails. `GET /metrics` returns HTTP 404 when disabled, in recovery mode or through the setup hotspot.
+### Verify collection
+
+From the Prometheus host, check the configuration and the receiver's response. Use your configuration file path and endpoint URL:
+
+```bash
+set -o pipefail
+promtool check config prometheus.yml
+curl -fsS http://192.168.1.60/metrics | promtool check metrics
+```
+
+If both checks pass, reload Prometheus. Open **Status → Targets** and find `adsb_receiver`. After the first scrape, its state should be **UP**. You can also run `up{job="adsb_receiver"}` and check for a value of `1`.
+
+If the target is **DOWN**, check the last scrape error. For HTTP 404, verify that monitoring is enabled and the receiver is on its confirmed LAN, outside recovery mode. For a timeout, check that the Prometheus host or container can reach the receiver on TCP port 80.
+
+### Check receiver health
+
+A successful scrape confirms that Prometheus can read the endpoint. The receiver still serves metrics when reception fails. Use these PromQL queries to check the signal path:
 
 | PromQL | What to check |
 |---|---|
@@ -276,7 +296,7 @@ Reload Prometheus. Check that `up{job="adsb_receiver"}` is 1. This confirms a su
 | `adsb_beast_enabled == 1 and adsb_beast_connected == 0` | Beast output is enabled but disconnected. |
 | `increase(adsb_beast_records_lost_total[5m])` | Records lost before the socket accepted them. A successful send does not confirm delivery to the map. |
 
-Counters start at zero after a reboot. Radio and Beast counters can also wrap at 32 bits. Use `rate` or `increase` on each receiver before aggregating. The endpoint omits unavailable measurements, including gain during tuner AGC and Wi-Fi readings on Ethernet. To check the text format locally, run `curl -fsS http://192.168.1.60/metrics | promtool check metrics`.
+Counters start at zero after a reboot. Radio and Beast counters can also wrap at 32 bits. Use `rate` or `increase` on each receiver before aggregating. The endpoint omits unavailable measurements, including gain during tuner AGC and Wi-Fi readings on Ethernet.
 
 ## Update a working receiver
 
