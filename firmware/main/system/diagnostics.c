@@ -6,6 +6,9 @@
 #include "acquisition.h"
 #include "decoder.h"
 #include "network.h"
+#if CONFIG_ESP_HOSTED_ENABLED
+#include "wifi_health.h"
+#endif
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
 #include "esp_chip_info.h"
@@ -156,6 +159,12 @@ cJSON *diagnostics(void)
     // The radio target exists only on Wi-Fi builds.
     optional(doc, "coprocessor_target", net.coprocessor_target);
     optional(doc, "coprocessor_version", net.c5);
+#if CONFIG_ESP_HOSTED_ENABLED
+    // Only advertise a band selector when the radio supports both bands.
+    if (net.wifi_band) cJSON_AddStringToObject(doc, "wifi_band", net.wifi_band);
+    if (net.wifi_band_pending) cJSON_AddStringToObject(doc, "wifi_band_pending", net.wifi_band_pending);
+    wifi_health_report(doc, &net);
+#endif
     if (net.ps_effective) {
         // Return the station-start snapshot without querying the radio on each HTTP request.
         cJSON *ps = cJSON_AddObjectToObject(doc, "wifi_power_save");

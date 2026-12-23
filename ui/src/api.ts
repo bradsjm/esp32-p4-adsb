@@ -1,5 +1,8 @@
 import {signal} from '@preact/signals';
 
+// A policy is separate from the band of the current association.
+export type WifiBand='auto'|'prefer_5'|'prefer_24'|'only_5'|'only_24';
+
 // Shape of GET /api/info. Nullable measurements are unavailable.
 export interface Info {
   // Recovery omits SD history.
@@ -31,6 +34,10 @@ export interface Info {
     available:boolean; connected:boolean;
     // Count records, connection attempts and queue occupancy since boot.
     sent:number; lost:number; attempts:number; connections:number; queued:number; peak:number;
+    // Maximum time from enqueue to socket acceptance, peak depth and expiry count in the last five minutes.
+    delay_ms?:number|null; peak_5m?:number; expired_5m?:number;
+    // Lifetime loss categories are not evidence of a current fault.
+    lost_expired?:number; lost_overflow?:number; lost_unsent?:number; lost_retired?:number; lost_unavailable?:number;
   };
   // Report receiver state even when the radio is absent.
   receiver:{
@@ -97,6 +104,26 @@ export interface Info {
   transport:'wifi'|'ethernet'; link:boolean;
   configured:boolean; stage:number; ip:string|null; error:string|null;
   coprocessor_target:string|null; coprocessor_version:string|null;
+  // Only dual-band builds advertise the saved mode and any pending change.
+  wifi_band?:WifiBand; wifi_band_pending?:WifiBand;
+  // Keep a missing disconnect reason distinct from code zero.
+  station_last_reason?:number;
+  // The coprocessor reports these modes at station start.
+  wifi_power_save?:{
+    // Failed reads have no mode.
+    before:string|null; requested:string; effective:string|null;
+    // ESP-IDF returns zero on success.
+    before_error:number; set_error:number; read_error:number;
+  };
+  // Recent radio readings are independent of Beast and absent on older firmware.
+  wifi_health?:{
+    // Lease duration and recent disconnects have different time bases.
+    connected_s:number|null; disconnects_5m:number;
+    // A sustained warning is separate from the extremes of the sample window.
+    weak:boolean; rssi_min:number|null; rssi_max:number|null;
+    // Gateway silence cannot distinguish blocked probes from lost packets.
+    probes:number; replies:number; latency_ms:number|null; jitter_ms:number|null; loss_pct:number|null;
+  };
   // Identify the current access point independently of the receiver MAC.
   bssid?:string|null; band?:'2.4 GHz'|'5 GHz'|null;
   // Filtered link signal and automatic handovers since boot.
@@ -223,6 +250,22 @@ export async function poll(){
     }catch{if(start===revision&&!busy.value)offline.value=true}
   }
   setTimeout(poll,1000);
+}
+// Stage only the policy. The receiver keeps credentials and requires a separate confirmation.
+export async function stageBand(band:WifiBand):Promise<void>{
+  // Never carry the old IP into the confirmation screen during a reconnect.
+  const current=device.value?.info;
+  if(!current?.wifi_band||current.stage||busy.value||offline.value)return;
+  busy.value=true;
+  revision++;
+  notice.value='';
+  try{
+    // Use the accepted stage ID while waiting for the first reading on the new connection.
+    const {stage}=await api<{stage:number}>('/api/settings',JSON.stringify({wifi_band:band}));
+    if(stage)acceptInfo({...current,stage,wifi_band_pending:band,link:false,ip:null,channel:null,rssi:null,band:null,bssid:null});
+  }catch(error){
+    notice.value=error instanceof Error&&error.name==='Error'?error.message:'Check the Wi-Fi connection before trying again.';
+  }finally{busy.value=false}
 }
 // Count contributions separately from confirmed broadcasts.
 type DecoderWindow={
