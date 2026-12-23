@@ -63,11 +63,11 @@ The firmware supports ESP32-P4 boards in C5, C6, and Ethernet-only variants. Pre
 
 | Variant | Board | Network | Build profile | Release file prefix | Testing status |
 | --- | --- | --- | --- | --- | --- |
-| C5 (dual) | Waveshare ESP32-P4-NANO-WIFI6-DB | Ethernet or 2.4/5 GHz Wi-Fi 6 (ESP32-C5) | `c5` | `adsb-p4-nano-wifi6-db` | Tested by author |
-| C5 (Wi-Fi only) | Waveshare ESP32-P4-NANO-WIFI6-DB | 2.4/5 GHz Wi-Fi 6 only (ESP32-C5) | `c5-wifi` | `adsb-p4-nano-wifi6-db-wifi` | Untested by author |
-| C6 (dual) | Espressif ESP32-P4-Function-EV-Board v1.5.2 | Ethernet or 2.4 GHz Wi-Fi (ESP32-C6) | `c6` | `adsb-p4-function-ev-c6` | Untested by author |
-| C6 (Wi-Fi only) | Espressif ESP32-P4-Function-EV-Board v1.5.2 | 2.4 GHz Wi-Fi only (ESP32-C6) | `c6-wifi` | `adsb-p4-function-ev-c6-wifi` | Untested by author |
-| Ethernet only | ESP32-P4 with matching IP101 RMII wiring | Wired Ethernet only (no Wi-Fi) | `eth` | `adsb-p4-eth` | Untested by author |
+| C5 (dual) | [Waveshare ESP32-P4-NANO-WIFI6-DB](https://www.waveshare.com/esp32-p4-nano-wifi6-db.htm) | Ethernet or 2.4/5 GHz Wi-Fi 6 (ESP32-C5) | `c5` | `adsb-p4-nano-wifi6-db` | Tested by author |
+| C5 (Wi-Fi only) | [Waveshare ESP32-P4-NANO-WIFI6-DB](https://www.waveshare.com/esp32-p4-nano-wifi6-db.htm) | 2.4/5 GHz Wi-Fi 6 only (ESP32-C5) | `c5-wifi` | `adsb-p4-nano-wifi6-db-wifi` | Untested by author |
+| C6 (dual) | [Espressif ESP32-P4-Function-EV-Board v1.5.2](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32p4/esp32-p4-function-ev-board/user_guide.html) or [Waveshare ESP32-P4-NANO](https://www.waveshare.com/esp32-p4-nano.htm) | Ethernet or 2.4 GHz Wi-Fi (ESP32-C6) | `c6` | `adsb-p4-function-ev-c6` | Untested by author |
+| C6 (Wi-Fi only) | [Espressif ESP32-P4-Function-EV-Board v1.5.2](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32p4/esp32-p4-function-ev-board/user_guide.html) or [Waveshare ESP32-P4-NANO](https://www.waveshare.com/esp32-p4-nano.htm) | 2.4 GHz Wi-Fi only (ESP32-C6) | `c6-wifi` | `adsb-p4-function-ev-c6-wifi` | Untested by author |
+| Ethernet only | [Waveshare ESP32-P4-ETH](https://www.waveshare.com/esp32-p4-eth.htm) (or matching IP101 RMII board) | Wired Ethernet only (no Wi-Fi) | `eth` | `adsb-p4-eth` | Untested by author |
 
 All variants require 16 MB flash, P4 silicon revision 3.1 through 3.99, active-low BOOT on GPIO35, and RESET on EN. Wi-Fi variants require ESP-Hosted 2.12.9 on the C5 or C6 coprocessor. Ethernet variants require IP101 at address 1, external clock on GPIO50, PHY reset on GPIO51, and the RMII pins in `firmware/main/network/network_eth.c`.
 
