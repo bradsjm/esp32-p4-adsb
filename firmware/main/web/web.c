@@ -246,11 +246,14 @@ static esp_err_t settings(httpd_req_t *req)
         // Require one string field so saved credentials are reused without mixing.
         const char *band_name = cJSON_IsObject(doc) && cJSON_GetArraySize(doc) == 1 && cJSON_IsString(band)
             ? cJSON_GetStringValue(band) : NULL;
-        cJSON_Delete(doc);
-        if (!band_name) return reject(req, 400, "Send only the Wi-Fi band setting.");
-        // Status and identifier for the band-only proposal.
+        if (!band_name) {
+            cJSON_Delete(doc);
+            return reject(req, 400, "Send only the Wi-Fi band setting.");
+        }
+        // Stage while the request document still owns the band string.
         uint32_t band_id = 0;
         esp_err_t band_err = network_stage_band(band_name, &band_id);
+        cJSON_Delete(doc);
         if (band_err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Check the pending network and reconnect.");
         if (band_err == ESP_ERR_NOT_SUPPORTED) return reject(req, 400, "Band selection requires a dual-band radio.");
         if (band_err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Select a supported Wi-Fi band.");
