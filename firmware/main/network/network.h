@@ -22,6 +22,7 @@ typedef struct {
     unsigned disconnects; // Link disconnect events since boot.
     unsigned reason; // Last station disconnect code.
     unsigned generation; // Correlate route changes with sender exits.
+    char bssid[18]; // Associated AP address for the verified lease.
     int channel; // Zero if unavailable.
     int rssi; // Signal level in dBm.
 } network_t;

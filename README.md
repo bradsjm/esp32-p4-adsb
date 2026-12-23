@@ -31,7 +31,7 @@ If the receiver already runs this firmware, skip [first installation](#2-install
 
 ## 1. Prepare Ultrafeeder
 
-Use a stable LAN address for the Docker host. A DHCP reservation works well. This guide uses `192.168.1.50` as an example. Replace it with your host's address throughout. The receiver must be able to reach that address from its **Wi-Fi** network. At startup, the C5 tries the saved network on 5 GHz first. If it stays offline for 15 seconds, it retries on either 2.4 GHz or 5 GHz. The setup hotspot opens after 60 seconds offline.
+Use a stable LAN address for the Docker host. A DHCP reservation works well. This guide uses `192.168.1.50` as an example. Replace it with your host's address throughout. The receiver must be able to reach that address from its **Wi-Fi** network. The C5 scans all channels for the saved network and ranks access points by signal strength. It prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. The setup hotspot opens after 60 seconds offline.
 
 ### Existing Ultrafeeder installation
 

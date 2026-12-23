@@ -159,6 +159,8 @@ cJSON *diagnostics(void)
     cJSON_AddNumberToObject(doc, "station_disconnects", net.disconnects);
     cJSON_AddNumberToObject(doc, "station_last_reason", net.reason);
     cJSON_AddNumberToObject(doc, "lease_generation", net.generation);
+    optional(doc, "bssid", net.bssid);
+    optional(doc, "band", !net.channel ? "" : net.channel > 14 ? "5 GHz" : "2.4 GHz");
     if (net.channel) {
         cJSON_AddNumberToObject(doc, "channel", net.channel);
         cJSON_AddNumberToObject(doc, "rssi", net.rssi);

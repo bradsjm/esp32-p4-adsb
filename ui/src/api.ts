@@ -97,6 +97,8 @@ export interface Info {
   transport:'wifi'|'ethernet'; link:boolean;
   configured:boolean; stage:number; ip:string|null; error:string|null;
   coprocessor_target:string|null; coprocessor_version:string|null;
+  // Identify the current access point independently of the receiver MAC.
+  bssid?:string|null; band?:'2.4 GHz'|'5 GHz'|null;
   channel:number|null; rssi:number|null; uptime_s:number;
   heap_free:number; heap_min:number; heap_largest:number; psram_free:number; psram_total:number;
   revision:number; cpu_mhz:number; reset_reason:number; flash:number|null; mac:string|null;
