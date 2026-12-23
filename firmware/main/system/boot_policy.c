@@ -1,6 +1,7 @@
 #include "ota.h"
 #include "network.h"
 #include "health.h"
+#include "startup.h"
 #include "esp_timer.h"
 #include "esp_random.h"
 #include "esp_ota_ops.h"
@@ -105,6 +106,8 @@ static void supervise_tick(unsigned now)
     if (current == TRIAL) {
         if (!online || !network_healthy()) healthy = 0;
         else if (!healthy) healthy = now;
+        // Record readiness even when no external management request can reach us.
+        if (boot_ready()) startup_note(TRIAL_READY, 0, NULL);
         if ((now >= 180 || state.fatal) && atomic_compare_exchange_strong(&phase, &current, EXPIRED)) {
             ESP_LOGE("boot", "Trial failed; reverting firmware");
             ESP_LOGE("boot", "Rollback returned %s", esp_err_to_name(esp_ota_mark_app_invalid_rollback_and_reboot()));
@@ -169,6 +172,8 @@ void boot_online(void) { online = true; }
 bool boot_recovery(void) { return recovery; }
 // Serialize mutations with trial, maintenance and restart.
 bool boot_locked(void) { return phase != NORMAL; }
+// Report only the active trial, not confirmation or rollback.
+bool boot_trial(void) { return phase == TRIAL; }
 // Require fresh service evidence even when the station has stayed connected.
 bool boot_ready(void)
 {

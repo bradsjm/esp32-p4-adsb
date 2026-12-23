@@ -9,6 +9,8 @@ void boot_online(void);
 bool boot_recovery(void);
 // Block settings, scans and updates during trial and reboot.
 bool boot_locked(void);
+// Distinguish pending verification from flash updates and restart reservations.
+bool boot_trial(void);
 // Check continuous healthy operation during a trial.
 bool boot_ready(void);
 // Confirm the pending image before the deadline.

@@ -252,6 +252,17 @@ For a source build, select the same profile's application instead. To update fro
 
 The script uploads `firmware/build/adsb_p4.bin` by default and confirms the trial image after the receiver reports the expected image in the new slot and signals readiness. For an experimental profile, pass its image explicitly, for example `./tools/ota.sh HOST firmware/build-c6/adsb_p4_ev_c6.bin`. Upload only an image built for the same profile as the running firmware. The receiver rejects other images before it touches flash. After the restart, check that **Records sent** increases again.
 
+### Diagnose a startup or trial rollback
+
+Open `/api/startup` on a build with startup diagnostics. The response shows the current startup, the previous recorded boot and the most recent earlier trial. Compare `elf_sha256` and `boot_id` to distinguish builds and restarts. A trial record means the image started in trial mode, not that it failed.
+
+- `first_ms` gives the first observation of each milestone in milliseconds since boot. An absent milestone was not observed by the checkpoint.
+- Compare station starts, stops, connect calls and `associated` with the access point log. `last_bssid` and `last_channel` come from the station event, before DHCP.
+- `got_ip` means the host received an IPv4 address. `lease_check` shows the latest verification step. `verified` means the address, SSID and lease generation passed the station check.
+- `http_ticks` counts local server probes. `info_request` means a request reached the status handler, not that the client received a reply. `trial_ready` means the device met the confirmation criteria.
+
+The receiver saves trial identity before radio startup and takes checkpoints near 10 and 45 seconds, then at 165 seconds if still in trial. `saved_ms` identifies the latest successful write this boot. A nonzero `storage_error` indicates incomplete diagnostics. The last checkpoint can precede the failure. The records use a separate key in nonvolatile storage, not the SD card. Older firmware cannot display them after rollback. The next diagnostic build can read the prior trial. Builds without this feature cannot record evidence retroactively.
+
 ## Maintainer release checks
 
 ### Automated checks

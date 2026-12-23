@@ -1,5 +1,6 @@
 #include "network_internal.h"
 #include "health.h"
+#include "startup.h"
 #include "web.h"
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -110,6 +111,7 @@ esp_err_t network_start(void)
     network_lock = xSemaphoreCreateMutex();
     if (!network_lock) return ESP_ERR_NO_MEM;
     network_storage = settings_load(&network_saved);
+    startup_begin(network_storage);
     if (network_storage) snprintf(network_state.error, sizeof(network_state.error), "Storage: %s. Settings are read-only.", esp_err_to_name(network_storage));
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());

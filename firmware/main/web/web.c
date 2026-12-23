@@ -1,5 +1,6 @@
 #include "ota.h"
 #include "health.h"
+#include "startup.h"
 #include "history.h"
 #include "esp_timer.h"
 #include "acquisition.h"
@@ -56,7 +57,14 @@ static esp_err_t json(httpd_req_t *req, cJSON *doc)
 // Return the complete receiver snapshot.
 static esp_err_t info(httpd_req_t *req)
 {
+    startup_note(INFO_REQUEST, 0, NULL);
     return json(req, diagnostics());
+}
+
+// Keep startup evidence accessible even if the normal status request stalls on network state.
+static esp_err_t startup_info(httpd_req_t *req)
+{
+    return json(req, startup_report());
 }
 
 #if CONFIG_ESP_HOSTED_ENABLED
@@ -329,6 +337,7 @@ void web_start(void)
     // Only known endpoints can change state.
     const httpd_uri_t routes[] = {
         {"/api/info", HTTP_GET, info, NULL},
+        {"/api/startup", HTTP_GET, startup_info, NULL},
 #if CONFIG_ESP_HOSTED_ENABLED
         {"/api/wifi/scan", HTTP_GET, scan, NULL},
 #endif
@@ -354,4 +363,5 @@ void web_start(void)
     for (size_t i = 0; i < sizeof(routes)/sizeof(*routes); i++)
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));
     probe_server = server;
+    startup_note(WEB_STARTED, 0, NULL);
 }

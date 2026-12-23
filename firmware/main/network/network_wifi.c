@@ -2,6 +2,7 @@
 #include "network_internal.h"
 #include "esp_hosted.h"
 #include "ota.h"
+#include "startup.h"
 #include <stdlib.h>
 #include "esp_mac.h"
 #include "esp_timer.h"
@@ -52,14 +53,26 @@ static void event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE)
         scan_result = data && !((wifi_event_sta_scan_done_t *)data)->status ? 1 : -1;
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) associated = true;
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) startup_note(START_STA, 0, NULL);
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) startup_note(STOP_STA, 0, NULL);
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        associated = true;
+        // Capture the AP before DHCP or verification can fail.
+        const wifi_event_sta_connected_t *link = data;
+        if (link) startup_note(ASSOCIATED, link->channel, link->bssid);
+    }
     if (base == WIFI_EVENT && (id == WIFI_EVENT_STA_DISCONNECTED || id == WIFI_EVENT_STA_STOP))
         associated = false;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         network_disconnect_reason = data ? ((wifi_event_sta_disconnected_t *)data)->reason : 0;
         network_disconnects++;
     }
-    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) network_lease_acquired();
+    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        network_lease_acquired();
+        // Record delivery to the host independently of lease validation.
+        const ip_event_got_ip_t *ip = data;
+        if (ip) startup_note(GOT_ADDRESS, ip->ip_info.ip.addr, NULL);
+    }
     if ((base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) ||
         (base == WIFI_EVENT && (id == WIFI_EVENT_STA_DISCONNECTED || id == WIFI_EVENT_STA_STOP)))
         network_lease_lost();
@@ -78,6 +91,15 @@ static esp_err_t setup_ap(void)
         network_state.ap = true;
         if (!pd_net_dns_start(ap)) ESP_LOGW("net", "Use http://192.168.254.1 for setup");
     }
+    return err;
+}
+
+// Capture the Hosted return code without changing the normal retry schedule.
+static esp_err_t join_station(void)
+{
+    // A successful request does not imply a station event or an address.
+    const esp_err_t err = esp_wifi_connect();
+    startup_note(JOIN_REQUEST, err, NULL);
     return err;
 }
 
@@ -110,7 +132,7 @@ static esp_err_t connect_to(const settings_t *cfg)
 #if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
     if (!err) err = esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
 #endif
-    if (!err && *cfg->wifi_ssid) err = esp_wifi_connect();
+    if (!err && *cfg->wifi_ssid) err = join_station();
     started = offline = esp_timer_get_time();
     retry_at = started + 1000000;
     backoff = 1;
@@ -127,9 +149,18 @@ static bool refresh(void)
     // Sample the generation so a racing loss cannot publish an old address.
     const unsigned token = network_generation;
     network_state.link = associated;
-    if (!network_leased || esp_netif_get_ip_info(sta, &address) || !address.ip.addr ||
-        esp_wifi_sta_get_ap_info(&link) || strcmp((char *)link.ssid, network_state.ssid) ||
-        network_generation != token) {
+    // Keep the original short-circuit order so diagnostics issue no additional RPCs.
+    esp_err_t err = ESP_OK;
+    // Distinguish a missing DHCP event from a rejected lease.
+    startup_check_t check = LEASE_OK;
+    if (!network_leased) check = WAIT_LEASE;
+    else if ((err = esp_netif_get_ip_info(sta, &address))) check = READ_ADDRESS;
+    else if (!address.ip.addr) check = NO_ADDRESS;
+    else if ((err = esp_wifi_sta_get_ap_info(&link))) check = READ_AP;
+    else if (strcmp((char *)link.ssid, network_state.ssid)) check = WRONG_SSID;
+    else if (network_generation != token) check = LEASE_CHANGED;
+    startup_check(check, err);
+    if (check != LEASE_OK) {
         network_state.channel = 0;
         network_state.ip[0] = 0;
         return false;
@@ -320,7 +351,7 @@ void network_backend_tick(int64_t now)
             retry_at = network_state.roaming ? now : now + 1000000;
         }
         if (now >= retry_at) {
-            esp_wifi_connect();
+            join_station();
             retry_at = now + backoff * 1000000LL;
             backoff = backoff < 16 ? backoff * 2 : 30;
         }
