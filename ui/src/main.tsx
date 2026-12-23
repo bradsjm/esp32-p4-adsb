@@ -8,7 +8,9 @@ import {History,SignalHistory,Storage} from './components/History';
 import {FirmwareUpdate,Restart,operation} from './components/FirmwareUpdate';
 import {LiveTrend} from './components/LiveTrend';
 import {SignalPath,STALE,State,ago,currentFault,stages,summarize,symbols} from './components/SignalPath';
-import {BandForm} from './components/WifiBand';
+import {SavedWifi} from './components/WifiPicker';
+import {EthernetAddress} from './components/EthernetAddress';
+import {BandForm,SavedBand} from './components/WifiBand';
 import {OutputNow,WifiLink} from './components/LinkHealth';
 import {Monitoring} from './components/Monitoring';
 import {Icon} from './components/Icon';
@@ -101,6 +103,14 @@ function Ethernet({reading,now,stale,children}:{reading:Reading;now:number;stale
     <details><summary>Device name</summary>{children}</details></section>;
 }
 
+// Offer direct edits only when the station cannot be running.
+function WifiSettings({info,locked}:{info:Info;locked:boolean}){
+  return <section><h2>Wi-Fi settings</h2>
+    {info.ethernet&&<p>Disconnect Ethernet and restart to use Wi-Fi.</p>}
+    <SavedWifi info={info} locked={locked}/>
+    {info.wifi_band&&<SavedBand band={info.wifi_band} locked={locked}/>}
+  </section>;
+}
 // Preserve setting drafts across routes. Remount them on device reboot or setup.
 function Dashboard({live,shown,stale}:{live:Info;shown:Reading;stale:boolean}){
   // Freeze displayed readings only. Always enforce current firmware locks.
@@ -124,13 +134,18 @@ function Dashboard({live,shown,stale}:{live:Info;shown:Reading;stale:boolean}){
       <div>{d.beast&&<><OutputNow reading={shown} now={now} stale={stale}/><Beast feed={d.beast} locked={locked||stale}/></>}
         <Monitoring info={live} locked={locked||stale}/></div>
       {d.transport==='ethernet'
-        ?<Ethernet reading={shown} now={now} stale={stale}>
-          <EthernetIdentity info={live} locked={locked||!!frozen.value}/></Ethernet>
+        ?<div><Ethernet reading={shown} now={now} stale={stale}>
+          <EthernetIdentity info={live} locked={locked||stale}/></Ethernet>
+          {live.ethernet&&<EthernetAddress info={live} locked={locked||stale}/>}
+          {live.coprocessor_target&&<WifiSettings info={live} locked={locked||stale}/>}
+        </div>
         :<div><WifiLink reading={shown} now={now} stale={stale}/>
           <section><h2>Wi-Fi settings</h2>
           <BandForm info={live} actual={stale||!d.ip?null:d.band} locked={locked||stale||!!live.roaming?.active}/>
           <details><summary>Wi-Fi and device name</summary><p>Changing either name reconnects Wi-Fi.</p>
-            <SetupWizard info={live} finish={home} paused={!!frozen.value}/></details></section></div>}</div></div>
+            <SetupWizard info={live} finish={home} paused={locked||stale}/></details></section>
+          {live.ethernet&&<EthernetAddress info={live} locked={locked||stale}/>}
+        </div>}</div></div>
     {current==='Network'&&d.transport==='wifi'&&d.history&&<SignalHistory log={d.history}/>}
     {current==='Diagnostics'&&<Diagnostics d={d} live={live} stale={stale}/>}
     {current==='Firmware'&&<FirmwareUpdate info={live}/>}
@@ -146,12 +161,16 @@ function App(){
   const current=device.value;
   if(!current)return <main aria-live="polite">{offline.value?'No response. Retrying…':'Connecting…'}</main>;
   // Setup is also required after a network change moves the browser to a new origin.
-  const d=current.info,setup=!d.configured||!!d.stage;
+  const d=current.info,manual=d.transport==='wifi'&&d.setup_override;
+  // An unconfigured Wi-Fi station does not prevent a wired first boot.
+  const setup=d.transport==='wifi'&&(manual||!d.configured||!!d.stage);
   if(frozen.value&&(setup||frozen.value.info.boot_id!==d.boot_id))frozen.value=null;
   // Pause the snapshot, its age and its trend together.
   const shown=frozen.value??current,now=clock.value,paused=!!frozen.value;
   // A long operation suspends polling without a connection error, so also check the age.
   const stale=paused||offline.value||now-shown.receivedAt>STALE;
+  // Direct setup forms obey the same write locks as the dashboard.
+  const locked=stale||d.trial||d.health?.state==='recovery'||!!d.stage;
   // A finished or failed operation no longer describes the receiver.
   const op=operation.value?.error===null?operation.value:null;
   // Judge the receiver from the live reading and describe measurements from the shown reading.
@@ -173,7 +192,15 @@ function App(){
       {d.trial&&<p role="status">Trial firmware. Keep the upload page open until it confirms the update.</p>}
       {paused&&<p role="status">Resume readings to edit settings.</p>}
       {problem&&(paused||problem.stage===undefined||!(view.value==='Overview'||view.value==='Network'&&problem.stage>1))&&<a class="warning" href={'#/'+problem.to}>{problem.help}</a>}
-      {setup?<SetupWizard info={d} finish={d.wifi_band_pending?network:home}/>:<Dashboard key={d.boot_id} live={d} shown={shown} stale={stale}/>}
+      {manual?<div key={d.boot_id}>
+        <p>Restart to leave this hotspot and use the saved settings.</p>
+        <WifiSettings info={d} locked={locked}/>
+        {d.ethernet&&<EthernetAddress info={d} locked={locked}/>}
+        <Restart info={d}/>
+      </div>:setup?<>
+        <SetupWizard info={d} paused={stale} finish={d.wifi_band_pending?network:home}/>
+        {!d.stage&&d.ethernet&&<EthernetAddress info={d} locked={locked}/>}
+      </>:<Dashboard key={d.boot_id} live={d} shown={shown} stale={stale}/>}
     </main></>;
 }
 render(<App/>,document.getElementById('app')!);

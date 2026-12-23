@@ -1,5 +1,6 @@
 import {useState} from 'preact/hooks';
-import {api,type WifiBand} from '../api';
+import {api,notice,saveSettings,type Info,type WifiBand} from '../api';
+import {useSettings} from './Settings';
 
 // Panda scan rows with a manual SSID fallback for hidden networks.
 type Network={ssid:string; channel:number; rssi:number; secure:boolean};
@@ -47,7 +48,34 @@ export function WifiPicker({initial,mode}:{initial:string;mode?:WifiBand}){
     {status&&<p role="status">{status}</p>}
     {nets.map(n=><button type="button" class="row" onClick={()=>setSsid(n.ssid)}><span>{n.ssid}{!n.secure&&<small>Open network</small>}</span><WifiSignal rssi={n.rssi} channel={n.channel}/></button>)}
     <p>Selecting a network saves its name. {rule(mode)}</p>
-    <label>Wi-Fi network<input required name="ssid" maxLength={32} value={ssid} onInput={e=>setSsid(e.currentTarget.value)}/></label>
-    <label>Wi-Fi password<input name="password" type="password" minLength={8} maxLength={63} autoComplete="off"/></label>
+    <Credentials ssid={ssid} setSsid={setSsid}/>
     <p>Leave the password blank for an open network.</p></>;
+}
+// Share the two inputs without including a secret in a draft or polling snapshot.
+function Credentials({ssid,setSsid,open,edited,dirty}:{dirty?:boolean;ssid:string;setSsid:(s:string)=>void;open?:boolean;edited?:(set:boolean)=>void}){
+  return <><label>Wi-Fi network<input required name="ssid" maxLength={32} value={ssid} onInput={e=>setSsid(e.currentTarget.value)}/></label>
+    {!open&&<label>Wi-Fi password<input name="password" type="password" required={open===false} minLength={8} maxLength={63} autoComplete="off"
+      ref={input=>{if(input&&dirty===false)input.value=''}} onInput={e=>edited?.(!!e.currentTarget.value)}/></label>}</>;
+}
+// Save an untested network without waking the station or reconnecting the browser.
+export function SavedWifi({info,locked}:{info:Info;locked:boolean}){
+  // A same-name credential edit must still enable Save.
+  const form=useSettings({ssid:info.ssid,open:false,edited:false},true,locked);
+  // Discard and readback replace the draft with a clean record.
+  const v=form.value;
+  return <form onSubmit={e=>{
+    e.preventDefault();
+    // A protected save always needs a new password, including a same-name edit.
+    const password=v.open?'':new FormData(e.currentTarget).get('password');
+    if(!v.open&&!password)return;
+    void form.save(async()=>{
+      await saveSettings('/api/settings',{ssid:v.ssid,password},d=>d.ssid===v.ssid,false);
+      notice.value='Wi-Fi settings saved. Connection not tested.';
+    });
+  }}><fieldset disabled={form.disabled}>
+    <p>The receiver tests the connection only when it starts on Wi-Fi.</p>
+    <Credentials ssid={v.ssid} setSsid={ssid=>form.edit({...v,ssid})} open={v.open} dirty={v.edited} edited={edited=>form.edit({...v,edited})}/>
+    <label class="option">Open network<input type="checkbox" checked={v.open} onChange={e=>form.edit({...v,open:e.currentTarget.checked,edited:false})}/></label>
+    {form.actions}
+  </fieldset></form>;
 }

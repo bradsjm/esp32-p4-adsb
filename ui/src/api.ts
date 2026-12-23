@@ -106,6 +106,15 @@ export interface Info {
   };
   name:string; hostname:string; saved_hostname:string; ssid:string; hotspot:string; ap:boolean;
   transport:'wifi'|'ethernet'; link:boolean;
+  // Temporary BOOT selection expires on restart.
+  setup_override?:boolean;
+  // Ethernet-capable builds report saved settings even on Wi-Fi.
+  ethernet?:{
+    // Empty addresses represent DHCP or an omitted router.
+    dhcp:boolean; ip:string; netmask:string; gateway:string;
+    // Separate the current address mode from next-boot changes and warnings.
+    pending:boolean; active_fixed:boolean; error:string|null;
+  };
   configured:boolean; stage:number; ip:string|null; error:string|null;
   coprocessor_target:string|null; coprocessor_version:string|null;
   // Only dual-band builds advertise the saved mode and any pending change.

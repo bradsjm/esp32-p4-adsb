@@ -1,5 +1,6 @@
 import {useLayoutEffect,useRef,useState} from 'preact/hooks';
-import {busy,offline,stageBand,type Info,type WifiBand} from '../api';
+import {useSettings} from './Settings';
+import {busy,offline,saveSettings,stageBand,type Info,type WifiBand} from '../api';
 import {Rows} from './Receiver';
 import {WifiSignal} from './WifiPicker';
 
@@ -10,6 +11,20 @@ function hint(band:WifiBand,hotspot:string){
   return band==='auto'?'Uses 5 GHz unless 2.4 GHz is more than 10 dB stronger.':
     band==='prefer_5'||band==='prefer_24'?'Tries the preferred band for 15 seconds, then either band.':
     'If this band is unavailable, the receiver stays offline and opens the '+hotspot+' hotspot.';
+}
+// Use the same choices on active and inactive stations.
+const choices=Object.entries(bands).map(([mode,name])=><option key={mode} value={mode}>{name}</option>);
+// Save a future band policy independently of any credentials.
+export function SavedBand({band,locked}:{band:WifiBand;locked:boolean}){
+  // No live band or pending proposal participates in this draft.
+  const form=useSettings(band,true,locked);
+  return <form onSubmit={e=>{
+    e.preventDefault();
+    void form.save(()=>saveSettings('/api/settings',{wifi_band:form.value},d=>d.wifi_band===form.value,false));
+  }}><fieldset disabled={form.disabled}>
+    <label>Wi-Fi band<select value={form.value} onChange={e=>form.edit(e.currentTarget.value as WifiBand)}>{choices}</select></label>
+    {form.actions}
+  </fieldset></form>;
 }
 // Change only the band. The receiver reuses the saved network and password.
 export function BandForm({info,actual,locked}:{info:Info;actual:Info['band'];locked:boolean}){
@@ -34,7 +49,7 @@ export function BandForm({info,actual,locked}:{info:Info;actual:Info['band'];loc
     try{await stageBand(band)}finally{setSending(false)}
   }}><fieldset disabled={locked||busy.value||offline.value}>
     <label>Wi-Fi band<select ref={select} name="wifi_band" value={band} aria-describedby="band-hint" onChange={e=>setDraft(e.currentTarget.value as WifiBand)}>
-      {Object.entries(bands).map(([mode,name])=><option key={mode} value={mode}>{name}</option>)}</select></label>
+      {choices}</select></label>
     <p id="band-hint">{hint(band,info.hotspot)}{fallback&&' Fallback in use: '+actual+'.'}</p>
     {changed&&<><p class="reconnect">Reconnecting can close this page. From {info.ssid}, open <a href={'http://'+info.hostname+'.local/'}>{info.hostname}.local</a> and confirm within three minutes, or the receiver restores the saved band.</p>
       <footer class="save"><button class="primary">{sending?'Reconnecting…':'Reconnect Wi-Fi'}</button>

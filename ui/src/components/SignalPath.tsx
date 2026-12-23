@@ -64,7 +64,7 @@ function networkStage(d:Info):Stage{
   // Ethernet has no network name.
   const wired=d.transport==='ethernet',base={name:wired?'Ethernet':'Wi-Fi',to:'network',icon:wifi};
   if(d.ip)return {...base,state:'Connected',tone:'ok',detail:wired?d.ip:[d.ssid,d.rssi===null?null:d.rssi+' dBm',d.band].filter(Boolean).join(', ')};
-  if(d.link)return {...base,state:'Waiting for address',tone:'warn',detail:wired?null:d.ssid,help:'Messages are not forwarded. Check the DHCP server.'};
+  if(d.link)return {...base,state:'Waiting for address',tone:'warn',detail:wired?null:d.ssid,help:wired&&d.ethernet?.active_fixed?'Messages are not forwarded. Check the fixed Ethernet address.':'Messages are not forwarded. Check the DHCP server.'};
   return {...base,state:wired?'No cable':'Not connected',tone:'warn',detail:wired?null:d.ssid,
     help:wired?'Messages are not forwarded. Check the network cable.':'Messages are not forwarded. Check the Wi-Fi network and signal.'};
 }

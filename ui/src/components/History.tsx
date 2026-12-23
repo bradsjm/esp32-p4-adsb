@@ -247,7 +247,7 @@ export function SignalHistory({log}:{log:NonNullable<Info['history']>}){
       <div class="chart"><div class="axis"><small>{TOP}</small><small>{BOTTOM}</small></div>
         <svg class="line" viewBox="0 0 720 100" preserveAspectRatio="none" role="img" aria-label="Wi-Fi signal in dBm at the end of each interval, oldest first">
           <path class="limit" d={'M0 '+100*(TOP-WEAK)/(TOP-BOTTOM)+'H720'}/><path d={trace(signal.map(n=>n===null?null:Math.min(TOP,Math.max(BOTTOM,n))),BOTTOM,TOP,100)}/></svg>
-        <div class="marks">{marks(shown.first,[['No reading',rows.map(r=>!r)],['Network offline',rows.map(r=>!!r&&!r.wifi)],['Wi-Fi disconnects',rows.map(r=>!!r?.wifi_disconnects)]])}
+        <div class="marks">{marks(shown.first,[['No reading',rows.map(r=>!r)],['Network offline',rows.map(r=>!!r&&!r.wifi)],['Link disconnects',rows.map(r=>!!r?.wifi_disconnects)]])}
           <div class="pair ends"><small>{end(shown,0)}</small><small>{end(shown,rows.length-1)}</small></div></div></div></>)}
   </section>;
 }

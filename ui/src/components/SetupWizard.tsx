@@ -24,7 +24,6 @@ export function SetupWizard({info,finish,paused}:{info:Info;finish:()=>void;paus
   if(info.stage)return <section><h2>Finish setup</h2><p>{info.ssid} · {info.ip||'Waiting for an address…'}</p>
     <p>Confirm within three minutes to keep these settings.</p>
     <button class="primary" disabled={!info.ip||busy.value} onClick={confirm}>Confirm network</button></section>;
-  if(info.transport==='ethernet')return <EthernetIdentity info={info} locked={!!paused||info.trial}/>;
   return <form onSubmit={async e=>{
     e.preventDefault();
     if(!joining){setWifi(true);return}
