@@ -2,6 +2,10 @@
 #include "network.h"
 #include "esp_wifi.h"
 
+// Read the independent band setting without initializing the radio.
+void network_wifi_load_band(void);
+// Store credentials or a band for the next Wi-Fi boot without a station restart.
+esp_err_t network_save_wifi(const settings_t *credentials, const char *band, const char *local, unsigned generation);
 // Stage changes, confirm them over the station, or reject conflicts.
 esp_err_t network_stage(const settings_t *cfg, uint32_t *id);
 // Stage a band-only policy change using the saved credentials.

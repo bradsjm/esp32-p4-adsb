@@ -123,7 +123,7 @@ static void apply_band_mode(int policy, bool either)
 }
 
 // Load the optional band key. Invalid or missing policy falls back to automatic.
-static void load_band_policy(void)
+void network_wifi_load_band(void)
 {
     network_state.wifi_band_pending = NULL;
 #if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
@@ -183,7 +183,7 @@ static esp_err_t setup_ap(void)
     if (network_state.ap) return ESP_OK;
 #if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
     // An exclusive 5 GHz station cannot host the 2.4 GHz setup AP. Abort any pending join and restore AUTO first.
-    const bool relax = active_band() == BAND_ONLY_5;
+    const bool relax = !network_state.setup_override && active_band() == BAND_ONLY_5;
     if (relax) {
         esp_wifi_disconnect();
         apply_band_mode(BAND_AUTO, true);
@@ -191,9 +191,10 @@ static esp_err_t setup_ap(void)
 #endif
     // Request channel 1. APSTA may follow the station to another channel.
     hotspot.ap.channel = 1;
-    // Setup and fallback both enter APSTA after automatic band selection.
-    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
+    // Physical setup starts only the hotspot. Normal fallback shares the running station.
+    esp_err_t err = esp_wifi_set_mode(network_state.setup_override ? WIFI_MODE_AP : WIFI_MODE_APSTA);
     if (!err) err = esp_wifi_set_config(WIFI_IF_AP, &hotspot);
+    if (!err && network_state.setup_override) err = esp_wifi_start();
     if (!err) {
         network_state.ap = true;
         if (!pd_net_dns_start(ap)) ESP_LOGW("net", "Use http://192.168.254.1 for setup");
@@ -683,6 +684,48 @@ esp_err_t network_confirm(uint32_t id, const char *local)
     return err;
 }
 
+// Save one inactive station setting without replacing the active interface identity.
+esp_err_t network_save_wifi(const settings_t *credentials, const char *band, const char *local, unsigned generation)
+{
+    if (network_storage) return ESP_FAIL;
+    xSemaphoreTake(network_lock, portMAX_DELAY);
+    // Only Ethernet and physical setup permit an untested save.
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if ((!strcmp(network_state.transport, "ethernet") || network_state.setup_override) && network_can_save(local, generation)) {
+        err = ESP_ERR_INVALID_ARG;
+        if (credentials && *credentials->wifi_ssid) {
+            // Retain both names, including a hostname saved for the next boot.
+            settings_t cfg = network_saved;
+            memcpy(cfg.wifi_ssid, credentials->wifi_ssid, sizeof(cfg.wifi_ssid));
+            memcpy(cfg.wifi_password, credentials->wifi_password, sizeof(cfg.wifi_password));
+            if (settings_valid(&cfg)) {
+                err = settings_save(&cfg) ? ESP_FAIL : ESP_OK;
+                if (!err) {
+                    network_saved = cfg;
+                    strcpy(network_state.ssid, cfg.wifi_ssid);
+                    network_state.configured = true;
+                }
+            }
+        } else if (band) {
+#if CONFIG_SLAVE_SOC_WIFI_SUPPORT_5G
+            // The band has its own transaction and never needs a password.
+            const int index = band_index(band);
+            if (index >= 0) {
+                err = settings_save_band(band) ? ESP_FAIL : ESP_OK;
+                if (!err) {
+                    saved_band = index;
+                    network_state.wifi_band = band_names[index];
+                }
+            }
+#else
+            err = ESP_ERR_NOT_SUPPORTED;
+#endif
+        }
+    }
+    xSemaphoreGive(network_lock);
+    return err;
+}
+
 // Keep scans and radio changes mutually exclusive.
 esp_err_t network_scan(wifi_ap_record_t *records, uint16_t *count)
 {
@@ -749,17 +792,16 @@ esp_err_t network_wifi_start(void)
     strcpy((char *)hotspot.ap.ssid, network_state.hotspot);
     if (!*network_saved.hostname) snprintf(network_saved.hostname, sizeof(network_saved.hostname), "adsb-p4-%02x%02x", mac[4], mac[5]);
     strcpy(network_state.transport, "wifi");
-#ifdef CONFIG_ESP_HOSTED_IDF_SLAVE_TARGET
-    strcpy(network_state.coprocessor_target, CONFIG_ESP_HOSTED_IDF_SLAVE_TARGET);
-#endif
     // Report the peer version, not the build dependency version.
     esp_hosted_coprocessor_fwver_t ver;
     if (!esp_hosted_get_coprocessor_fwversion(&ver))
         snprintf(network_state.c5, sizeof(network_state.c5), "%lu.%lu.%lu", (unsigned long)ver.major1, (unsigned long)ver.minor1, (unsigned long)ver.patch1);
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, event, NULL));
-    // Load the separate band key before starting the station; failures use automatic.
-    load_band_policy();
+    if (network_state.setup_override) {
+        network_identify(&network_saved);
+        return setup_ap();
+    }
     // Configure the saved profile before the only station start on this boot.
     ESP_ERROR_CHECK(connect_to(&network_saved, false, false));
     if (!network_state.configured) ESP_ERROR_CHECK(setup_ap());

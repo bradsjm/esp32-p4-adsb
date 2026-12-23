@@ -27,6 +27,8 @@ extern atomic_uint network_disconnects, network_disconnect_reason;
 void network_lease_acquired(void);
 // Record link or address loss. Advances the generation and revokes tokens.
 void network_lease_lost(void);
+// Check the receiving interface while holding the manager lock.
+bool network_can_save(const char *local, unsigned generation);
 // Copy an identity into the snapshot. Caller must hold network_lock.
 void network_identify(const settings_t *cfg);
 #if ADSB_HAS_ETH

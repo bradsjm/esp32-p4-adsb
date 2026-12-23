@@ -12,7 +12,8 @@
 #include "settings.h"
 #if CONFIG_ESP_HOSTED_ENABLED
 #include "network_wifi.h"
-#else
+#endif
+#if ADSB_HAS_ETH
 #include "network_eth.h"
 #endif
 #include "lwip/sockets.h"
@@ -81,6 +82,9 @@ static esp_err_t startup_info(httpd_req_t *req)
 static esp_err_t scan(httpd_req_t *req)
 {
     if (boot_locked()) return reject(req, 409, "Wait for the firmware update.");
+    // Never touch an inactive station or the button-triggered setup AP.
+    const network_t net = network_status();
+    if (strcmp(net.transport, "wifi") || net.setup_override) return reject(req, 409, "Scanning is unavailable in this mode.");
     // Bound the result buffer independently of the radio's scan count.
     uint16_t count = 24;
     // Keep scan records off the HTTP task stack.
@@ -272,10 +276,84 @@ static esp_err_t metrics_get(httpd_req_t *req)
     return metrics_send(req, &net);
 }
 
+#if ADSB_HAS_ETH
+// Parse only canonical dotted IPv4, including a blank optional gateway.
+static bool ipv4_field(cJSON *doc, const char *key, uint32_t *out, bool optional)
+{
+    // Round-trip the input so abbreviated and zero-padded forms cannot pass.
+    const char *s = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(doc, key));
+    if (!s) return false;
+    if (!*s) return optional;
+    // Allow an omitted route only through the explicit empty string.
+    char canonical[16];
+    return inet_pton(AF_INET, s, out) == 1 && *out && inet_ntop(AF_INET, out, canonical, sizeof(canonical)) &&
+        !strcmp(s, canonical);
+}
+
+// Require either the DHCP flag alone or one complete fixed-address record.
+static esp_err_t ethernet_settings(cJSON *doc, const char *local, unsigned generation)
+{
+    // Reject missing or non-boolean flags before selecting the shape.
+    const cJSON *dhcp = cJSON_GetObjectItemCaseSensitive(doc, "dhcp");
+    if (!cJSON_IsObject(doc) || !cJSON_IsBool(dhcp)) return ESP_ERR_INVALID_ARG;
+    // A DHCP request clears the whole tuple.
+    ethernet_ipv4_t value = {0};
+    if (cJSON_IsTrue(dhcp)) {
+        if (cJSON_GetArraySize(doc) != 1) return ESP_ERR_INVALID_ARG;
+    } else if (cJSON_GetArraySize(doc) != 4 || !ipv4_field(doc, "ip", &value.ip, false) ||
+               !ipv4_field(doc, "netmask", &value.netmask, false) || !ipv4_field(doc, "gateway", &value.gateway, true)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return network_save_ethernet(value, local, generation);
+}
+#endif
+
+// Dispatch exactly one network request. Only station proposals produce a stage ID.
+static esp_err_t network_settings(cJSON *doc, const char *local, unsigned generation, uint32_t *id)
+{
+    if (!cJSON_IsObject(doc)) return ESP_ERR_INVALID_ARG;
+    // Exact arity and named fields exclude duplicate and mixed proposals.
+    const int count = cJSON_GetArraySize(doc);
+    // Use the selected medium, not the presence of a compiled radio.
+    const network_t net = network_status();
+    // Clear any password bytes beyond the explicit new value.
+    settings_t cfg = {.version = SETTINGS_VERSION};
+#if ADSB_HAS_ETH
+    // Address edits are independent of active station credentials.
+    cJSON *ethernet = cJSON_GetObjectItemCaseSensitive(doc, "ethernet");
+    if (ethernet) return count == 1 ? ethernet_settings(ethernet, local, generation) : ESP_ERR_INVALID_ARG;
+    if (!strcmp(net.transport, "ethernet") && count == 2 && field(doc, "name", cfg.device_name, sizeof(cfg.device_name)) &&
+        field(doc, "hostname", cfg.hostname, sizeof(cfg.hostname)))
+        return network_save_identity(cfg.device_name, cfg.hostname, local, generation);
+#endif
+#if CONFIG_ESP_HOSTED_ENABLED
+    // A manual hotspot has no running station to reconnect.
+    const bool direct = net.setup_override || !strcmp(net.transport, "ethernet");
+    // A band edit is a separate operation even if the SSID is unchanged.
+    const char *band = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(doc, "wifi_band"));
+    if (count == 1 && band)
+        return direct ? network_save_wifi(NULL, band, local, generation) : network_stage_band(band, id);
+    // Require confirmation from the station address and reject fractional identifiers.
+    const cJSON *confirm = cJSON_GetObjectItemCaseSensitive(doc, "confirm");
+    if (!direct && count == 1 && cJSON_IsNumber(confirm) && confirm->valuedouble > 0 &&
+        confirm->valuedouble <= UINT32_MAX && confirm->valuedouble == (uint32_t)confirm->valuedouble)
+        return network_confirm((uint32_t)confirm->valuedouble, local);
+    if (count == (direct ? 2 : 4) && field(doc, "ssid", cfg.wifi_ssid, sizeof(cfg.wifi_ssid)) &&
+        field(doc, "password", cfg.wifi_password, sizeof(cfg.wifi_password))) {
+        if (direct) return network_save_wifi(&cfg, NULL, local, generation);
+        if (field(doc, "name", cfg.device_name, sizeof(cfg.device_name)) &&
+            field(doc, "hostname", cfg.hostname, sizeof(cfg.hostname))) return network_stage(&cfg, id);
+    }
+#endif
+    return ESP_ERR_INVALID_ARG;
+}
+
 // Read one bounded proposal for the requested settings group.
 static esp_err_t settings(httpd_req_t *req)
 {
     if (boot_locked()) return reject(req, 409, "Wait for the firmware update.");
+    // Detect lease changes while receiving a direct save, even if the IP is reused.
+    const unsigned generation = network_lease();
     // Bound the complete JSON document including escape sequences.
     char body[1280];
     if (!req->content_len || req->content_len >= sizeof(body)) return reject(req, 400, "Invalid settings length.");
@@ -316,88 +394,29 @@ static esp_err_t settings(httpd_req_t *req)
         cJSON_Delete(doc);
         return result;
     }
-#if !CONFIG_ESP_HOSTED_ENABLED
-    // Ethernet identity saves in one request. No staged transport change exists.
-    char identity_ip[16];
-    local_address(req, identity_ip);
-    // Bounded identity fields. Credentials and extra keys are rejected below.
-    char identity_name[32] = {0}, identity_host[32] = {0};
-    bool identity_shape = cJSON_GetArraySize(doc) == 2 &&
-        field(doc, "name", identity_name, sizeof(identity_name)) &&
-        field(doc, "hostname", identity_host, sizeof(identity_host));
-    esp_err_t identity_err = identity_shape ? network_save_identity(identity_name, identity_host, identity_ip) : ESP_ERR_INVALID_ARG;
-    cJSON_Delete(doc);
-    if (identity_err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Reconnect over the current Ethernet address and try again.");
-    if (identity_err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Check the device name and hostname.");
-    if (identity_err) return reject(req, 500, "Cannot save settings to flash.");
-    cJSON *identity_reply = cJSON_CreateObject();
-    cJSON_AddNumberToObject(identity_reply, "stage", 0);
-    return json(req, identity_reply);
-#endif
-#if CONFIG_ESP_HOSTED_ENABLED
-    // A band-only stage accepts no credential or identity fields.
-    const cJSON *band = cJSON_GetObjectItemCaseSensitive(doc, "wifi_band");
-    if (band) {
-        // Require one string field so saved credentials are reused without mixing.
-        const char *band_name = cJSON_IsObject(doc) && cJSON_GetArraySize(doc) == 1 && cJSON_IsString(band)
-            ? cJSON_GetStringValue(band) : NULL;
-        if (!band_name) {
-            cJSON_Delete(doc);
-            return reject(req, 400, "Send only the Wi-Fi band setting.");
-        }
-        // Stage while the request document still owns the band string.
-        uint32_t band_id = 0;
-        esp_err_t band_err = network_stage_band(band_name, &band_id);
-        cJSON_Delete(doc);
-        if (band_err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Check the pending network and reconnect.");
-        if (band_err == ESP_ERR_NOT_SUPPORTED) return reject(req, 400, "Band selection requires a dual-band radio.");
-        if (band_err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Select a supported Wi-Fi band.");
-        if (band_err) return reject(req, 500, "Cannot save settings to flash.");
-        // Reply before the station restarts for the proposal.
-        cJSON *band_reply = cJSON_CreateObject();
-        if (band_reply && cJSON_AddNumberToObject(band_reply, "stage", band_id)) {
-            band_err = json(req, band_reply);
-        } else {
-            cJSON_Delete(band_reply);
-            band_err = reject(req, 500, "Not enough memory for the response.");
-        }
-        // Arm rollback even if the response could not be sent.
-        network_join();
-        return band_err;
-    }
-    // A numeric stage identifies a confirmation, not a new configuration.
-    cJSON *confirm = cJSON_GetObjectItemCaseSensitive(doc, "confirm");
-    // Status and identifier for a proposal or a completed save.
-    esp_err_t err = ESP_ERR_INVALID_ARG;
-    // A successful confirmation clears the active identifier.
+    // Resolve the receiving address before any write or deferred join.
+    char local[16];
+    local_address(req, local);
+    // Direct commits and confirmations have no pending stage.
     uint32_t id = 0;
-    if (confirm) {
-        // Verify the browser arrived over the new station connection.
-        char ip[16];
-        local_address(req, ip);
-        if (cJSON_IsNumber(confirm) && confirm->valuedouble > 0 && confirm->valuedouble <= UINT32_MAX &&
-            confirm->valuedouble == (uint32_t)confirm->valuedouble)
-            err = network_confirm((uint32_t)confirm->valuedouble, ip);
-    } else {
-        // Never carry an old password into a new network implicitly.
-        settings_t cfg = {.version = SETTINGS_VERSION};
-        if (field(doc, "name", cfg.device_name, sizeof(cfg.device_name)) &&
-            field(doc, "hostname", cfg.hostname, sizeof(cfg.hostname)) &&
-            field(doc, "ssid", cfg.wifi_ssid, sizeof(cfg.wifi_ssid)) &&
-            field(doc, "password", cfg.wifi_password, sizeof(cfg.wifi_password)))
-            err = network_stage(&cfg, &id);
-    }
+    // Consume borrowed fields before freeing the request.
+    esp_err_t err = network_settings(doc, local, generation, &id);
     cJSON_Delete(doc);
     if (err == ESP_ERR_INVALID_STATE) return reject(req, 409, "Check the pending network and reconnect.");
-    if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Check the device name, hostname, SSID and password length.");
+    if (err == ESP_ERR_NOT_SUPPORTED) return reject(req, 400, "Band selection requires a dual-band radio.");
+    if (err == ESP_ERR_INVALID_ARG) return reject(req, 400, "Check the network settings and try again.");
     if (err) return reject(req, 500, "Cannot save settings to flash.");
-    // Respond before interrupting the hotspot, even on a socket error.
+    // Arm the station transition even if the reply cannot be sent.
     cJSON *reply = cJSON_CreateObject();
-    cJSON_AddNumberToObject(reply, "stage", id);
-    err = json(req, reply);
+    if (reply && cJSON_AddNumberToObject(reply, "stage", id)) err = json(req, reply);
+    else {
+        cJSON_Delete(reply);
+        err = reject(req, 500, "Not enough memory for the response.");
+    }
+#if CONFIG_ESP_HOSTED_ENABLED
     if (id) network_join();
-    return err;
 #endif
+    return err;
 }
 
 // Serve the independent recovery interface or redirect captive portal probes.

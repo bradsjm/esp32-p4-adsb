@@ -17,6 +17,10 @@
 #include "esp_system.h"
 #include "esp_mac.h"
 #include <math.h>
+#include <string.h>
+#if ADSB_HAS_ETH
+#include "lwip/sockets.h"
+#endif
 
 // Preserve bit order for both totals and the broadcast subset.
 static bool option_window(cJSON *parent, const char *name, const decoder_window_t *window)
@@ -67,12 +71,23 @@ void running_digest(char hex[65])
 // Report unavailable text as null instead of a misleading default.
 static void optional(cJSON *doc, const char *key, const char *value)
 {
-    if (*value) cJSON_AddStringToObject(doc, key, value);
+    if (value && *value) cJSON_AddStringToObject(doc, key, value);
     else cJSON_AddNullToObject(doc, key);
 }
 
 // Use the same signal labels for advice and automatic changes.
 static const char *const gain_reasons[] = {"hold", "quiet", "noisy", "loud", "severe"};
+
+#if ADSB_HAS_ETH
+// Keep absent address fields empty so a saved DHCP choice has no stale values.
+static void ipv4(cJSON *doc, const char *name, uint32_t address)
+{
+    // One canonical IPv4 string, copied by cJSON.
+    char value[16] = {0};
+    if (address) inet_ntop(AF_INET, &address, value, sizeof(value));
+    cJSON_AddStringToObject(doc, name, value);
+}
+#endif
 
 // Report traffic while gain-specific measurements settle.
 static void report_traffic(cJSON *decoder, const reception_t *r)
@@ -149,6 +164,20 @@ cJSON *diagnostics(void)
     cJSON_AddStringToObject(doc, "saved_hostname", net.saved_hostname);
     cJSON_AddStringToObject(doc, "transport", net.transport);
     cJSON_AddBoolToObject(doc, "link", net.link);
+    cJSON_AddBoolToObject(doc, "setup_override", net.setup_override);
+#if ADSB_HAS_ETH
+    // Report next-boot addressing separately from the verified live address.
+    cJSON *ethernet = cJSON_AddObjectToObject(doc, "ethernet");
+    if (ethernet) {
+        cJSON_AddBoolToObject(ethernet, "dhcp", !net.ethernet_saved.ip);
+        ipv4(ethernet, "ip", net.ethernet_saved.ip);
+        ipv4(ethernet, "netmask", net.ethernet_saved.netmask);
+        ipv4(ethernet, "gateway", net.ethernet_saved.gateway);
+        cJSON_AddBoolToObject(ethernet, "pending", net.ethernet_pending);
+        cJSON_AddBoolToObject(ethernet, "active_fixed", net.ethernet_fixed);
+        optional(ethernet, "error", net.ethernet_error);
+    }
+#endif
     cJSON_AddStringToObject(doc, "ssid", net.ssid);
     cJSON_AddStringToObject(doc, "hotspot", net.hotspot);
     cJSON_AddBoolToObject(doc, "ap", net.ap);
@@ -163,7 +192,7 @@ cJSON *diagnostics(void)
     // Only advertise a band selector when the radio supports both bands.
     if (net.wifi_band) cJSON_AddStringToObject(doc, "wifi_band", net.wifi_band);
     if (net.wifi_band_pending) cJSON_AddStringToObject(doc, "wifi_band_pending", net.wifi_band_pending);
-    wifi_health_report(doc, &net);
+    if (!strcmp(net.transport, "wifi") && !net.setup_override) wifi_health_report(doc, &net);
 #endif
     if (net.ps_effective) {
         // Return the station-start snapshot without querying the radio on each HTTP request.
@@ -192,7 +221,7 @@ cJSON *diagnostics(void)
     if (net.smooth_rssi) cJSON_AddNumberToObject(doc, "rssi_smoothed", net.smooth_rssi);
     else cJSON_AddNullToObject(doc, "rssi_smoothed");
     // Separate automatic handovers from ordinary disconnects and manual scans.
-    cJSON *roam = cJSON_AddObjectToObject(doc, "roaming");
+    cJSON *roam = !strcmp(net.transport, "wifi") && !net.setup_override ? cJSON_AddObjectToObject(doc, "roaming") : NULL;
     if (roam) {
         cJSON_AddBoolToObject(roam, "active", net.roaming);
         cJSON_AddNumberToObject(roam, "scans", net.roam_scans);

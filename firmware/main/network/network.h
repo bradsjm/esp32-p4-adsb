@@ -2,6 +2,15 @@
 #include "settings.h"
 #include "esp_netif.h"
 
+#if ADSB_HAS_ETH
+// Store the fixed IPv4 tuple in network order. All zeros select DHCP in memory.
+typedef struct {
+    uint32_t ip; // Interface address.
+    uint32_t netmask; // Contiguous subnet mask.
+    uint32_t gateway; // Optional router and DNS server.
+} ethernet_ipv4_t;
+#endif
+
 // Public snapshot. Never copy the password into this structure.
 typedef struct {
     char name[32]; // Device label.
@@ -20,6 +29,12 @@ typedef struct {
     char mac[18]; // Selected interface address.
     char error[96]; // Last connection or storage issue.
     bool configured; // Saved SSID exists, or Ethernet is selected.
+#if ADSB_HAS_ETH
+    ethernet_ipv4_t ethernet_saved; // Address policy for the next wired boot.
+    const char *ethernet_error; // Static warning about storage or address setup.
+    bool ethernet_pending; // Wired restart would use a different tuple.
+    bool ethernet_fixed; // Fixed address applied on this boot.
+#endif
     bool setup_override; // Temporary network setup requested with BOOT.
     bool ap; // Setup radio is available.
     bool link; // Physical link or association is present.

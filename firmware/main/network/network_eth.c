@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "mdns.h"
+#include "nvs.h"
 #include "lwip/ip4_addr.h"
 #include <string.h>
 
@@ -19,6 +20,107 @@ static esp_netif_t *eth_netif;
 static esp_eth_handle_t eth_driver;
 // Physical link evidence from driver events.
 static atomic_bool eth_link;
+
+// Never reinterpret the existing credential blob as wired settings.
+static const char address_key[] = "eth_ipv4_v1";
+// This tuple stays unchanged until the next wired boot.
+static ethernet_ipv4_t active;
+_Static_assert(sizeof(ethernet_ipv4_t) == 12, "Ethernet NVS layout");
+
+// Reject reserved ranges and network or broadcast addresses in host order.
+static bool usable_host(uint32_t address, uint32_t mask)
+{
+    // Extract the first octet before checking unicast scope.
+    const unsigned first = address >> 24;
+    return first && first != 127 && first < 224 && (address & ~mask) && (address & ~mask) != ~mask;
+}
+
+// Accept /1 through /30 with an optional distinct router on the same subnet.
+bool ethernet_ipv4_valid(ethernet_ipv4_t value)
+{
+    // The complement of a contiguous mask is one less than a power of two.
+    const uint32_t mask = ntohl(value.netmask), ip = ntohl(value.ip), gateway = ntohl(value.gateway);
+    return mask && ~mask >= 3 && !(~mask & (~mask + 1)) && usable_host(ip, mask) &&
+        (!gateway || (gateway != ip && !((gateway ^ ip) & mask) && usable_host(gateway, mask)));
+}
+
+// The inactive medium cannot change the current management address.
+static bool pending(bool wired, ethernet_ipv4_t saved)
+{
+    return wired && memcmp(&active, &saved, sizeof(saved)) != 0;
+}
+
+// Default to DHCP without rewriting unreadable data.
+void network_load_ethernet(void)
+{
+    // Open only the common management namespace.
+    nvs_handle_t h;
+    // Keep the default tuple intact until all fields validate.
+    ethernet_ipv4_t value = {0};
+    // Refuse shorter and longer records.
+    size_t size = sizeof(value);
+    // A missing namespace or key represents DHCP.
+    esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &h);
+    if (!err) {
+        err = nvs_get_blob(h, address_key, &value, &size);
+        nvs_close(h);
+    }
+    if (err == ESP_ERR_NVS_NOT_FOUND) return;
+    if (err || size != sizeof(value) || !ethernet_ipv4_valid(value)) {
+        network_state.ethernet_error = "Cannot read the saved Ethernet address. Using DHCP.";
+        return;
+    }
+    network_state.ethernet_saved = value;
+}
+
+// Change only the address key. DHCP is represented by its absence.
+esp_err_t network_save_ethernet(ethernet_ipv4_t value, const char *local, unsigned generation)
+{
+    if ((value.ip || value.netmask || value.gateway) && !ethernet_ipv4_valid(value)) return ESP_ERR_INVALID_ARG;
+    if (network_storage) return ESP_FAIL;
+    xSemaphoreTake(network_lock, portMAX_DELAY);
+    // No other writer may stage a handover during this transaction.
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (network_can_save(local, generation)) {
+        // Scope flash writes to a single committed record.
+        nvs_handle_t h;
+        err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &h);
+        if (!err) {
+            err = value.ip ? nvs_set_blob(h, address_key, &value, sizeof(value)) : nvs_erase_key(h, address_key);
+            if (!value.ip && err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+            if (!err) err = nvs_commit(h);
+            nvs_close(h);
+        }
+        if (!err) {
+            network_state.ethernet_saved = value;
+            network_state.ethernet_error = NULL;
+            network_state.ethernet_pending = pending(eth_netif != NULL, value);
+        } else err = ESP_FAIL;
+    }
+    xSemaphoreGive(network_lock);
+    return err;
+}
+
+// Configure the unstarted interface so a failed setup can discard it before attachment.
+static esp_err_t apply_fixed(ethernet_ipv4_t value)
+{
+    // Static addressing requires an explicitly stopped DHCP client.
+    esp_err_t err = esp_netif_dhcpc_stop(eth_netif);
+    if (err && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) return err;
+    // ESP-IDF publishes the static address on each link-up event.
+    const esp_netif_ip_info_t address = {.ip.addr = value.ip, .netmask.addr = value.netmask, .gw.addr = value.gateway};
+    err = esp_netif_set_ip_info(eth_netif, &address);
+    if (err) return err;
+    if (value.gateway) {
+        // History needs name resolution for its time source, not for local access.
+        esp_netif_dns_info_t dns = {.ip.type = ESP_IPADDR_TYPE_V4, .ip.u_addr.ip4.addr = value.gateway};
+        if (esp_netif_set_dns_info(eth_netif, ESP_NETIF_DNS_MAIN, &dns))
+            network_state.ethernet_error = "Cannot set Ethernet DNS. Network time may be unavailable.";
+    }
+    active = value;
+    network_state.ethernet_fixed = true;
+    return ESP_OK;
+}
 
 // Drop cached leases at the first indication of link loss.
 static void event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -43,17 +145,26 @@ static void event(void *arg, esp_event_base_t base, int32_t id, void *data)
     if (id == IP_EVENT_ETH_LOST_IP) network_lease_lost();
 }
 
-// Publish the lease only while link, DHCP evidence and address agree.
+// Publish a route only while link, address event and active policy agree.
 static bool refresh(void)
 {
     // Sample the generation so a racing loss cannot publish an old address.
     const unsigned token = network_generation;
+    // Read the actual interface, never the next-boot settings.
     esp_netif_ip_info_t address;
     network_state.link = eth_link;
     if (!eth_link || !network_leased || esp_netif_get_ip_info(eth_netif, &address) ||
-        !address.ip.addr || network_generation != token) {
+        !address.ip.addr || (active.ip && (address.ip.addr != active.ip || address.netmask.addr != active.netmask ||
+        address.gw.addr != active.gateway)) || network_generation != token) {
         network_state.ip[0] = 0;
         return false;
+    }
+    // Log only new address generations, including fixed-address reconnections.
+    static unsigned logged;
+    if (logged != token) {
+        ESP_LOGI("net", "Ethernet " IPSTR " mask " IPSTR " gateway " IPSTR,
+                 IP2STR(&address.ip), IP2STR(&address.netmask), IP2STR(&address.gw));
+        logged = token;
     }
     snprintf(network_state.ip, sizeof(network_state.ip), IPSTR, IP2STR(&address.ip));
     network_state.channel = 0;
@@ -75,13 +186,13 @@ void network_eth_tick(void)
 }
 
 // Validate, confirm and persist an identity change in one request.
-esp_err_t network_save_identity(const char *name, const char *hostname, const char *local)
+esp_err_t network_save_identity(const char *name, const char *hostname, const char *local, unsigned generation)
 {
     if (network_storage) return ESP_FAIL;
     if (!name || !hostname || !local || !*local) return ESP_ERR_INVALID_ARG;
     xSemaphoreTake(network_lock, portMAX_DELAY);
     // Confirmation must arrive over the current verified lease.
-    if (network_lease() == 0 || !refresh() || strcmp(local, network_state.ip)) {
+    if (!network_can_save(local, generation) || !refresh() || generation != network_lease()) {
         xSemaphoreGive(network_lock);
         return ESP_ERR_INVALID_STATE;
     }
@@ -200,6 +311,13 @@ esp_err_t network_eth_start(bool default_name)
     esp_netif_config_t netif_cfg = ESP_NETIF_DEFAULT_ETH();
     eth_netif = esp_netif_new(&netif_cfg);
     if (!eth_netif) return ESP_ERR_NO_MEM;
+    if (!network_state.setup_override && network_state.ethernet_saved.ip && apply_fixed(network_state.ethernet_saved)) {
+        esp_netif_destroy(eth_netif);
+        eth_netif = esp_netif_new(&netif_cfg);
+        if (!eth_netif) return ESP_ERR_NO_MEM;
+        network_state.ethernet_error = "Cannot apply the fixed address. Using DHCP until restart.";
+    }
+    network_state.ethernet_pending = pending(true, network_state.ethernet_saved);
     // The glue owns the netif's Ethernet event handlers.
     esp_eth_netif_glue_handle_t glue = esp_eth_new_netif_glue(eth_driver);
     if (!glue) return ESP_FAIL;
@@ -221,6 +339,6 @@ esp_err_t network_eth_start(bool default_name)
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, event, NULL));
     err = esp_eth_start(eth_driver);
     if (err) return err;
-    ESP_LOGI("net", "Ethernet started. The address appears in diagnostics once DHCP completes.");
+    ESP_LOGI("net", "Ethernet started.");
     return ESP_OK;
 }

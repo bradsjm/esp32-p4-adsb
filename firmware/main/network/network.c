@@ -6,10 +6,12 @@
 #include "web.h"
 #if CONFIG_ESP_HOSTED_ENABLED
 #include "wifi_health.h"
+#include "network_wifi.h"
 #endif
 #include "esp_timer.h"
 #if ADSB_HAS_ETH
 #include "esp_mac.h"
+#include "network_eth.h"
 #endif
 #include "esp_log.h"
 #include "mdns.h"
@@ -50,6 +52,14 @@ void network_lease_lost(void)
 {
     network_leased = false;
     network_generation++;
+}
+
+// Recheck the request's original lease or the local setup interface under the lock.
+bool network_can_save(const char *local, unsigned generation)
+{
+    if (boot_locked() || boot_recovery() || network_state.stage || network_state.roaming) return false;
+    if (network_state.ap && !strcmp(local, "192.168.254.1")) return true;
+    return generation && generation == network_lease() && !strcmp(local, network_state.ip);
 }
 
 // Expose the active identity without the password. Caller holds the lock.
@@ -184,6 +194,14 @@ esp_err_t network_start(void)
     network_lock = xSemaphoreCreateMutex();
     if (!network_lock) return ESP_ERR_NO_MEM;
     network_storage = settings_load(&network_saved);
+#if ADSB_HAS_ETH
+    network_load_ethernet();
+#endif
+#if CONFIG_ESP_HOSTED_ENABLED
+    // Advertise the board's radio even when it stays off for this boot.
+    strcpy(network_state.coprocessor_target, CONFIG_ESP_HOSTED_IDF_SLAVE_TARGET);
+    network_wifi_load_band();
+#endif
     startup_begin(network_storage);
     if (network_storage) snprintf(network_state.error, sizeof(network_state.error), "Storage: %s. Settings are read-only.", esp_err_to_name(network_storage));
     ESP_ERROR_CHECK(esp_netif_init());
