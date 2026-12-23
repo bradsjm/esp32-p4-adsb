@@ -538,11 +538,11 @@ Never mix files across builds or flash a different profile over the air. Check o
 Pull requests and pushes to `main` build and validate release assets for all five profiles in CI. Pushing a tag matching `v` plus `PROJECT_VER` in `firmware/CMakeLists.txt` builds all five variants in parallel and creates a draft release with all ten `.bin` files, `adsb-p4-source.tar.gz`, and `SHA256SUMS.txt`.
 
 ```sh
-python3 tools/release.py v1.0.0
+python3 tools/release.py v1.0.1
 (cd firmware/build/release && sha256sum -c SHA256SUMS.txt)
 ```
 
-Pass one or more board names to package a subset locally (for example `python3 tools/release.py v1.0.0 c5`).
+Pass one or more board names to package a subset locally (for example `python3 tools/release.py v1.0.1 c5`).
 
 Before manual publication:
 

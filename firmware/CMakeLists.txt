@@ -22,7 +22,8 @@ if(ADSB_BOARD MATCHES "^(c5|c6|eth)$")
 else()
     set(ADSB_HAS_ETH 0)
 endif()
-set(PROJECT_VER "1.0.0")
+# Embed the release version in every board image.
+set(PROJECT_VER "1.0.1")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(${ADSB_PROJECT_NAME})
 
