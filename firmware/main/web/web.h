@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include "esp_http_server.h"
 #include "cJSON.h"
 
@@ -8,6 +9,8 @@ void web_start(void);
 void web_probe(void);
 // Build the complete device snapshot.
 cJSON *diagnostics(void);
+// Return whether the saved Prometheus metrics endpoint is enabled.
+bool metrics_enabled(void);
 // Return the complete running ELF identity as lowercase hex.
 void running_digest(char hex[65]);
 // Send a bounded error and close any unread request body.
