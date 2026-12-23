@@ -33,6 +33,10 @@ If the receiver already runs this firmware, skip [first installation](#2-install
 
 Use a stable LAN address for the Docker host. A DHCP reservation works well. This guide uses `192.168.1.50` as an example. Replace it with your host's address throughout. The receiver must be able to reach that address from its **Wi-Fi** network. The C5 scans all channels for the saved network and ranks access points by signal strength. It prefers 5 GHz when its signal is within 10 dB of the strongest 2.4 GHz signal. The setup hotspot opens after 60 seconds offline.
 
+The receiver checks for another access point only after the current and smoothed signals stay below −75 dBm for 15 seconds or below −82 dBm for 5 seconds. It scans in the background before it disconnects. A handover requires a compatible alternative at −70 dBm or better, at least 10 dB stronger, that beats the current access point after band preference. The driver then ranks the network again without locking to an access point. This can briefly interrupt Beast output. The receiver waits two minutes after an unsuccessful check and five minutes after a successful switch before scanning again.
+
+Use `/api/info` to check the connected access point (`bssid`), band, channel and signal. The `roaming` object reports the last scan, candidate, handover reason and counters since boot.
+
 ### Existing Ultrafeeder installation
 
 For Docker bridge networking, add this entry to the existing `ports:` list under the Ultrafeeder service. Keep the existing map port, volumes and feed settings.

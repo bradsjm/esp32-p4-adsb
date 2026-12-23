@@ -99,6 +99,16 @@ export interface Info {
   coprocessor_target:string|null; coprocessor_version:string|null;
   // Identify the current access point independently of the receiver MAC.
   bssid?:string|null; band?:'2.4 GHz'|'5 GHz'|null;
+  // Filtered link signal and automatic handovers since boot.
+  rssi_smoothed?:number|null;
+  roaming?:{
+    // Count automatic attempts separately from ordinary network changes.
+    active:boolean; scans:number; successes:number; failures:number;
+    // Report the last scan even if it found no alternative.
+    last_scan_uptime_s?:number; candidate_bssid:string|null; candidate_rssi?:number;
+    // Identify the source and trigger of the last handover attempt.
+    previous_bssid:string|null; reason?:'weak'|'critical';
+  };
   channel:number|null; rssi:number|null; uptime_s:number;
   heap_free:number; heap_min:number; heap_largest:number; psram_free:number; psram_total:number;
   revision:number; cpu_mhz:number; reset_reason:number; flash:number|null; mac:string|null;

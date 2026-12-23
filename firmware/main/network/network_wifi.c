@@ -1,6 +1,8 @@
 #include "network_wifi.h"
 #include "network_internal.h"
 #include "esp_hosted.h"
+#include "ota.h"
+#include <stdlib.h>
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "esp_random.h"
@@ -19,6 +21,14 @@ static int64_t switch_at, expires, started, offline, retry_at;
 #define BAND_BIAS_DB 10
 // Track association without a synchronous C5 query while waiting for DHCP.
 static atomic_bool associated;
+// Signal scan completion without taking the network manager lock.
+static atomic_int scan_result;
+// Compare scan records with the latest verified station association.
+static uint8_t link_bssid[6];
+// Do not initiate a handover across different security modes.
+static wifi_auth_mode_t link_auth;
+// Remember which sustained signal threshold triggered a handover.
+static bool critical_link;
 // Delay in seconds between saved station retries.
 static unsigned backoff = 1;
 // Retry failed radio transitions independently of station association.
@@ -40,6 +50,8 @@ static wifi_config_t hotspot = {.ap = {.password = "987654321", .max_connection 
 // Drop cached leases at the first indication of link loss.
 static void event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE)
+        scan_result = data && !((wifi_event_sta_scan_done_t *)data)->status ? 1 : -1;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) associated = true;
     if (base == WIFI_EVENT && (id == WIFI_EVENT_STA_DISCONNECTED || id == WIFI_EVENT_STA_STOP))
         associated = false;
@@ -123,10 +135,126 @@ static bool refresh(void)
         return false;
     }
     snprintf(network_state.ip, sizeof(network_state.ip), IPSTR, IP2STR(&address.ip));
+    memcpy(link_bssid, link.bssid, sizeof(link_bssid));
+    link_auth = link.authmode;
     snprintf(network_state.bssid, sizeof(network_state.bssid), MACSTR, MAC2STR(link.bssid));
     network_state.channel = link.primary;
     network_state.rssi = link.rssi;
     return true;
+}
+
+// Require sustained weakness on one verified lease, not just an isolated low sample.
+static bool weak_link(int64_t now, unsigned token)
+{
+    // Restart the exponential average and both timers after a link change or sampling gap.
+    static unsigned sampled;
+    // Track uninterrupted evidence independently for each threshold.
+    static int64_t last, weak, critical;
+    // Keep fractional dBm between samples to avoid integer rounding stalls.
+    static float average;
+    if (sampled != token || now - last > 2000000) {
+        sampled = token;
+        average = network_state.rssi;
+        weak = critical = 0;
+    }
+    last = now;
+    average += (network_state.rssi - average) / 4;
+    network_state.smooth_rssi = (int)(average - 0.5f);
+    if (average >= -75 || network_state.rssi >= -75) weak = 0;
+    else if (!weak) weak = now;
+    if (average >= -82 || network_state.rssi >= -82) critical = 0;
+    else if (!critical) critical = now;
+    critical_link = critical && now - critical >= 5000000;
+    return critical_link || (weak && now - weak >= 15000000);
+}
+
+// Compare actual signal improvement before applying the driver's band preference.
+static bool better_ap(void)
+{
+    // Bound the response and keep radio records off the manager stack.
+    uint16_t count = 24;
+    // The driver returns the strongest records first.
+    wifi_ap_record_t *records = calloc(count, sizeof(*records));
+    if (!records || esp_wifi_scan_get_ap_records(&count, records)) {
+        esp_wifi_clear_ap_list();
+        free(records);
+        return false;
+    }
+    // Require improvement over both the latest sample and the filtered baseline.
+    const int baseline = network_state.rssi > network_state.smooth_rssi ? network_state.rssi : network_state.smooth_rssi;
+    // Use the same 5 GHz tie break as the station, but never relax the raw gain requirement.
+    int best = -128;
+    for (unsigned i = 0; i < count; i++) {
+        // Only compare compatible radios from this network.
+        const wifi_ap_record_t *ap_record = &records[i];
+        if (strcmp((char *)ap_record->ssid, network_state.ssid) || ap_record->authmode != link_auth ||
+            !memcmp(ap_record->bssid, link_bssid, sizeof(link_bssid)) || ap_record->rssi >= 0) continue;
+        // A 5 GHz radio wins a tie at the configured band margin.
+        const int score = ap_record->rssi + (ap_record->primary > 14 ? BAND_BIAS_DB : 0);
+        if (score < best || (score == best && ap_record->primary <= 14)) continue;
+        best = score;
+        network_state.roam_rssi = ap_record->rssi;
+        snprintf(network_state.roam_candidate, sizeof(network_state.roam_candidate), MACSTR, MAC2STR(ap_record->bssid));
+    }
+    free(records);
+    return *network_state.roam_candidate && network_state.roam_rssi >= -70 &&
+        network_state.roam_rssi >= baseline + 10 && best > baseline + (network_state.channel > 14 ? BAND_BIAS_DB : 0);
+}
+
+// Serialize discovery with manual scans, setup and OTA. Never wait for scan completion here.
+static void roam(int64_t now, unsigned token, bool online)
+{
+    // The triggering generation owns scan results until a disconnect or timeout.
+    static unsigned source;
+    // Separate scan and handover deadlines from the next permitted attempt.
+    static int64_t scan_until, join_until, next_scan;
+    // An unrestricted native join succeeds only on a verified change of radio.
+    if (join_until) {
+        if (online && token != source) {
+            if (strcmp(network_state.bssid, network_state.roam_from)) {
+                network_state.roam_successes++;
+                next_scan = now + 300000000;
+            } else network_state.roam_failures++;
+        } else if (now >= join_until) network_state.roam_failures++;
+        else return;
+        join_until = 0;
+        network_state.roaming = false;
+    }
+    // A recovered signal or a changed lease invalidates a pending decision.
+    const bool eligible = online && !network_state.ap && !boot_locked() && !boot_recovery() &&
+        weak_link(now, token) && network_lease() == token;
+    if (scan_until) {
+        // The event callback only publishes completion; the manager owns the scan list.
+        const int result = scan_result;
+        if (!result && eligible && token == source && now < scan_until) return;
+        scan_until = 0;
+        network_state.roaming = false;
+        next_scan = now + 120000000;
+        if (result != 1 || !eligible || token != source) {
+            if (!result) esp_wifi_scan_stop();
+            esp_wifi_clear_ap_list();
+            return;
+        }
+        if (!better_ap() || network_lease() != source || boot_locked()) return;
+        strcpy(network_state.roam_from, network_state.bssid);
+        network_state.roam_critical = critical_link;
+        // Leave the profile unrestricted so a vanished candidate cannot strand the station.
+        if (esp_wifi_disconnect()) { network_state.roam_failures++; return; }
+        network_state.roaming = true;
+        join_until = now + 30000000;
+        return;
+    }
+    if (!eligible || now < next_scan) return;
+    // Request only the saved SSID and allow the driver to return to the home channel.
+    wifi_scan_config_t scan = {.ssid = (uint8_t *)network_state.ssid, .show_hidden = true};
+    network_state.roam_candidate[0] = 0;
+    network_state.roam_scan_s = now / 1000000;
+    network_state.roam_scans++;
+    scan_result = 0;
+    source = token;
+    if (esp_wifi_scan_start(&scan, false)) { next_scan = now + 120000000; return; }
+    scan_until = now + 15000000;
+    network_state.roaming = true;
 }
 
 // Run the staged join once, then either keep it for confirmation or restore settings.
@@ -153,6 +281,8 @@ void network_backend_tick(int64_t now)
     if (!online && network_verified == token) network_generation++;
     network_verified = online && !network_state.stage ? token : 0;
     network_published = online ? token : 0;
+    if (!network_state.stage) roam(now, token, online);
+    else network_state.smooth_rssi = 0;
     if (network_state.stage) {
         if (now < expires && (online || now - started < 30000000)) return;
         strcpy(network_state.error, online ? "Confirmation expired. Previous settings restored." : "No connection. Check the network and password.");
@@ -181,7 +311,8 @@ void network_backend_tick(int64_t now)
         if (!network_state.configured) return;
         if (!offline) {
             offline = now;
-            retry_at = now + 1000000;
+            // Rejoin on the first tick after an intentional disconnect.
+            retry_at = network_state.roaming ? now : now + 1000000;
         }
         if (now >= retry_at) {
             esp_wifi_connect();
@@ -198,7 +329,7 @@ esp_err_t network_stage(const settings_t *cfg, uint32_t *id)
     // A Wi-Fi proposal always names a network. Identity-only records only load.
     if (!cfg->wifi_ssid[0] || !settings_valid(cfg)) return ESP_ERR_INVALID_ARG;
     xSemaphoreTake(network_lock, portMAX_DELAY);
-    if (network_state.stage || restoring) {
+    if (network_state.stage || restoring || network_state.roaming) {
         xSemaphoreGive(network_lock);
         return ESP_ERR_INVALID_STATE;
     }
@@ -251,7 +382,7 @@ esp_err_t network_scan(wifi_ap_record_t *records, uint16_t *count)
 {
     xSemaphoreTake(network_lock, portMAX_DELAY);
     // A staged connection owns the radio until confirmation or expiry.
-    esp_err_t err = network_state.stage ? ESP_ERR_INVALID_STATE : ESP_OK;
+    esp_err_t err = network_state.stage || network_state.roaming ? ESP_ERR_INVALID_STATE : ESP_OK;
     if (!err) err = esp_wifi_scan_start(NULL, true);
     if (!err) err = esp_wifi_scan_get_ap_records(count, records);
     xSemaphoreGive(network_lock);

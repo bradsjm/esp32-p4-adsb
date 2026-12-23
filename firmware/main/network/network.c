@@ -94,7 +94,10 @@ network_t network_status(void)
         copy.channel = 0;
         copy.rssi = 0;
     }
-    if (!copy.channel) copy.bssid[0] = 0;
+    if (!copy.channel) {
+        copy.bssid[0] = 0;
+        copy.smooth_rssi = 0;
+    }
     copy.disconnects = network_disconnects;
     copy.reason = network_disconnect_reason;
     copy.generation = generation;

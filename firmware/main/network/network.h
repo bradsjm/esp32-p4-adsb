@@ -25,6 +25,15 @@ typedef struct {
     char bssid[18]; // Associated AP address for the verified lease.
     int channel; // Zero if unavailable.
     int rssi; // Signal level in dBm.
+    int smooth_rssi; // Filtered station signal in dBm, or zero without a sample.
+    bool roaming; // A background scan or reassociation owns the radio.
+    unsigned roam_scans; // Background scan attempts since boot.
+    unsigned roam_successes, roam_failures; // Verified AP changes and failed handovers.
+    int64_t roam_scan_s; // Uptime in seconds at the last scan attempt.
+    char roam_candidate[18]; // Best eligible alternate from that scan.
+    int roam_rssi; // Candidate signal before applying band preference.
+    char roam_from[18]; // AP before the last handover attempt.
+    bool roam_critical; // The critical signal threshold triggered that attempt.
 } network_t;
 
 // Read a verified station generation without blocking capture.

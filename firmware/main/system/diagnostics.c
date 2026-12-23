@@ -168,6 +168,21 @@ cJSON *diagnostics(void)
         cJSON_AddNullToObject(doc, "channel");
         cJSON_AddNullToObject(doc, "rssi");
     }
+    if (net.smooth_rssi) cJSON_AddNumberToObject(doc, "rssi_smoothed", net.smooth_rssi);
+    else cJSON_AddNullToObject(doc, "rssi_smoothed");
+    // Separate automatic handovers from ordinary disconnects and manual scans.
+    cJSON *roam = cJSON_AddObjectToObject(doc, "roaming");
+    if (roam) {
+        cJSON_AddBoolToObject(roam, "active", net.roaming);
+        cJSON_AddNumberToObject(roam, "scans", net.roam_scans);
+        cJSON_AddNumberToObject(roam, "successes", net.roam_successes);
+        cJSON_AddNumberToObject(roam, "failures", net.roam_failures);
+        if (net.roam_scans) cJSON_AddNumberToObject(roam, "last_scan_uptime_s", net.roam_scan_s);
+        optional(roam, "candidate_bssid", net.roam_candidate);
+        if (*net.roam_candidate) cJSON_AddNumberToObject(roam, "candidate_rssi", net.roam_rssi);
+        optional(roam, "previous_bssid", net.roam_from);
+        if (*net.roam_from) cJSON_AddStringToObject(roam, "reason", net.roam_critical ? "critical" : "weak");
+    }
     feed_report(doc);
     // Expose boot preferences even when only settings were requested.
     const acquisition_t rx = acquisition_snapshot();

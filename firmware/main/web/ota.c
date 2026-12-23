@@ -126,6 +126,17 @@ static esp_err_t upload(httpd_req_t *req, const esp_partition_t *other)
     return restart(req);
 }
 
+// Check under the network lock after reserving maintenance so a racing roam cannot interrupt OTA.
+static bool reserve_update(unsigned generation)
+{
+    if (!boot_update_begin()) return false;
+    // A handover can start between the request snapshot and the boot reservation.
+    const network_t current = network_status();
+    if (!current.roaming && current.generation == generation) return true;
+    boot_update_cancel();
+    return false;
+}
+
 // Serialize all firmware operations on the HTTP server task.
 esp_err_t ota_request(httpd_req_t *req)
 {
@@ -155,7 +166,7 @@ esp_err_t ota_request(httpd_req_t *req)
         esp_ota_get_state_partition(running, &state) || state != ESP_OTA_IMG_VALID)
         return reject(req, 409, "Firmware change already pending or no usable slot.");
     if (!strcmp(req->uri, "/ota")) {
-        if (!boot_update_begin()) return reject(req, 409, "Firmware change pending.");
+        if (!reserve_update(net.generation)) return reject(req, 409, "Firmware change pending.");
         // Successful selection advances to RESTART before this reservation is released.
         esp_err_t result = upload(req, other);
         boot_update_cancel();
@@ -166,7 +177,7 @@ esp_err_t ota_request(httpd_req_t *req)
     if (esp_ota_get_state_partition(other, &state) || state != ESP_OTA_IMG_VALID ||
         esp_ota_get_partition_description(other, &previous) || !ota_same_project(previous.project_name) ||
         !esp_ota_check_rollback_is_possible()) return reject(req, 409, "No verified previous firmware.");
-    if (!boot_update_begin()) return reject(req, 409, "Firmware change pending.");
+    if (!reserve_update(net.generation)) return reject(req, 409, "Firmware change pending.");
     if (!acquisition_pause()) {
         boot_update_cancel();
         return reject(req, 409, "Receiver did not stop. Try again.");
