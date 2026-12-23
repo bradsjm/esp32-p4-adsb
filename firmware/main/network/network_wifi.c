@@ -206,8 +206,12 @@ static void roam(int64_t now, unsigned token, bool online)
 {
     // The triggering generation owns scan results until a disconnect or timeout.
     static unsigned source;
+    // Keep the trigger that started discovery even if the signal changes during the scan.
+    static bool scan_critical;
     // Separate scan and handover deadlines from the next permitted attempt.
     static int64_t scan_until, join_until, next_scan;
+    // Publish a filtered signal only when this tick samples the current lease.
+    network_state.smooth_rssi = 0;
     // An unrestricted native join succeeds only on a verified change of radio.
     if (join_until) {
         if (online && token != source) {
@@ -237,7 +241,7 @@ static void roam(int64_t now, unsigned token, bool online)
         }
         if (!better_ap() || network_lease() != source || boot_locked()) return;
         strcpy(network_state.roam_from, network_state.bssid);
-        network_state.roam_critical = critical_link;
+        network_state.roam_critical = scan_critical;
         // Leave the profile unrestricted so a vanished candidate cannot strand the station.
         if (esp_wifi_disconnect()) { network_state.roam_failures++; return; }
         network_state.roaming = true;
@@ -252,6 +256,7 @@ static void roam(int64_t now, unsigned token, bool online)
     network_state.roam_scans++;
     scan_result = 0;
     source = token;
+    scan_critical = critical_link;
     if (esp_wifi_scan_start(&scan, false)) { next_scan = now + 120000000; return; }
     scan_until = now + 15000000;
     network_state.roaming = true;
