@@ -1,18 +1,17 @@
 <p align="center">
-  <img src="docs/images/hero.png" alt="ESP32-P4 ADS-B Receiver pipeline: RTL-SDR USB to ESP32-P4 SIMD decoder to Ethernet or Wi-Fi 6 to Ultrafeeder" width="100%">
-</p>
-
-<p align="center">
   <a href="https://github.com/bradsjm/esp32-p4-adsb/actions/workflows/build.yml"><img src="https://github.com/bradsjm/esp32-p4-adsb/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
   <a href="https://github.com/bradsjm/esp32-p4-adsb/releases"><img src="https://img.shields.io/github/v/release/bradsjm/esp32-p4-adsb" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/bradsjm/esp32-p4-adsb" alt="License"></a>
   <img src="https://img.shields.io/badge/hardware-ESP32--P4-1F63E6" alt="Hardware: ESP32-P4">
-  <img src="https://img.shields.io/badge/output-Beast%20TCP%20%E2%86%92%20Ultrafeeder-09758D" alt="Output: Beast TCP to Ultrafeeder">
+</p>
+
+<p align="center">
+  <img src="docs/images/hero.png" alt="ESP32-P4 ADS-B Receiver pipeline: RTL-SDR USB to ESP32-P4 SIMD decoder to Ethernet or Wi-Fi 6 to Ultrafeeder" width="100%">
 </p>
 
 # ESP32-P4 ADS-B Receiver for Ultrafeeder
 
-Receive 1090 MHz aircraft broadcasts with a Waveshare ESP32-P4-NANO-WIFI6-DB board and a supported RTL-SDR USB dongle. The board decodes Mode S and ADS-B messages locally and pushes Beast TCP data to [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) on your local network.
+Receive 1090 MHz aircraft broadcasts with an ESP32-P4 board and a supported RTL-SDR USB dongle. The board decodes Mode S and ADS-B messages locally and pushes Beast TCP data to [Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) on your local network.
 
 The ESP32-P4 is a dual-core 400 MHz microcontroller with USB Host and vector math instructions. It runs one dedicated firmware image directly from internal flash, with no Linux operating system to configure or maintain.
 
@@ -20,9 +19,9 @@ The ESP32-P4 is a dual-core 400 MHz microcontroller with USB Host and vector mat
 
 - [Why use an ESP32-P4 instead of a Raspberry Pi](#why-use-an-esp32-p4-instead-of-a-raspberry-pi)
 - [Hardware requirements](#hardware-requirements)
+  - [Supported ESP32-P4 boards](#supported-esp32-p4-boards)
   - [Required parts](#required-parts)
   - [Supported RTL-SDR dongles](#supported-rtl-sdr-dongles)
-  - [Experimental board profiles](#experimental-board-profiles)
 - [Features and architecture](#features-and-architecture)
   - [Web interface and gain control](#web-interface-and-gain-control)
 - [Performance](#performance)
@@ -58,9 +57,23 @@ Place this receiver near your antenna and run Ultrafeeder on your existing serve
 
 ## Hardware requirements
 
+### Supported ESP32-P4 boards
+
+The firmware supports ESP32-P4 boards in C5, C6, and Ethernet-only variants. **Only the C5 variant (Waveshare ESP32-P4-NANO-WIFI6-DB) has been tested by the author.** Prebuilt releases target `c5` only. All other variants require [building from source](#build-from-source-and-maintainer-checks).
+
+| Variant | Board | Network | Build profile | Testing status |
+| --- | --- | --- | --- | --- |
+| C5 (dual) | Waveshare ESP32-P4-NANO-WIFI6-DB | Ethernet or 2.4/5 GHz Wi-Fi 6 (ESP32-C5) | `c5` (release) | Tested by author |
+| C5 (Wi-Fi only) | Waveshare ESP32-P4-NANO-WIFI6-DB | 2.4/5 GHz Wi-Fi 6 only (ESP32-C5) | `c5-wifi` | Untested by author |
+| C6 (dual) | Espressif ESP32-P4-Function-EV-Board v1.5.2 | Ethernet or 2.4 GHz Wi-Fi (ESP32-C6) | `c6` | Untested by author |
+| C6 (Wi-Fi only) | Espressif ESP32-P4-Function-EV-Board v1.5.2 | 2.4 GHz Wi-Fi only (ESP32-C6) | `c6-wifi` | Untested by author |
+| Ethernet only | ESP32-P4 with matching IP101 RMII wiring | Wired Ethernet only (no Wi-Fi) | `eth` | Untested by author |
+
+All variants require 16 MB flash, P4 silicon revision 3.1 through 3.99, active-low BOOT on GPIO35, and RESET on EN. Wi-Fi variants require ESP-Hosted 2.12.9 on the C5 or C6 coprocessor. Ethernet variants require IP101 at address 1, external clock on GPIO50, PHY reset on GPIO51, and the RMII pins in `firmware/main/network/network_eth.c`.
+
 ### Required parts
 
-- **Controller board**: Waveshare **ESP32-P4-NANO-WIFI6-DB** with 16 MB flash and P4 silicon revision 3.1 through 3.99. Its ESP32-C5 coprocessor must run ESP-Hosted 2.12.9. This board is the only release target.
+- **Controller board**: One supported ESP32-P4 board from the table above.
 - **RTL-SDR dongle**: One supported USB dongle from the table below.
 - **1090 MHz antenna**: Antenna, coax cable, and SMA adapter for your dongle.
 - **Power and cables**: 5 V USB-C power supply for normal operation, plus a USB data cable for initial flashing.
@@ -79,10 +92,6 @@ The pinned [esp-rtl-sdr](https://github.com/hardcoreerik/esp-rtl-sdr) driver rec
 | RTL-SDR Blog V4 Lite | R828S | `blog_v4l_r828s` | Unverified |
 | Nooelec NESDR SMArt V5 | R820 family | `nooelec_smart_v5_r820t2` | Unverified |
 | Nooelec XTR | Elonics E4000 | `e4000_experimental` | Unverified |
-
-### Experimental board profiles
-
-Source builds also include experimental profiles for the Espressif ESP32-P4-Function-EV-Board v1.5.2 (`c6`, `c6-wifi`, 2.4 GHz Wi-Fi only), Ethernet-only P4 boards (`eth`), and Wi-Fi-only Waveshare builds (`c5-wifi`). These profiles have no prebuilt releases. See [Build from source and maintainer checks](#build-from-source-and-maintainer-checks) for pin and build requirements.
 
 ## Features and architecture
 
