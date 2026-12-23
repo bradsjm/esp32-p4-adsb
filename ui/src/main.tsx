@@ -10,6 +10,7 @@ import {LiveTrend} from './components/LiveTrend';
 import {SignalPath,STALE,State,ago,currentFault,stages,summarize,symbols} from './components/SignalPath';
 import {BandForm} from './components/WifiBand';
 import {OutputNow,WifiLink} from './components/LinkHealth';
+import {Monitoring} from './components/Monitoring';
 import {Icon} from './components/Icon';
 import {activity,cpu,wifi,upload,radio,history,pause,play} from './icons';
 import '../style.css';
@@ -120,7 +121,8 @@ function Dashboard({live,shown,stale}:{live:Info;shown:Reading;stale:boolean}){
     </div>
     <div class={old} hidden={current!=='Decoder'}><Advanced decoder={dsp} options={dsp.options} locked={locked}/></div>
     <div class={old} hidden={current!=='Network'}><div class="cols">
-      {d.beast&&<div><OutputNow reading={shown} now={now} stale={stale}/><Beast feed={d.beast} locked={locked||stale}/></div>}
+      <div>{d.beast&&<><OutputNow reading={shown} now={now} stale={stale}/><Beast feed={d.beast} locked={locked||stale}/></>}
+        <Monitoring info={live} locked={locked||stale}/></div>
       {d.transport==='ethernet'
         ?<Ethernet reading={shown} now={now} stale={stale}>
           <EthernetIdentity info={live} locked={locked||!!frozen.value}/></Ethernet>

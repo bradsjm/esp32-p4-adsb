@@ -80,6 +80,8 @@ details.panel{padding-block:4px}details[open].panel{padding-bottom:16px}details:
 footer{justify-content:flex-end;margin-top:16px}.save{justify-content:flex-start;gap:8px}.save span{margin-left:auto;font-size:14px}
 label,input,select,progress{display:block;width:100%}label,fieldset>button{margin:14px 0}input,select{margin-top:6px;font-size:16px;border-color:var(--text-3)}
 .fields{display:grid;grid-template-columns:1.5fr 1fr;gap:14px}.fields label{min-width:0}
+/* Keep the copy result on the label line, so it does not move the controls below. */
+.copy{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;margin-bottom:8px}.copy .pair{grid-column:1/-1}.copy :is(label,input){margin:0}.copy label{width:auto}
 .option{display:grid;grid-template-columns:1fr 42px;gap:4px 16px;margin:0;padding:14px 0}
 .option small,.option .worth{grid-column:1/-1}.worth{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px}
 .cost{display:inline-flex;align-items:center;gap:8px;color:var(--text-2)}.segments,.bars{display:inline-flex;gap:2px;flex:none}.segments i{width:14px;height:8px;border-radius:2px;border:1px solid var(--text-3)}.segments .on,.bars .on{background:var(--text-2);border-color:var(--text-2)}
@@ -129,4 +131,4 @@ details>div+div{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
 @media(prefers-reduced-motion:no-preference){.gain-scale em{transition:transform 150ms cubic-bezier(.23,1,.32,1)}}
 @media(max-width:600px){#app{padding:16px 10px 32px}nav{grid-template-columns:repeat(3,1fr)}nav a{flex-direction:row;min-height:44px;padding:6px 1px;font-size:13px;gap:5px}nav .ic{width:17px;height:17px}
 section,fieldset,.panel{padding:14px}.fields{display:block}.stats{gap:6px;font-size:13px}.stats>div+div{padding-left:6px}.stats b{font-size:18px}.stats small{font-size:12px}.pair{gap:6px}header{gap:8px}header .logo{width:36px;height:36px;border-radius:10px}}
-@media(max-width:380px){.stats{display:block}.stats>div,.stats>div+div{display:flex;align-items:center;justify-content:space-between;gap:6px;border:0;padding:5px 0}.stats b{order:2;margin-left:auto}.save span{margin:0}nav a{font-size:12px;gap:3px}}
+@media(max-width:380px){.copy>*{grid-column:1/-1}.stats{display:block}.stats>div,.stats>div+div{display:flex;align-items:center;justify-content:space-between;gap:6px;border:0;padding:5px 0}.stats b{order:2;margin-left:auto}.save span{margin:0}nav a{font-size:12px;gap:3px}}
