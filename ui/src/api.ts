@@ -275,24 +275,42 @@ export const notice=signal('');
 export function acceptInfo(next:Info){
   device.value=advance(device.value,next,Date.now(),offline.value);
   offline.value=false;
+  failures=0;
+}
+// Settle after the last queued request, whether it succeeded or failed.
+let tail:Promise<unknown>=Promise.resolve();
+// Run one request at a time so this tab needs only one of the receiver's few HTTP connections.
+// Start timeouts inside the callback. A callback must not queue another request and wait for it.
+export function exclusive<T>(request:()=>Promise<T>):Promise<T>{
+  // Report the result to the caller, but never let a failure stop the queue.
+  const result=tail.then(request);
+  tail=result.catch(()=>{});
+  return result;
 }
 // Return the actual device error on a rejected change.
-export async function api<T>(path:string,body?:string):Promise<T>{
-  // Bound a request even in a captive browser without AbortSignal.timeout.
-  const controller=new AbortController();
-  // Allow a full WiFi scan.
-  const timer=setTimeout(()=>controller.abort(),path.endsWith('scan')?25000:path==='/api/gain'?8000:5000);
-  try{
-    // Disable cached trial state.
-    const response=await fetch(path,{method:body===undefined?'GET':'POST',body,cache:'no-store',signal:controller.signal});
-    if(!response.ok)throw Error(await response.text());
-    return await response.json();
-  }finally{clearTimeout(timer)}
+export function api<T>(path:string,body?:string):Promise<T>{
+  return exclusive(async()=>{
+    // Bound a request even in a captive browser without AbortSignal.timeout.
+    const controller=new AbortController();
+    // Allow a full WiFi scan.
+    const timer=setTimeout(()=>controller.abort(),path.endsWith('scan')?25000:path==='/api/gain'?8000:5000);
+    try{
+      // Disable cached trial state.
+      const response=await fetch(path,{method:body===undefined?'GET':'POST',body,cache:'no-store',signal:controller.signal});
+      if(!response.ok)throw Error(await response.text());
+      return await response.json();
+    }finally{clearTimeout(timer)}
+  });
 }
 // Invalidate replies started before a write, even if they finish after its readback.
 let revision=0;
+// Count failed polls since the last accepted response.
+let failures=0;
+// Identify the scheduled poll, or zero while one is running.
+let timer=0;
 // Only one refresh can be in flight, including after the tab becomes visible.
 export async function poll(){
+  timer=0;
   if(!document.hidden&&!busy.value){
     // A settings request can complete between this request and its response.
     const start=revision;
@@ -300,10 +318,18 @@ export async function poll(){
       // Check the busy flag again after awaiting a radio response.
       const next=await api<Info>('/api/info');
       if(!busy.value&&start===revision)acceptInfo(next);
-    }catch{if(start===revision&&!busy.value)offline.value=true}
+    }catch{if(start===revision&&!busy.value){offline.value=true;failures++}}
   }
-  setTimeout(poll,1000);
+  // Wait 1, 2, 4, 8, then 10 seconds after consecutive failures, so that waiting tabs do not crowd out other clients.
+  timer=window.setTimeout(poll,Math.min(10000,1000*2**Math.max(0,failures-1)));
 }
+// Retry at once when the user returns to a tab that is waiting after a failure.
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden||!failures)return;
+  failures=0;
+  // A running poll schedules its own successor.
+  if(timer){clearTimeout(timer);void poll()}
+});
 // Stage only the policy. The receiver keeps credentials and requires a separate confirmation.
 export async function stageBand(band:WifiBand):Promise<void>{
   // Never carry the old IP into the confirmation screen during a reconnect.

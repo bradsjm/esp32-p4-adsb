@@ -172,7 +172,7 @@ function Chart({first,rows}:Loaded){
 }
 
 // Load the newest records again whenever the receiver saves one. Mount this only on a visible page.
-function useRecords({first,last}:NonNullable<Info['history']>,need:number){
+function useRecords({first,last}:NonNullable<Info['history']>,boot:number|undefined,need:number){
   // Retry independently of the next SD write.
   const [attempt,retry]=useState(0);
   // Keep the requested size with the rows, because a short log returns fewer rows.
@@ -183,12 +183,12 @@ function useRecords({first,last}:NonNullable<Info['history']>,need:number){
     if(!last)return;
     // Cancel the old range when navigating away or changing the selection.
     const controller=new AbortController();
-    loadHistory(first,last,need,controller.signal).then(rows=>{
+    loadHistory(boot,first,last,need,controller.signal).then(rows=>{
       if(controller.signal.aborted)return;
       setLoaded({first:last-rows.length+1,rows,need});fail(false);
     }).catch(()=>{if(!controller.signal.aborted)fail(true)});
     return ()=>controller.abort();
-  },[first,last,need,attempt]);
+  },[boot,first,last,need,attempt]);
   return {loaded,failed,clear:()=>fail(false),again:()=>{fail(false);retry(attempt+1)}};
 }
 // Choose how many recorded intervals a chart shows. Each interval normally spans a minute.
@@ -197,13 +197,13 @@ function Periods({count,select}:{count:number;select:(n:number)=>void}){
     onClick={()=>{if(n!==count)select(n)}}>{n===15?'15 min':n===60?'1 hour':'6 hours'}</button>)}</div>;
 }
 // Read history only on Overview. Never infer uninterrupted wall time across restarts.
-export function History({log,rate}:{log:NonNullable<Info['history']>;rate:number|null}){
+export function History({log,boot,rate}:{log:NonNullable<Info['history']>;boot:number|undefined;rate:number|null}){
   // The storage state explains missing records.
   const {last,state}=log;
   // Fit the overview to one hour by default.
   const [count,select]=useState(60);
   // Always load enough slots for the one-hour reference range.
-  const {loaded,failed,clear,again}=useRecords(log,Math.max(60,count));
+  const {loaded,failed,clear,again}=useRecords(log,boot,Math.max(60,count));
   // Keep the same array between live updates. Show the loaded records until a larger range arrives.
   const visible=useMemo(()=>{
     if(!loaded)return null;
@@ -228,13 +228,13 @@ export function History({log,rate}:{log:NonNullable<Info['history']>;rate:number
 // Keep a fixed scale, so a change of one decibel looks small and the weak limit stays visible.
 const TOP=-30,BOTTOM=-90,WEAK=-75;
 // Show the Wi-Fi signal at the end of each recorded interval.
-export function SignalHistory({log}:{log:NonNullable<Info['history']>}){
+export function SignalHistory({log,boot}:{log:NonNullable<Info['history']>;boot:number|undefined}){
   // The storage state explains missing records.
   const {last,state}=log;
   // Match the default range of the message history.
   const [count,select]=useState(60);
   // Use the same reads as the message history.
-  const {loaded,failed,clear,again}=useRecords(log,count);
+  const {loaded,failed,clear,again}=useRecords(log,boot,count);
   // Show the loaded records until a larger range arrives.
   const rows=loaded?loaded.rows.slice(-count):[],shown={first:loaded?loaded.first+loaded.rows.length-rows.length:0,rows};
   // The firmware records zero without a connection.

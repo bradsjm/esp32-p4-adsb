@@ -1,5 +1,5 @@
 import {signal} from '@preact/signals';
-import {acceptInfo,api,busy,notice,offline,type Info} from '../api';
+import {acceptInfo,api,busy,exclusive,notice,offline,type Info} from '../api';
 import {Icon} from './Icon';
 import {check,circle,fault} from '../icons';
 
@@ -28,7 +28,7 @@ function reach(name:string){
 function build(version:string,date?:string|null){return version+(date?', built '+date:'')}
 // Send the app as a raw binary, never as a multipart form.
 function upload(file:File){
-  return new Promise<void>((resolve,reject)=>{
+  return exclusive(()=>new Promise<void>((resolve,reject)=>{
     // XMLHttpRequest exposes upload progress in captive browsers.
     const x=new XMLHttpRequest();
     x.open('POST','/ota');x.setRequestHeader('OTA-Type','ota_fw');x.timeout=190000;
@@ -36,7 +36,7 @@ function upload(file:File){
     x.onerror=x.ontimeout=()=>reject(Error('Upload interrupted. Check the running firmware.'));
     x.onload=()=>x.status===200?resolve():reject(Error(x.responseText));
     x.send(file);
-  });
+  }));
 }
 // Match the new slot and ELF identity before and after accepting a trial.
 async function change(info:Info,file?:File){
@@ -90,27 +90,29 @@ async function restart(info:Info){
   let accepted=false;
   operation.value={label:'Restarting receiver',steps:[],step:0,error:null};
   try{
-    // Reserve enough time for each bounded request before polling again.
+    accepted=await exclusive(async()=>{
+      // Support captive browsers without AbortSignal.timeout.
+      const controller=new AbortController();
+      // Bound both response headers and any rejection body.
+      const timer=setTimeout(()=>controller.abort(),5000);
+      try{
+        // A reset can close the socket before its reply. Never repeat the POST.
+        const response=await fetch('/api/restart',{method:'POST',signal:controller.signal}).catch(()=>null);
+        if(response&&!response.ok)throw Error(await response.text());
+        return !!response;
+      }finally{clearTimeout(timer)}
+    });
+    // The hotspot disappears on restart. A pending wired address also changes the destination.
+    const manual=info.transport==='wifi'&&info.setup_override,eth=info.ethernet;
+    if(manual||eth?.pending){
+      reconnect=true;
+      notice.value=(accepted?'Restart request accepted. ':'No response to the restart request. ')+
+        (manual?'Reconnect to the selected network and open '+info.hostname+'.local.':
+          eth?.dhcp?"Find the receiver in the router's DHCP leases.":'Open http://'+eth?.ip+'/');
+      return;
+    }
+    // Start after the queued request. Reserve enough time for each bounded request before polling again.
     const end=Date.now()+60000;
-    // Support captive browsers without AbortSignal.timeout.
-    const controller=new AbortController();
-    // Bound both response headers and any rejection body.
-    const timer=setTimeout(()=>controller.abort(),5000);
-    try{
-      // A reset can close the socket before its reply. Never repeat the POST.
-      const response=await fetch('/api/restart',{method:'POST',signal:controller.signal}).catch(()=>null);
-      if(response&&!response.ok)throw Error(await response.text());
-      accepted=!!response;
-      // The hotspot disappears on restart. A pending wired address also changes the destination.
-      const manual=info.transport==='wifi'&&info.setup_override,eth=info.ethernet;
-      if(manual||eth?.pending){
-        reconnect=true;
-        notice.value=(response?'Restart request accepted. ':'No response to the restart request. ')+
-          (manual?'Reconnect to the selected network and open '+info.hostname+'.local.':
-            eth?.dhcp?"Find the receiver in the router's DHCP leases.":'Open http://'+eth?.ip+'/');
-        return;
-      }
-    }finally{clearTimeout(timer)}
     while(Date.now()+6000<=end){
       await new Promise(resolve=>setTimeout(resolve,1000));
       // The original server can still answer before the scheduled reset.

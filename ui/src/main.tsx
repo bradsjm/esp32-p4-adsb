@@ -68,7 +68,7 @@ function Overview({reading,stale}:{reading:Reading;stale:boolean}){
       <small>Rates cover {s.seconds.toFixed(1)} seconds. {s.aircraft_minute===undefined?'Counting aircraft for the first minute of samples.':s.aircraft_minute===null?'Too many aircraft addresses to count reliably.':'Aircraft need two DF17 messages in the same minute.'}</small></>:
       <p>{!rx.shadow_enabled?<a href="#/receiver">Enable monitoring in Receiver for live rates.</a>:'Waiting for continuous samples.'}</p>}
   </section><LiveTrend reading={reading} stale={stale}/></div>
-  {d.history&&<History log={d.history} rate={stale?null:s?.messages_s??null}/>}</>;
+  {d.history&&<History log={d.history} boot={d.boot_id} rate={stale?null:s?.messages_s??null}/>}</>;
 }
 
 // Keep a stored panic separate from the current boot.
@@ -158,7 +158,7 @@ function Dashboard({live,shown,stale}:{live:Info;shown:Reading;stale:boolean}){
             <SetupWizard info={live} finish={home} paused={locked||stale}/></details></section>
           {live.ethernet&&<EthernetAddress info={live} locked={locked||stale}/>}
         </div>}</div></div>
-    {current==='Network'&&d.transport==='wifi'&&d.history&&<SignalHistory log={d.history}/>}
+    {current==='Network'&&d.transport==='wifi'&&d.history&&<SignalHistory log={d.history} boot={d.boot_id}/>}
     {current==='Diagnostics'&&<Diagnostics d={d} live={live} stale={stale}/>}
     {current==='Firmware'&&<FirmwareUpdate info={live}/>}
   </>;
