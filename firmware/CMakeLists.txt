@@ -23,7 +23,9 @@ else()
     set(ADSB_HAS_ETH 0)
 endif()
 # Embed the release version in every board image.
+# x-release-please-start-version
 set(PROJECT_VER "1.0.1")
+# x-release-please-end
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(${ADSB_PROJECT_NAME})
 
