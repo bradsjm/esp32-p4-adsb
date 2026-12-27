@@ -581,7 +581,7 @@ Release Please opens or updates a PR for `PROJECT_VER` in `firmware/CMakeLists.t
 
 The release workflow builds one `-install.bin` and one `-ota.bin` per profile. It publishes the release only after it verifies all six images, `adsb-p4-source.tar.gz`, and `SHA256SUMS.txt`. These checks do not test hardware.
 
-Hosted Renovate manages the UI dependencies and GitHub Actions. On Mondays (UTC), it groups minor and patch updates that are at least seven days old. Routine major updates require approval in the Dependency Dashboard. Security fixes get separate PRs without the schedule, wait, or dashboard approval. GitHub automatically squash-merges minor and patch updates after checks pass. Merge all major updates manually, including major security fixes. Update ESP-IDF, its managed components, and the patched RTL-SDR driver manually.
+Hosted Renovate manages the UI dependencies and GitHub Actions. On Mondays (UTC), it groups minor and patch updates that are at least seven days old. Routine major updates require approval in the Dependency Dashboard. For dependencies covered by Dependabot alerts, Renovate opens separate security PRs without the schedule, wait, or dashboard approval. Do not rely on alerts for GitHub Actions pinned to commit hashes or indirect Bun dependencies. GitHub automatically squash-merges minor and patch updates after checks pass. Merge all major updates manually, including major security fixes. Update ESP-IDF, its managed components, and the patched RTL-SDR driver manually.
 
 To check packaging locally, replace `X.Y.Z` with `PROJECT_VER`. Append profile names to build a subset.
 
