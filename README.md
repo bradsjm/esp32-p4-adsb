@@ -568,20 +568,27 @@ Never mix files across builds or flash a different profile over the air. Check o
 
 #### Maintainer Release Checks
 
-Pull requests and pushes to `main` validate `c5`, `c6`, and `eth`. Push a tag that matches `v` plus `PROJECT_VER` in `firmware/CMakeLists.txt` to create a draft release. Each profile has one `-install.bin` and one `-ota.bin`. The release also includes `adsb-p4-source.tar.gz` and `SHA256SUMS.txt`.
+Pull requests and pushes to `main` build and validate the `c5`, `c6`, and `eth` profiles. All three checks must pass before merge.
+
+Use Conventional Commits for PR titles. Release Please reads the squash commits on `main`:
+
+- `fix:` and `fix(deps):` trigger a patch release.
+- `feat:` triggers a minor release.
+- `feat!:` or a `BREAKING CHANGE:` footer triggers a major release.
+- `docs:` and `chore:` do not trigger a release on their own.
+
+Release Please opens or updates a PR for `PROJECT_VER` in `firmware/CMakeLists.txt`, `CHANGELOG.md`, and `.release-please-manifest.json`. After the checks pass, GitHub automatically squash-merges the PR. Release Please creates a draft release and tag `vX.Y.Z`. Do not push release tags manually.
+
+The release workflow builds one `-install.bin` and one `-ota.bin` per profile. It publishes the release only after it verifies all six images, `adsb-p4-source.tar.gz`, and `SHA256SUMS.txt`. These checks do not test hardware.
+
+Hosted Renovate manages the UI dependencies and GitHub Actions. On Mondays (UTC), it groups minor and patch updates that are at least seven days old. Routine major updates require approval in the Dependency Dashboard. Security fixes get separate PRs without the schedule, wait, or dashboard approval. GitHub automatically squash-merges minor and patch updates after checks pass. Merge all major updates manually, including major security fixes. Update ESP-IDF, its managed components, and the patched RTL-SDR driver manually.
+
+To check packaging locally, replace `X.Y.Z` with `PROJECT_VER`. Append profile names to build a subset.
 
 ```sh
-python3 tools/release.py v1.0.1
+python3 tools/release.py vX.Y.Z
 (cd firmware/build/release && sha256sum -c SHA256SUMS.txt)
 ```
-
-Pass one or more board names to package a subset locally (for example `python3 tools/release.py v1.0.1 c5`).
-
-Before manual publication:
-
-1. Verify the draft downloads against `SHA256SUMS.txt`.
-2. Check the source link on the **Firmware** tab and the notices in `adsb-p4-source.tar.gz`.
-3. List the hardware and checks used for the release in the release notes.
 
 </details>
 
