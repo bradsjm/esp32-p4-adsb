@@ -20,6 +20,17 @@ Run commands from the repository root. Use Git, Bash, Bun, Node.js 22.12 or late
 
 Do not commit generated builds, managed dependencies or local settings. Report which checks ran and which device behavior remains unverified. A successful build does not verify reception, Wi-Fi or update rollback.
 
+## Release commits
+
+Use Conventional Commits for pull request titles. Release Please reads the squash commits on `main`:
+
+- `fix:` and `fix(deps):` trigger a patch release.
+- `feat:` triggers a minor release.
+- `feat!:` or a `BREAKING CHANGE:` footer triggers a major release.
+- `docs:` and `chore:` do not trigger a release on their own.
+
+Do not push release tags manually.
+
 ## Device access
 
 Do not flash a board or run `tools/ota.sh` without explicit approval for the target device. The update script uploads and confirms firmware. It is not a validation command. Never install the application alone on the factory partition layout.
