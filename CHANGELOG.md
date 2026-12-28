@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.4](https://github.com/bradsjm/esp32-p4-adsb/compare/v1.0.3...v1.0.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** update dependency vite to v8.4.6 ([#8](https://github.com/bradsjm/esp32-p4-adsb/issues/8)) ([56d0f39](https://github.com/bradsjm/esp32-p4-adsb/commit/56d0f39a7536d6cd092f115f24fbd222a8e9bf82))
+
 ## [1.0.3](https://github.com/bradsjm/esp32-p4-adsb/compare/v1.0.2...v1.0.3) (2026-12-28)
 
 
