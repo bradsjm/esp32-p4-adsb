@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.5](https://github.com/bradsjm/esp32-p4-adsb/compare/v1.0.4...v1.0.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** update dependency node to v26 ([#4](https://github.com/bradsjm/esp32-p4-adsb/issues/4)) ([b92e5a6](https://github.com/bradsjm/esp32-p4-adsb/commit/b92e5a6da507285527e68f0d806f68241169bb88))
+
 ## [1.0.4](https://github.com/bradsjm/esp32-p4-adsb/compare/v1.0.3...v1.0.4) (2026-12-28)
 
 

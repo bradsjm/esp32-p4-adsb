@@ -24,7 +24,7 @@ else()
 endif()
 # Embed the release version in every board image.
 # x-release-please-start-version
-set(PROJECT_VER "1.0.4")
+set(PROJECT_VER "1.0.5")
 # x-release-please-end
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(${ADSB_PROJECT_NAME})
