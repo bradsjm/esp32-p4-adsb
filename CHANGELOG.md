@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/bradsjm/esp32-p4-adsb/compare/v1.0.6...v1.1.0) (2026-12-30)
+
+
+### Features
+
+* add three decoder profiles and restrict two-bit ADS-B repair to weak bits ([#13](https://github.com/bradsjm/esp32-p4-adsb/issues/13)) ([4b3fbbf](https://github.com/bradsjm/esp32-p4-adsb/commit/4b3fbbfb0554c8b4cc023e677ffc8f3ea9eb2a38))
+
 ## [1.0.6](https://github.com/bradsjm/esp32-p4-adsb/compare/v1.0.5...v1.0.6) (2026-12-30)
 
 
