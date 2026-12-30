@@ -38,9 +38,15 @@ static int read_saved(void)
     esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_ERR_NVS_NOT_FOUND) return MODES_DEFAULT;
     if (err) return -1;
-    // A single byte contains all eight options.
-    uint8_t value = 0;
-    err = nvs_get_u8(handle, "decoder_v1", &value);
+    // Read the old byte only until the first successful save in the wider format.
+    modes_options_t value = 0;
+    err = nvs_get_u16(handle, "decoder_v2", &value);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        // Preserve the original key for firmware rollback.
+        uint8_t legacy = 0;
+        err = nvs_get_u8(handle, "decoder_v1", &legacy);
+        value = legacy;
+    }
     nvs_close(handle);
     // A missing key uses the readsb-matching factory default.
     if (err == ESP_ERR_NVS_NOT_FOUND) return MODES_DEFAULT;
@@ -60,12 +66,12 @@ void decoder_options_load(void)
 bool decoder_options_save(modes_options_t mask)
 {
     if (!modes_allowed(mask)) return false;
-    // Keep the startup byte independent of Wi-Fi, gain and Beast settings.
+    // Keep the startup mask independent of Wi-Fi, gain and Beast settings.
     nvs_handle_t handle;
     // Verify the effective value even if the commit reports an error.
     esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (!err) {
-        err = nvs_set_u8(handle, "decoder_v1", mask);
+        err = nvs_set_u16(handle, "decoder_v2", mask);
         if (!err) err = nvs_commit(handle);
         nvs_close(handle);
     }
@@ -113,7 +119,7 @@ void decoder_options_commit_block(const modes_t *state, unsigned broadcasts, int
         *slot = (bucket_t){.generation = generation, .minute = minute};
     // Remove only new clean broadcasts from the external callback count.
     unsigned extra = 0, experimental = 0;
-    for (unsigned i = 0; i < 8; i++) {
+    for (unsigned i = 0; i < MODES_OPTION_COUNT; i++) {
         // Skip any inactive or unsuccessful recovery paths.
         unsigned count = state->credits.counts[i];
         if (!count) continue;
@@ -141,7 +147,7 @@ static void add(decoder_window_t *sum, const decoder_window_t *part)
     sum->stock_es += part->stock_es;
     sum->extra_es += part->extra_es;
     sum->experimental_es += part->experimental_es;
-    for (unsigned i = 0; i < 8; i++) {
+    for (unsigned i = 0; i < MODES_OPTION_COUNT; i++) {
         sum->counts[i] += part->counts[i];
         sum->es_counts[i] += part->es_counts[i];
     }

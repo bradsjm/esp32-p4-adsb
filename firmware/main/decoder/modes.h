@@ -6,11 +6,17 @@
 typedef void (*modes_emit_t)(const uint8_t *bytes, size_t length, uint64_t ticks, uint8_t signal);
 
 // Persist these bits in the same order as the per-option counts.
-typedef uint8_t modes_options_t;
-// The high nibble selects experimental replies.
+typedef uint16_t modes_options_t;
+// Bits four and above select experimental replies.
 enum {
     MODES_CACHE = 1, MODES_RETRY = 2, MODES_AIR = 4, MODES_WEAK = 8,
-    MODES_ONE = 16, MODES_HEADER = 32, MODES_TWO = 64, MODES_AC = 128
+    MODES_ONE = 16, MODES_HEADER = 32, MODES_TWO = 64, MODES_AC = 128,
+    // Retry uncertain ADS-B broadcasts and all-call replies independently.
+    MODES_CONFIDENCE = 256, MODES_DF11 = 512,
+    // Index all counter vectors by the option's bit position.
+    MODES_OPTION_COUNT = 10,
+    // These paths defer delivery until a clean adjacent alignment has been ruled out.
+    MODES_REPAIRS = MODES_ONE | MODES_HEADER | MODES_CONFIDENCE | MODES_DF11
 };
 
 // Follow readsb defaults: known-aircraft memory, multi-phase demodulation, air-to-air replies, single-bit correction
@@ -20,13 +26,13 @@ enum { MODES_DEFAULT = MODES_CACHE | MODES_RETRY | MODES_AIR | MODES_ONE | MODES
 // Reject unsupported masks before narrowing the JSON number.
 static inline int modes_allowed(unsigned mask)
 {
-    return mask <= 255 && (!(mask & MODES_TWO) || (mask & MODES_ONE));
+    return mask < (1u << MODES_OPTION_COUNT) && (!(mask & MODES_TWO) || (mask & MODES_ONE));
 }
 
 // Accumulate credits between worker publications.
 typedef struct {
     // Count one successful path per preamble and identify its broadcast subset.
-    uint32_t counts[8], es_counts[8];
+    uint32_t counts[MODES_OPTION_COUNT], es_counts[MODES_OPTION_COUNT];
 } modes_counts_t;
 
 // Initialize the immutable repair lookup before starting the worker.
@@ -52,8 +58,10 @@ typedef struct {
     modes_counts_t credits;
     // Delay repair credit until the adjacent clean alignment has been checked.
     uint64_t pending_sample;
+    // Keep the repair marker next to its sample for the frequent flush check.
+    modes_options_t pending_bit;
     // Preserve the original alignment and signal through the clean-neighbor check.
-    uint8_t pending[14], pending_bit, pending_phase, pending_signal;
+    uint8_t pending[14], pending_phase, pending_signal;
     // Keep optional forwarding independent of ordinary reception and gain metrics.
     modes_emit_t experimental;
 } modes_t;

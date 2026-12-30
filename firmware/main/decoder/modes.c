@@ -376,30 +376,186 @@ static uint8_t payload_signal(const uint8_t *m, unsigned phase, unsigned length)
     return amplitude >= 1 ? 255 : (uint8_t)(255 * amplitude + 0.5f);
 }
 
-// Inspect a private copy after all clean attempts have failed.
-static void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
+// Combine the two half_bit weights for each shared bin on the P4.
+static inline int margin(const uint8_t *p, int offset)
 {
-    // Never pass repaired bytes to the ordinary validator.
-    uint8_t msg[14];
-    if (slice(s, m, phase, false, msg, mask & MODES_HEADER) != 14) return;
+    // Only offset four spans four samples instead of three.
+    if (offset == 4) return p[0] - p[3] + 5 * (p[1] - p[2]);
+    return (5 - offset) * p[0] + (2 * offset - 3) * p[1] - (2 + offset) * p[2];
+}
+
+// Reject ties in the DF or address before initializing the repair workspace.
+static inline unsigned protected_field(const uint8_t *m, unsigned tick, unsigned count, unsigned *total)
+{
+    // Step twelve ticks at a time without dividing inside the loop.
+    const uint8_t *p = m + tick / 5;
+    // Track the residual ticks within a sample.
+    unsigned offset = tick % 5, value = 0;
+    while (count--) {
+        // Neither a zero DF nor a zero address is eligible for these repairs.
+        const int delta = margin(p, offset);
+        if (!delta) return 0;
+        value = (value << 1) | (delta > 0);
+        *total += abs(delta);
+        // Two residual ticks sometimes advance the cursor by a third bin.
+        const unsigned carry = offset >= 3;
+        p += 2 + carry;
+        offset = offset + 2 - 5 * carry;
+    }
+    return value;
+}
+
+// Try one payload alignment without changing the ordinary slicer or the address cache.
+static unsigned confidence(modes_t *s, const uint8_t *m, int phase, unsigned mask, uint8_t *msg)
+{
+    // The scan guarantees enough samples for the five-bit DF.
+    const unsigned start = 96 + phase;
+    // Accumulate confidence over the entire frame, including protected fields.
+    unsigned total = 0;
+    // Reject other formats before slicing the address.
+    const unsigned df = protected_field(m, start, 5, &total);
+    // Only a broadcast or all-call can enter the corresponding repair path.
+    const bool short_reply = df == 11;
+    if (short_reply ? !(mask & MODES_DF11) : (!(mask & MODES_CONFIDENCE) || (df != 17 && df != 18)))
+        return 0;
+    // Check the last bin once, including partial input at the end of a capture.
+    const unsigned bits = short_reply ? 56 : 112;
+    if ((start + bits * 12 - 1) / 5 >= s->received - s->next) return 0;
+    // Keep the address in a register and avoid ranking bits for unknown aircraft.
+    const unsigned address = protected_field(m, start + 8 * 12, 24, &total);
+    if (!address || !known(s, address, mask)) return 0;
+
+    // Pack margin and bit index in one register so equal margins favor earlier bits.
+    unsigned weak[6];
+    memset(weak, 0xff, sizeof weak);
+    msg[0] = df << 3;
+    msg[1] = address >> 16;
+    msg[2] = address >> 8;
+    msg[3] = address;
+    memset(msg + 4, 0, 10);
+    // Record at most one erasure, initially sliced as zero.
+    bool tied = false;
+    // Rank the three capability bits and the payload, skipping the address.
+    for (unsigned bit = 5; bit < bits; bit++) {
+        if (bit == 8) bit = 32;
+        // Reuse the same overlapping-bin weights as the protected fields.
+        const unsigned tick = start + bit * 12;
+        // The sign is the hard decision and the magnitude is its confidence.
+        const int delta = margin(m + tick / 5, tick % 5);
+        msg[bit / 8] |= (delta > 0) << (7 - bit % 8);
+        total += abs(delta);
+        // Preserve all seven interrogator bits, including on a tie.
+        if (short_reply && bit >= 49) {
+            if (!delta) return 0;
+            continue;
+        }
+        if (!delta) {
+            if (tied) return 0;
+            tied = true;
+        }
+        // Reject most bits with one comparison once the six slots are full.
+        const unsigned rank = (abs(delta) << 8) | bit;
+        if (rank >= weak[5]) continue;
+        // Keep only the weakest six decisions in increasing order.
+        unsigned i = 5;
+        while (i && rank < weak[i - 1]) {
+            weak[i] = weak[i - 1];
+            i--;
+        }
+        weak[i] = rank;
+    }
+
+    // A valid slice without an erasure belongs exclusively to ordinary decoding.
+    const unsigned syndrome = parity(msg, bits / 8);
+    // DF11 overlays an interrogator code on the low parity bits.
+    const unsigned limit = short_reply ? 79 : 0;
+    // Credit only this path, even when two weak decisions are corrected.
+    const unsigned option = short_reply ? MODES_DF11 : MODES_CONFIDENCE;
+    if (syndrome <= limit) return tied ? option : 0;
+
+    // A tied bit consumes one decision even when zero was the correct value.
+    const bool pairs = !short_reply && (mask & MODES_TWO);
+    // Admit margins no larger than half the mean, without division or floating point.
+    unsigned count = 0;
+    while (count < 6 && (weak[count] >> 8) * (2 * bits) <= total) count++;
+    for (unsigned i = 0; i < count; i++) {
+        // Right-align short-frame bits in the existing 112-bit syndrome table.
+        const unsigned bit = weak[i] & 255;
+        // XOR tests a flip without mutating the message or rerunning parity.
+        const unsigned remaining = syndrome ^ single[bit + 112 - bits];
+        if (remaining <= limit) {
+            msg[bit / 8] ^= 128 >> (bit % 8);
+            return option;
+        }
+        if (tied && !pairs) break;
+    }
+    if (pairs) {
+        for (unsigned i = 0; i + 1 < count; i++) {
+            // With an erasure only pairs containing the first ranked bit are eligible.
+            const unsigned a = weak[i] & 255;
+            for (unsigned j = i + 1; j < count; j++) {
+                // At most fifteen pairs need a syndrome comparison.
+                const unsigned b = weak[j] & 255;
+                if ((single[a] ^ single[b]) != syndrome) continue;
+                msg[a / 8] ^= 128 >> (a % 8);
+                msg[b / 8] ^= 128 >> (b % 8);
+                return option;
+            }
+            if (tied) break;
+        }
+    }
+    return 0;
+}
+
+// Preserve the existing header and parity repairs ahead of confidence recovery.
+static unsigned primary_repair(modes_t *s, const uint8_t *m, int phase, unsigned mask, uint8_t *msg)
+{
+    if (slice(s, m, phase, false, msg, mask & MODES_HEADER) != 14) return 0;
     // Require independent evidence for the unmodified address.
     unsigned df = msg[0] >> 3;
-    if (!known(s, msg[1] << 16 | msg[2] << 8 | msg[3], mask)) return;
-    // Do not count adjacent alignments as separate repairs.
-    if (s->pending_bit) return;
+    if (!known(s, msg[1] << 16 | msg[2] << 8 | msg[3], mask)) return 0;
     if ((mask & MODES_HEADER) && ((1u << df) & 0x02290002u)) {
         msg[0] = (17 << 3) | (msg[0] & 7);
-        if (!parity(msg, 14)) s->pending_bit = MODES_HEADER;
-    } else if ((mask & MODES_ONE) && (df == 17 || df == 18)) {
-        // Only eligible payload or parity bits can change.
-        s->pending_bit = repair(msg, parity(msg, 14), mask);
+        return !parity(msg, 14) ? MODES_HEADER : 0;
     }
-    if (s->pending_bit) {
-        s->pending_sample = s->next;
-        s->pending_phase = phase;
-        s->pending_signal = payload_signal(m, phase, 14);
-        memcpy(s->pending, msg, 14);
+    if ((mask & MODES_ONE) && (df == 17 || df == 18))
+        return repair(msg, parity(msg, 14), mask);
+    return 0;
+}
+
+// Keep the optional repair search out of the P4's hot candidate code at -O3.
+static __attribute__((noinline)) void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
+{
+    if (s->pending_bit & (MODES_HEADER | MODES_ONE | MODES_TWO)) return;
+    // An existing primary repair also takes priority over an adjacent confidence result.
+    uint8_t msg[14];
+    // Keep repaired bytes private until parity and address checks succeed.
+    unsigned option = 0;
+    if (mask & (MODES_HEADER | MODES_ONE)) option = primary_repair(s, m, phase, mask, msg);
+    if (!option) {
+        if (s->pending_bit || !(mask & (MODES_CONFIDENCE | MODES_DF11))) return;
+        // Keep the preamble timestamp even when the payload starts a tick early or late.
+        static const int8_t offsets[] = {0, -1, 1};
+        for (unsigned i = 0; i < 3; i++) {
+            // Reject conflicting recoveries across the three alignments.
+            uint8_t candidate[14];
+            // A zero result means this alignment gave no qualified repair.
+            const unsigned result = confidence(s, m, phase + offsets[i], mask, candidate);
+            if (!result) continue;
+            if (option) {
+                if (memcmp(msg, candidate, 14)) return;
+            } else {
+                option = result;
+                memcpy(msg, candidate, 14);
+            }
+        }
+        if (!option) return;
     }
+    s->pending_bit = option;
+    s->pending_sample = s->next;
+    s->pending_phase = phase;
+    s->pending_signal = payload_signal(m, phase, option == MODES_DF11 ? 7 : 14);
+    memcpy(s->pending, msg, 14);
 }
 
 // Keep the detected preamble as the time reference even when payload timing differs.
@@ -440,10 +596,10 @@ static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, con
         if (length) option = MODES_RETRY;
     }
     if (!length) {
-        if (mask & (MODES_HEADER | MODES_ONE)) experiment(s, m, phase, mask);
+        if (mask & MODES_REPAIRS) experiment(s, m, phase, mask);
         return;
     }
-    if (mask & (MODES_ONE | MODES_HEADER)) s->pending_bit = 0;
+    if (mask & MODES_REPAIRS) s->pending_bit = 0;
     if (weak && option != MODES_AIR) option = MODES_WEAK;
     if (option) credit(s, option, msg, length);
     emit(msg, length, (5 * s->next + phase + 768) & 0xffffffffffffULL, payload_signal(m, phase, length));
@@ -467,11 +623,13 @@ static __attribute__((noinline)) void candidate_enabled(modes_t *s, const uint8_
 static inline void flush_repair(modes_t *s)
 {
     if (!s->pending_bit || s->next <= s->pending_sample + 1) return;
-    credit(s, s->pending_bit, s->pending, 14);
+    // Short all-call replies must stay out of the broadcast counters and long Beast frames.
+    const unsigned length = s->pending_bit == MODES_DF11 ? 7 : 14;
+    credit(s, s->pending_bit, s->pending, length);
     if (s->experimental) {
         // The current scan position can already be in the next input block.
         const uint64_t ticks = (5 * s->pending_sample + s->pending_phase + 768) & 0xffffffffffffULL;
-        s->experimental(s->pending, 14, ticks, s->pending_signal);
+        s->experimental(s->pending, length, ticks, s->pending_signal);
     }
     s->pending_bit = 0;
 }
@@ -554,7 +712,7 @@ void modes_feed(modes_t *s, const uint8_t *iq, size_t pairs, modes_emit_t emit)
     // Positive three-tick offsets can require one additional bin.
     const unsigned limit = mask & MODES_RETRY ? 223 : 224;
     // Only these two predicates change work inside the scan loop.
-    const bool repair_on = mask & (MODES_ONE | MODES_HEADER);
+    const bool repair_on = mask & MODES_REPAIRS;
     if (mask & MODES_AC) {
         if (repair_on) feed(s, iq, pairs, emit, mask, limit, false, true, true);
         else feed(s, iq, pairs, emit, mask, limit, false, true, false);

@@ -7,7 +7,7 @@ typedef struct {
     // Separate normal and experimental reception.
     uint64_t stock_es, extra_es, experimental_es;
     // Preserve totals and the subset comparable to the baseline.
-    uint64_t counts[8], es_counts[8];
+    uint64_t counts[MODES_OPTION_COUNT], es_counts[MODES_OPTION_COUNT];
 } decoder_window_t;
 
 // Capture all public values at a single worker publication boundary.

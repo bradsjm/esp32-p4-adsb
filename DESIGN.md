@@ -211,7 +211,7 @@ The stage shows the first concern. Network lists all of them.
 - **Wi-Fi signal history**: 100px plot with a 3px teal step line on a fixed scale from -30 to -90 dBm. A 1px `--text` line marks the weak limit, -75 dBm. Text gives the range and the limit. The chart has no selection.
 - **History conditions** (`.band`): 8px `--warn-text` marks below a history plot, one row per condition, with its name and interval numbers. Omit a condition that did not occur.
 - **Wi-Fi bars**: Four 5px bars at 6, 10, 14 and 18px height. Always show the quality word and dBm value. The words are Strong from -55 dBm, Good from -67 dBm, Fair from -75 dBm, then Weak.
-- **CPU cost**: Segments of 14px by 8px with a 2px gap and a text label.
+- **CPU cost**: Segments of 14px by 8px with a 2px gap and a text label. An unmeasured cost shows the label without segments.
 
 ### Rows and disclosures
 

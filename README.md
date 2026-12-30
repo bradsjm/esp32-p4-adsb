@@ -120,7 +120,7 @@ The embedded Preact interface fits in under 128 KiB compressed and works complet
 | **Live reception and history** | Tracks Mode S message rate, DF17 position rate, and aircraft count (counted after two DF17 messages in one minute), with a two-minute **Live trend** and optional SD card **Message history**. |
 | **Automatic and monitored gain** | **Automatic** mode uses [readsb's gain algorithm](https://github.com/wiedehopf/readsb/blob/e970d08b560a0d87dd515571865d07a401907f86/readsb.c#L853-L949), starting near 30 dB and checking noise every 19 buffers (519 ms). **Fixed with monitoring** reports signal strength and a suggested step; **Fixed** disables monitoring. |
 | **Live gain changes** | Adjusts manual gain while streaming on Blog V3, Nooelec NESDR SMArt V5, and Blog V4 Lite. Other profiles, initial gain settings, and tuner AGC changes pause reception briefly and exclude settling samples. |
-| **Decoder options** | Toggles optional recovery stages (missed messages, weak signals, single-bit repair, Mode A/C) and shows each option's broadcast gain and CPU cost. |
+| **Decoder options** | Toggles optional recovery stages (missed messages, weak signals, bit repair, weak-bit DF17/18 and DF11 repair, and Mode A/C). Shows normal broadcast gains, separate experimental counts, and CPU cost where measured. |
 | **Diagnostics and crash records** | Reports USB disconnects, dropped blocks, link disconnects, memory usage, automatic restarts, and persisted crash traces. |
 
 ![Receiver page showing Receiver gain scale, Automatic gain mode, Message strength, and Noise levels](docs/images/ui-receiver.png)
@@ -445,6 +445,8 @@ If the new image fails to boot cleanly or is not confirmed within 180 seconds, t
 1. Open **Firmware**.
 2. Under **Previous firmware**, select **Restore previous firmware** and confirm the prompt.
 3. Wait for the restart and verification steps to complete. To return to the newer firmware later, upload it again.
+
+If you roll back to an earlier build after saving **Decoder options** on newer firmware, the earlier build uses its previous decoder mask. Other saved settings stay unchanged.
 
 ### Upgrade From the Command Line
 

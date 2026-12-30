@@ -33,7 +33,7 @@ static bool option_window(cJSON *parent, const char *name, const decoder_window_
     // Keep the broadcast-only counts separate for percentages.
     cJSON *es = cJSON_AddArrayToObject(doc, "es_counts");
     if (!counts || !es) return false;
-    for (unsigned i = 0; i < 8; i++) {
+    for (unsigned i = 0; i < MODES_OPTION_COUNT; i++) {
         if (!cJSON_AddItemToArray(counts, cJSON_CreateNumber(window->counts[i])) ||
             !cJSON_AddItemToArray(es, cJSON_CreateNumber(window->es_counts[i]))) return false;
     }
