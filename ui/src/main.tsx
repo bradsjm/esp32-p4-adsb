@@ -203,7 +203,7 @@ function App(){
       {d.error&&<p role="alert">{d.error}</p>}
       {op&&<p role="status">{op.label}. {op.steps.length?'Step '+(op.step+1)+' of '+op.steps.length+': '+op.steps[op.step]+'. ':''}Keep this page open.</p>}
       {notice.value&&<p role="status">{notice.value}</p>}
-      {d.trial&&<p role="status">Trial firmware. Keep the upload page open until it confirms the update.</p>}
+      {d.trial&&<p role="status">Verifying firmware update. Wait for the upload page or OTA script to confirm it.</p>}
       {paused&&<p role="status">Resume readings to edit settings.</p>}
       {problem&&(paused||problem.stage===undefined||!(view.value==='Overview'||view.value==='Network'&&problem.stage>1))&&<a class="warning" href={'#/'+problem.to}>{problem.help}</a>}
       {fresh&&view.value==='Overview'&&<Heat celsius={d.die_temperature_c}/>}
