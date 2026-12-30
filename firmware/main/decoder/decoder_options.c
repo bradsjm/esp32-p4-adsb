@@ -17,14 +17,17 @@ static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static bucket_t buckets[60];
 // Keep all published counts until a changed mask actually takes effect.
 static decoder_window_t session;
-// Separate the request from the last successful publication.
-static modes_options_t requested, active;
+// Report the default even if the worker cannot allocate its input queue.
+static modes_options_t requested = MODES_BALANCED, active;
 // Distinguish an uninitialized session and stale buckets.
 static uint32_t generation;
 // Measure coverage independently of traffic.
 static int64_t started;
 // Retry a snapshot only if the worker rotates buckets while reading.
 static uint32_t last_minute;
+
+// Store profiles separately from the former individual settings.
+static const char profile_key[] = "decoder_profile";
 
 // Cache only the last verified startup mask.
 static int saved = -1;
@@ -36,22 +39,13 @@ static int read_saved(void)
     nvs_handle_t handle;
     // No namespace is the first-boot default.
     esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READONLY, &handle);
-    if (err == ESP_ERR_NVS_NOT_FOUND) return MODES_DEFAULT;
+    if (err == ESP_ERR_NVS_NOT_FOUND) return MODES_BALANCED;
     if (err) return -1;
-    // Read the old byte only until the first successful save in the wider format.
+    // Read one complete profile without migrating individual decoder settings.
     modes_options_t value = 0;
-    err = nvs_get_u16(handle, "decoder_v2", &value);
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        // Preserve the original key for firmware rollback.
-        uint8_t legacy = 0;
-        err = nvs_get_u8(handle, "decoder_v1", &legacy);
-        value = legacy;
-    }
+    err = nvs_get_u16(handle, profile_key, &value);
     nvs_close(handle);
-    // A missing key uses the readsb-matching factory default.
-    if (err == ESP_ERR_NVS_NOT_FOUND) return MODES_DEFAULT;
-    // Preserve older selections without opting anyone into weak-bit repair.
-    if ((value & MODES_ONE) && !(value & MODES_CONFIDENCE)) value &= ~MODES_TWO;
+    if (err == ESP_ERR_NVS_NOT_FOUND) return MODES_BALANCED;
     return !err && modes_allowed(value) ? value : -1;
 }
 
@@ -61,7 +55,7 @@ void decoder_options_load(void)
     int value = read_saved();
     portENTER_CRITICAL(&lock);
     saved = value;
-    requested = value < 0 ? 0 : value;
+    requested = value < 0 ? MODES_BALANCED : value;
     portEXIT_CRITICAL(&lock);
 }
 
@@ -73,7 +67,7 @@ bool decoder_options_save(modes_options_t mask)
     // Verify the effective value even if the commit reports an error.
     esp_err_t err = nvs_open(SETTINGS_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (!err) {
-        err = nvs_set_u16(handle, "decoder_v2", mask);
+        err = nvs_set_u16(handle, profile_key, mask);
         if (!err) err = nvs_commit(handle);
         nvs_close(handle);
     }
@@ -103,7 +97,8 @@ modes_options_t decoder_options_requested(void)
     return mask;
 }
 
-void decoder_options_commit_block(const modes_t *state, unsigned broadcasts, int64_t now_us)
+// Return the published generation so decoder timing follows the same boundary.
+uint32_t decoder_options_commit_block(const modes_t *state, unsigned broadcasts, int64_t now_us)
 {
     // Use monotonic minutes, including periods without samples.
     uint32_t minute = now_us / 60000000;
@@ -140,7 +135,10 @@ void decoder_options_commit_block(const modes_t *state, unsigned broadcasts, int
     session.extra_es += extra;
     slot->totals.experimental_es += experimental;
     session.experimental_es += experimental;
+    // Capture the same generation as this block's counters.
+    const uint32_t published = generation;
     portEXIT_CRITICAL(&lock);
+    return published;
 }
 
 // Fold a stable copy after releasing the lock for the next transfer.

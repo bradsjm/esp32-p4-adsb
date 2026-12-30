@@ -85,11 +85,10 @@ static inline unsigned slot_for(modes_t *s, uint32_t key)
 }
 
 // Require a live, independently confirmed address before attempting repair.
-static inline bool known(modes_t *s, uint32_t key, unsigned mask)
+static inline bool known(modes_t *s, uint32_t key)
 {
     // Check the full key even after a probe miss.
     if (key && s->address[key & 255] == key && s->expires[key & 255] > s->next) return true;
-    if (!(mask & MODES_CACHE)) return false;
     // Search the supplementary table only after a direct miss.
     unsigned i = slot_for(s, key);
     return key && s->keys[i] == key && s->until[i] > s->next;
@@ -146,45 +145,6 @@ static inline unsigned locate(unsigned v)
     return 0;
 }
 
-// Look for framing pulses 20.3 us apart before decoding the 1.45 us slots.
-static inline void legacy(modes_t *s, const uint8_t *m, uint64_t sample)
-{
-    if (m[1] < 20 || m[0] >= 20 || m[50] + m[51] < 35) return;
-    m++;
-
-    // Account for the two ticks by which a pulse exceeds a sample.
-    unsigned power = m[0] + m[1];
-    int phase = 25 - (int)(27 * m[0] / power);
-    if (phase < 0) phase = 0;
-    // Map each pulse into the two-byte Mode A code, including SPI.
-    static const uint16_t mask[] = {0,0x10,0x1000,0x20,0x2000,0x40,0x4000,0,0x100,1,0x200,2,0x400,4,0,0,0,0x80,0,0};
-    // Reject ambiguous levels and pulses in quiet slots.
-    unsigned code = 0;
-    for (unsigned j = 1; j < 20; j++) {
-        // Each slot spans 87 ticks on a 60 MHz grid.
-        unsigned k = (phase + 87 * j + 1) / 25, level = m[k] + m[k+1];
-        // Require a quiet bin between slots to reject Mode S data pulses.
-        if (m[k+2] * 3 > power) return;
-        if (level * 3 < power) {
-            if (j == 14) return;
-        } else {
-            if (3 * level < 2 * power || 2 * level > 3 * power || (!mask[j] && j != 14)) return;
-            code |= mask[j];
-        }
-    }
-    // Keep legacy replies outside the normal Mode S stream.
-    uint8_t bytes[] = {code >> 8, code};
-    if (!code) return;
-    credit(s, MODES_AC, bytes, 2);
-    if (s->experimental) {
-        // Convert the F1 leading edge from the 60 MHz slot grid to the Beast clock.
-        const uint64_t ticks = (5 * (sample + 1) + phase / 5) & 0xffffffffffffULL;
-        // Estimate F1 amplitude from its 27 ticks integrated over 25-tick bins.
-        const unsigned signal = (power * 25 * 255 + 27 * 64) / (27 * 128);
-        s->experimental(bytes, 2, ticks, signal > 255 ? 255 : signal);
-    }
-}
-
 // Calculate the syndrome without changing address evidence.
 static unsigned parity(const uint8_t *msg, unsigned length)
 {
@@ -198,14 +158,14 @@ static unsigned parity(const uint8_t *msg, unsigned length)
 }
 
 // Validate ordinary replies before considering any repair.
-static inline __attribute__((always_inline)) bool valid(modes_t *s, const uint8_t *msg, unsigned length, unsigned mask, unsigned *option)
+static inline __attribute__((always_inline)) bool valid(modes_t *s, const uint8_t *msg, unsigned length, unsigned *option)
 {
     // Use the full syndrome even for address parity.
     unsigned syndrome = parity(msg, length);
     const unsigned df = msg[0] >> 3;
     // Only independently validated ICAO broadcasts can seed address parity.
     const uint32_t address = (msg[1] << 16) | (msg[2] << 8) | msg[3];
-    if ((mask & MODES_AIR) && (df == 0 || df == 16) && known(s, syndrome, mask)) {
+    if ((df == 0 || df == 16) && known(s, syndrome)) {
         *option = MODES_AIR;
         return true;
     }
@@ -213,7 +173,7 @@ static inline __attribute__((always_inline)) bool valid(modes_t *s, const uint8_
         // A collision evicts an old key rather than accepting a partial match.
         const unsigned slot = syndrome & 255;
         if (syndrome && s->address[slot] == syndrome && s->expires[slot] > s->next) return true;
-        if (!(mask & MODES_CACHE) || !known(s, syndrome, mask)) return false;
+        if (!known(s, syndrome)) return false;
         *option = MODES_CACHE;
         return true;
     }
@@ -221,12 +181,10 @@ static inline __attribute__((always_inline)) bool valid(modes_t *s, const uint8_
         if (syndrome > 79) return false;
     } else if (syndrome || (df != 17 && df != 18)) return false;
     if (!syndrome && address && address != 0xffffff && (df != 18 || !(msg[0] & 7))) {
-        if (mask & MODES_CACHE) {
-            // Insert clean evidence in both tables.
-            unsigned i = slot_for(s, address);
-            s->keys[i] = address;
-            s->until[i] = s->next + 60ULL * 2400000;
-        }
+        // Insert clean evidence in both tables.
+        unsigned i = slot_for(s, address);
+        s->keys[i] = address;
+        s->until[i] = s->next + 60ULL * 2400000;
         s->address[address & 255] = address;
         s->expires[address & 255] = s->next + 60ULL * 2400000;
     }
@@ -329,11 +287,11 @@ static unsigned slice(modes_t *s, const uint8_t *m, int phase, bool retry, uint8
 
 // Do not reuse partially sliced bytes after a failed phase.
 static inline __attribute__((always_inline)) unsigned attempt(modes_t *s, const uint8_t *m, int phase, bool retry, uint8_t *msg,
-                               unsigned mask, unsigned *option)
+                               unsigned *option)
 {
     // A retry may only recover an ordinary broadcast.
     unsigned n = slice(s, m, phase, retry, msg, false);
-    return n && valid(s, msg, n, mask, option) ? n : 0;
+    return n && valid(s, msg, n, option) ? n : 0;
 }
 
 // Use the same amplitude scale for clean and repaired Mode S replies.
@@ -381,7 +339,7 @@ static inline unsigned protected_field(const uint8_t *m, unsigned tick, unsigned
 }
 
 // Try one payload alignment without changing the ordinary slicer or the address cache.
-static unsigned confidence(modes_t *s, const uint8_t *m, int phase, unsigned mask, uint8_t *msg)
+static unsigned confidence(modes_t *s, const uint8_t *m, int phase, uint8_t *msg)
 {
     // The scan guarantees enough samples for the five-bit DF.
     const unsigned start = 96 + phase;
@@ -389,16 +347,13 @@ static unsigned confidence(modes_t *s, const uint8_t *m, int phase, unsigned mas
     unsigned total = 0;
     // Reject other formats before slicing the address.
     const unsigned df = protected_field(m, start, 5, &total);
-    // Only a broadcast or all-call can enter the corresponding repair path.
-    const bool short_reply = df == 11;
-    if (short_reply ? !(mask & MODES_DF11) : (!(mask & MODES_CONFIDENCE) || (df != 17 && df != 18)))
-        return 0;
-    // Check the last bin once, including partial input at the end of a capture.
-    const unsigned bits = short_reply ? 56 : 112;
+    if (df != 17 && df != 18) return 0;
+    // Confidence repair applies only to long broadcasts.
+    const unsigned bits = 112;
     if ((start + bits * 12 - 1) / 5 >= s->received - s->next) return 0;
     // Keep the address in a register and avoid ranking bits for unknown aircraft.
     const unsigned address = protected_field(m, start + 8 * 12, 24, &total);
-    if (!address || !known(s, address, mask)) return 0;
+    if (!address || !known(s, address)) return 0;
 
     // Pack margin and bit index in one register so equal margins favor earlier bits.
     unsigned weak[6];
@@ -419,11 +374,6 @@ static unsigned confidence(modes_t *s, const uint8_t *m, int phase, unsigned mas
         const int delta = margin(m + tick / 5, tick % 5);
         msg[bit / 8] |= (delta > 0) << (7 - bit % 8);
         total += abs(delta);
-        // Preserve all seven interrogator bits, including on a tie.
-        if (short_reply && bit >= 49) {
-            if (!delta) return 0;
-            continue;
-        }
         if (!delta) {
             if (tied) return 0;
             tied = true;
@@ -442,59 +392,48 @@ static unsigned confidence(modes_t *s, const uint8_t *m, int phase, unsigned mas
 
     // A valid slice without an erasure belongs exclusively to ordinary decoding.
     const unsigned syndrome = parity(msg, bits / 8);
-    // DF11 overlays an interrogator code on the low parity bits.
-    const unsigned limit = short_reply ? 79 : 0;
-    // Credit one weak decision here and two under the separate two-bit option.
-    const unsigned option = short_reply ? MODES_DF11 : MODES_CONFIDENCE;
-    if (syndrome <= limit) return tied ? option : 0;
+    if (!syndrome) return tied ? MODES_CONFIDENCE : 0;
 
-    // A tied bit consumes one decision even when zero was the correct value.
-    const bool pairs = !short_reply && (mask & MODES_TWO);
     // Admit margins no larger than half the mean, without division or floating point.
     unsigned count = 0;
     while (count < 6 && (weak[count] >> 8) * (2 * bits) <= total) count++;
     for (unsigned i = 0; i < count; i++) {
-        // Right-align short-frame bits in the existing 112-bit syndrome table.
-        const unsigned bit = weak[i] & 255;
         // XOR tests a flip without mutating the message or rerunning parity.
-        const unsigned remaining = syndrome ^ single[bit + 112 - bits];
-        if (remaining <= limit) {
+        const unsigned bit = weak[i] & 255;
+        if (syndrome == single[bit]) {
             msg[bit / 8] ^= 128 >> (bit % 8);
-            // A tie ranks first and uses one decision even if its zero was correct.
-            return tied && i ? MODES_TWO : option;
+            // A tied bit consumes one decision even when zero was correct.
+            return tied && i ? MODES_TWO : MODES_CONFIDENCE;
         }
-        if (tied && !pairs) break;
     }
-    if (pairs) {
-        for (unsigned i = 0; i + 1 < count; i++) {
-            // With an erasure only pairs containing the first ranked bit are eligible.
-            const unsigned a = weak[i] & 255;
-            for (unsigned j = i + 1; j < count; j++) {
-                // At most fifteen pairs need a syndrome comparison.
-                const unsigned b = weak[j] & 255;
-                if ((single[a] ^ single[b]) != syndrome) continue;
-                msg[a / 8] ^= 128 >> (a % 8);
-                msg[b / 8] ^= 128 >> (b % 8);
-                return MODES_TWO;
-            }
-            if (tied) break;
+    for (unsigned i = 0; i + 1 < count; i++) {
+        // With an erasure only pairs containing the first ranked bit are eligible.
+        const unsigned a = weak[i] & 255;
+        for (unsigned j = i + 1; j < count; j++) {
+            // At most fifteen pairs need a syndrome comparison.
+            const unsigned b = weak[j] & 255;
+            if ((single[a] ^ single[b]) != syndrome) continue;
+            msg[a / 8] ^= 128 >> (a % 8);
+            msg[b / 8] ^= 128 >> (b % 8);
+            return MODES_TWO;
         }
+        if (tied) break;
     }
     return 0;
 }
 
 // Preserve the existing header and parity repairs ahead of confidence recovery.
-static unsigned primary_repair(modes_t *s, const uint8_t *m, int phase, unsigned mask, uint8_t *msg)
+static unsigned primary_repair(modes_t *s, const uint8_t *m, int phase, uint8_t *msg)
 {
-    if (slice(s, m, phase, false, msg, mask & MODES_HEADER) != 14) return 0;
+    if (slice(s, m, phase, false, msg, true) != 14) return 0;
     // Require independent evidence for the unmodified address.
     unsigned df = msg[0] >> 3;
-    if (!known(s, msg[1] << 16 | msg[2] << 8 | msg[3], mask)) return 0;
-    if ((mask & MODES_HEADER) && ((1u << df) & 0x02290002u)) {
+    if (!known(s, msg[1] << 16 | msg[2] << 8 | msg[3])) return 0;
+    if ((1u << df) & 0x02290002u) {
         msg[0] = (17 << 3) | (msg[0] & 7);
         return !parity(msg, 14) ? MODES_HEADER : 0;
     }
-    if (!(mask & MODES_ONE) || (df != 17 && df != 18)) return 0;
+    if (df != 17 && df != 18) return 0;
     // Leave all two-bit decisions to the confidence-ranked search.
     const unsigned bit = locate(parity(msg, 14));
     if (!bit) return 0;
@@ -503,23 +442,22 @@ static unsigned primary_repair(modes_t *s, const uint8_t *m, int phase, unsigned
 }
 
 // Keep the optional repair search out of the P4's hot candidate code at -O3.
-static __attribute__((noinline)) void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
+static __attribute__((noinline)) void experiment(modes_t *s, const uint8_t *m, int phase)
 {
     if (s->pending_bit & (MODES_HEADER | MODES_ONE)) return;
     // An existing primary repair also takes priority over an adjacent confidence result.
     uint8_t msg[14];
     // Keep repaired bytes private until parity and address checks succeed.
-    unsigned option = 0;
-    if (mask & (MODES_HEADER | MODES_ONE)) option = primary_repair(s, m, phase, mask, msg);
+    unsigned option = primary_repair(s, m, phase, msg);
     if (!option) {
-        if (s->pending_bit || !(mask & (MODES_CONFIDENCE | MODES_DF11))) return;
+        if (s->pending_bit || s->mask != MODES_MAXIMUM) return;
         // Keep the preamble timestamp even when the payload starts a tick early or late.
         static const int8_t offsets[] = {0, -1, 1};
         for (unsigned i = 0; i < 3; i++) {
             // Reject conflicting recoveries across the three alignments.
             uint8_t candidate[14];
             // A zero result means this alignment gave no qualified repair.
-            const unsigned result = confidence(s, m, phase + offsets[i], mask, candidate);
+            const unsigned result = confidence(s, m, phase + offsets[i], candidate);
             if (!result) continue;
             if (option) {
                 if (memcmp(msg, candidate, 14)) return;
@@ -533,12 +471,12 @@ static __attribute__((noinline)) void experiment(modes_t *s, const uint8_t *m, i
     s->pending_bit = option;
     s->pending_sample = s->next;
     s->pending_phase = phase;
-    s->pending_signal = payload_signal(m, phase, option == MODES_DF11 ? 7 : 14);
+    s->pending_signal = payload_signal(m, phase, 14);
     memcpy(s->pending, msg, 14);
 }
 
 // Keep the detected preamble as the time reference even when payload timing differs.
-static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit, unsigned mask)
+static __attribute__((noinline)) void candidate(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit)
 {
     // Use the strongest preamble phase for both slicing and timestamps.
     unsigned score = 0;
@@ -546,7 +484,7 @@ static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, con
     int phase = preamble(m, floor, &score, false);
     // Never lower the threshold for a preamble accepted by the stock gate.
     bool weak = phase < 0;
-    if (weak && (mask & MODES_WEAK)) {
+    if (weak) {
         phase = preamble(m, floor, &score, true);
     }
     if (phase < 0) return;
@@ -564,21 +502,21 @@ static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, con
     // A noisy preamble can put the payload one 12 MHz tick off center.
     unsigned option = 0;
     // Keep stock timing priority before searching more distant offsets.
-    unsigned length = attempt(s, m, phase, false, msg, mask, &option);
-    if (!length && phase > 0) length = attempt(s, m, phase - 1, true, msg, mask, &option);
-    if (!length && phase < 4) length = attempt(s, m, phase + 1, true, msg, mask, &option);
-    if (!length && (mask & MODES_RETRY)) {
+    unsigned length = attempt(s, m, phase, false, msg, &option);
+    if (!length && phase > 0) length = attempt(s, m, phase - 1, true, msg, &option);
+    if (!length && phase < 4) length = attempt(s, m, phase + 1, true, msg, &option);
+    if (!length) {
         for (int p = -3; p <= 7 && !length; p++) {
             if (abs(p - phase) > 1 && ((p >= 0 && p <= 4) || abs(p - phase) == 3))
-                length = attempt(s, m, p, true, msg, mask, &option);
+                length = attempt(s, m, p, true, msg, &option);
         }
         if (length) option = MODES_RETRY;
     }
     if (!length) {
-        if (mask & MODES_REPAIRS) experiment(s, m, phase, mask);
+        if (s->mask != MODES_CONSERVATIVE) experiment(s, m, phase);
         return;
     }
-    if (mask & MODES_REPAIRS) s->pending_bit = 0;
+    s->pending_bit = 0;
     if (weak && option != MODES_AIR) option = MODES_WEAK;
     if (option) credit(s, option, msg, length);
     emit(msg, length, (5 * s->next + phase + 768) & 0xffffffffffffULL, payload_signal(m, phase, length));
@@ -586,36 +524,21 @@ static inline __attribute__((always_inline)) void candidate_impl(modes_t *s, con
     s->next++;
 }
 
-// Compile the default candidate without runtime feature decisions.
-static __attribute__((noinline)) void candidate_stock(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit)
-{
-    candidate_impl(s, m, floor, emit, 0);
-}
-
-// Share the option-aware candidate across all enabled scan loops.
-static __attribute__((noinline)) void candidate_enabled(modes_t *s, const uint8_t *m, int floor, modes_emit_t emit, unsigned mask)
-{
-    candidate_impl(s, m, floor, emit, mask);
-}
-
 // Allow a clean adjacent alignment to veto the experimental result.
 static inline void flush_repair(modes_t *s)
 {
     if (!s->pending_bit || s->next <= s->pending_sample + 1) return;
-    // Short all-call replies must stay out of the broadcast counters and long Beast frames.
-    const unsigned length = s->pending_bit == MODES_DF11 ? 7 : 14;
-    credit(s, s->pending_bit, s->pending, length);
+    credit(s, s->pending_bit, s->pending, 14);
     if (s->experimental) {
         // The current scan position can already be in the next input block.
         const uint64_t ticks = (5 * s->pending_sample + s->pending_phase + 768) & 0xffffffffffffULL;
-        s->experimental(s->pending, length, ticks, s->pending_signal);
+        s->experimental(s->pending, 14, ticks, s->pending_signal);
     }
     s->pending_bit = 0;
 }
 
 // Scan contiguous candidates using local offsets rather than a 64-bit clock per sample.
-static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned minimum, modes_emit_t emit,
-                                                       unsigned mask, bool stock, bool legacy_on, bool repair_on)
+static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned minimum, modes_emit_t emit, bool repair_on)
 {
     // The retained tail plus one new batch fits in the mirrored ring.
     const unsigned available = s->received - s->next;
@@ -633,23 +556,20 @@ static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned mini
     const uint8_t *scan_until = m;
 #endif
     while (p <= end) {
-        // Zero denotes rejection; a valid floor is encoded one higher.
-        if (legacy_on) legacy(s, p, start + (size_t)(p - m));
 #ifdef CONFIG_IDF_TARGET_ESP32P4
-        // Skip empty 8-offset noise windows in PIE when Mode A/C is disabled.
-        if (!legacy_on && p >= scan_until && ((uintptr_t)p & 15u) == 0u && p + 15 <= end) {
+        // Skip empty 8-offset noise windows in PIE.
+        if (p >= scan_until && ((uintptr_t)p & 15u) == 0u && p + 15 <= end) {
             p = modes_scan_pie(p, end);
             scan_until = p + 8;
             if (p > end) break;
         }
 #endif
-        // Evaluate Mode S independently of any legacy candidate.
+        // Zero denotes rejection; a valid floor is encoded one higher.
         const unsigned level = pulse_floor(p);
         if (level) {
             s->next = start + (size_t)(p - m);
             if (repair_on) flush_repair(s);
-            if (stock) candidate_stock(s, p, level - 1, emit);
-            else candidate_enabled(s, p, level - 1, emit, mask);
+            candidate(s, p, level - 1, emit);
             p = m + (s->next - start);
         }
         p++;
@@ -658,12 +578,13 @@ static inline __attribute__((always_inline)) void scan(modes_t *s, unsigned mini
     if (repair_on) flush_repair(s);
 }
 
-// Convert batches of CU8 pairs and retain up to 288 bins for a partial frame.
+// Convert batches of CU8 pairs and retain enough bins for late retries.
 static inline __attribute__((always_inline)) void feed(modes_t *s, const uint8_t *iq, size_t pairs,
-                                                       modes_emit_t emit, unsigned mask, unsigned limit,
-                                                       bool stock, bool legacy_on, bool repair_on)
+                                                       modes_emit_t emit, bool repair_on)
 {
-    if (!pairs) scan(s, 154, emit, mask, stock, legacy_on, repair_on);
+    // Positive three-tick offsets require one additional bin in every profile.
+    const unsigned limit = 223;
+    if (!pairs) scan(s, 154, emit, repair_on);
     while (pairs) {
         // Never overwrite an untested preamble or wrap the output pointer.
         unsigned room = 512 - (s->received & 511);
@@ -675,28 +596,13 @@ static inline __attribute__((always_inline)) void feed(modes_t *s, const uint8_t
         iq += room << 1;
         s->received += room;
         pairs -= room;
-        scan(s, 513 - limit, emit, mask, stock, legacy_on, repair_on);
+        scan(s, 513 - limit, emit, repair_on);
     }
 }
 
-// Specialize the default loop once per input block.
+// Specialize the hot scan loop once per block for profiles with and without repairs.
 void modes_feed(modes_t *s, const uint8_t *iq, size_t pairs, modes_emit_t emit)
 {
-    // Read the block selection once, including on drain.
-    const unsigned mask = s->mask;
-    if (!mask) {
-        feed(s, iq, pairs, emit, 0, 224, true, false, false);
-        return;
-    }
-    // Positive three-tick offsets can require one additional bin.
-    const unsigned limit = mask & MODES_RETRY ? 223 : 224;
-    // Only these two predicates change work inside the scan loop.
-    const bool repair_on = mask & MODES_REPAIRS;
-    if (mask & MODES_AC) {
-        if (repair_on) feed(s, iq, pairs, emit, mask, limit, false, true, true);
-        else feed(s, iq, pairs, emit, mask, limit, false, true, false);
-    } else {
-        if (repair_on) feed(s, iq, pairs, emit, mask, limit, false, false, true);
-        else feed(s, iq, pairs, emit, mask, limit, false, false, false);
-    }
+    if (s->mask == MODES_CONSERVATIVE) feed(s, iq, pairs, emit, false);
+    else feed(s, iq, pairs, emit, true);
 }

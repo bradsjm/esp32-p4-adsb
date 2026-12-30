@@ -259,6 +259,7 @@ The layout is compact because the page is used for repeated checks. Spend space 
 ### Placement
 
 - The page that controls a service shows its current measurements. Receiver, Decoder and Network each own their stages of the signal path.
+- On Decoder, use native radios for the three profiles. Keep Save and Discard above the read-only feature list. Label live measurements with the active profile and hide per-feature counts while previewing another profile.
 - On Network, keep output and monitoring on the left. On the right, show the active connection before settings. Ethernet shows the live address, hostname and Device name disclosure. Wi-Fi shows signal and link measurements. Show only supported network controls. Startup selects the connection, so do not add a selector.
 - Show the next Ethernet address separately from the live address. Put DHCP and Fixed address radios in a disclosure. Show the three address fields only for a fixed address. On dual boards, include this disclosure below automatic setup, outside the Wi-Fi form.
 - On Ethernet and the BOOT setup hotspot, use separate Save actions for Wi-Fi credentials and band. Require an explicit Open network choice to omit a password. Hide scan and confirmation controls. Keep manual setup on the narrow page with Restart and no dashboard navigation.

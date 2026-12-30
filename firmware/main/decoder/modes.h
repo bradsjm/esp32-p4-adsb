@@ -2,7 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Pass wire bytes synchronously with the Mode S bit-56 or Mode A/C F1 timestamp.
+// Pass wire bytes synchronously with the Mode S bit-56 timestamp.
 typedef void (*modes_emit_t)(const uint8_t *bytes, size_t length, uint64_t ticks, uint8_t signal);
 
 // Persist these bits in the same order as the per-option counts.
@@ -10,25 +10,22 @@ typedef uint16_t modes_options_t;
 // Bits four and above select experimental replies.
 enum {
     MODES_CACHE = 1, MODES_RETRY = 2, MODES_AIR = 4, MODES_WEAK = 8,
-    MODES_ONE = 16, MODES_HEADER = 32, MODES_TWO = 64, MODES_AC = 128,
-    // Retry uncertain ADS-B broadcasts and all-call replies independently.
-    MODES_CONFIDENCE = 256, MODES_DF11 = 512,
-    // Index all counter vectors by the option's bit position.
-    MODES_OPTION_COUNT = 10,
-    // These paths defer delivery until a clean adjacent alignment has been ruled out.
-    MODES_REPAIRS = MODES_ONE | MODES_HEADER | MODES_CONFIDENCE | MODES_DF11
+    MODES_ONE = 16, MODES_HEADER = 32, MODES_TWO = 64, MODES_CONFIDENCE = 256,
+    // Index counters by bit position, including the gap before confidence repair.
+    MODES_OPTION_COUNT = 9
 };
 
-// Follow readsb defaults: known-aircraft memory, multi-phase demodulation, air-to-air replies, single-bit correction
-// and DF-type correction are enabled there without flags. Weak starts, two-bit correction and Mode A/C stay opt-in.
-enum { MODES_DEFAULT = MODES_CACHE | MODES_RETRY | MODES_AIR | MODES_ONE | MODES_HEADER };
+// Each profile adds recovery stages to the preceding profile.
+enum {
+    MODES_CONSERVATIVE = MODES_CACHE | MODES_RETRY | MODES_AIR | MODES_WEAK,
+    MODES_BALANCED = MODES_CONSERVATIVE | MODES_ONE | MODES_HEADER,
+    MODES_MAXIMUM = MODES_BALANCED | MODES_CONFIDENCE | MODES_TWO
+};
 
-// Reject unsupported masks before narrowing the JSON number.
+// Accept only complete profiles before narrowing the JSON number.
 static inline int modes_allowed(unsigned mask)
 {
-    // Both repair stages must be selected before trying a weak pair.
-    const unsigned required = MODES_ONE | MODES_CONFIDENCE;
-    return mask < (1u << MODES_OPTION_COUNT) && (!(mask & MODES_TWO) || (mask & required) == required);
+    return mask == MODES_CONSERVATIVE || mask == MODES_BALANCED || mask == MODES_MAXIMUM;
 }
 
 // Accumulate credits between worker publications.

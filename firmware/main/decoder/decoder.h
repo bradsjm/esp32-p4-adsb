@@ -25,6 +25,8 @@ typedef struct {
     uint64_t blocks, dropped, frames, df17_18;
     // Report peak backlog and elapsed processing times in microseconds.
     unsigned queue_peak, mean_us, peak_us;
+    // Identify which profile session supplied the current timing window.
+    uint32_t generation;
     // Separate meter cost from total decoder time.
     unsigned shadow_us;
     // Zero intervals means no current recommendation.

@@ -42,21 +42,18 @@ static bool option_window(cJSON *parent, const char *name, const decoder_window_
            cJSON_AddNumberToObject(doc, "experimental_es", window->experimental_es);
 }
 
-// Only the HTTP server task serializes dashboard requests.
-static bool report_options(cJSON *decoder)
+// Serialize the profile and counters from the same snapshot used for timing.
+static bool report_options(cJSON *decoder, const decoder_options_t *data)
 {
-    // Keep the three windows off the HTTP stack.
-    static decoder_options_t data;
-    decoder_options_snapshot(&data, esp_timer_get_time());
     // Omit the full report on allocation failure.
     cJSON *doc = cJSON_AddObjectToObject(decoder, "options");
-    return doc && cJSON_AddNumberToObject(doc, "requested", data.requested) &&
-           cJSON_AddNumberToObject(doc, "active", data.active) &&
-           (data.saved < 0 ? cJSON_AddNullToObject(doc, "saved") : cJSON_AddNumberToObject(doc, "saved", data.saved)) &&
-           cJSON_AddNumberToObject(doc, "generation", data.generation) &&
-           cJSON_AddNumberToObject(doc, "elapsed_s", data.elapsed_s) &&
-           option_window(doc, "m15", &data.m15) && option_window(doc, "h1", &data.h1) &&
-           option_window(doc, "session", &data.session);
+    return doc && cJSON_AddNumberToObject(doc, "requested", data->requested) &&
+           cJSON_AddNumberToObject(doc, "active", data->active) &&
+           (data->saved < 0 ? cJSON_AddNullToObject(doc, "saved") : cJSON_AddNumberToObject(doc, "saved", data->saved)) &&
+           cJSON_AddNumberToObject(doc, "generation", data->generation) &&
+           cJSON_AddNumberToObject(doc, "elapsed_s", data->elapsed_s) &&
+           option_window(doc, "m15", &data->m15) && option_window(doc, "h1", &data->h1) &&
+           option_window(doc, "session", &data->session);
 }
 
 // Compare builds by ELF identity even when version labels are equal.
@@ -313,6 +310,11 @@ cJSON *diagnostics(void)
     else cJSON_AddNullToObject(receiver, "last_error");
     // Report worker availability independently of receiver attachment.
     decoder_stats_t dsp = decoder_snapshot();
+    // Only the HTTP task reads these windows. Keep them off its stack.
+    static decoder_options_t options;
+    decoder_options_snapshot(&options, esp_timer_get_time());
+    // A profile change between snapshots invalidates both block and meter times.
+    if (dsp.generation != options.generation) dsp.mean_us = 0;
     // Keep decoding counters separate from USB transfer and loss counters.
     cJSON *decoder = cJSON_AddObjectToObject(receiver, "decoder");
     if (!decoder) {
@@ -331,7 +333,7 @@ cJSON *diagnostics(void)
     cJSON_AddNumberToObject(decoder, "peak_us", dsp.peak_us);
     report_traffic(decoder, &dsp.reception);
     report_shadow(decoder, &dsp, rx.gain_known);
-    if (!report_options(decoder)) {
+    if (!report_options(decoder, &options)) {
         cJSON_Delete(doc);
         return NULL;
     }
