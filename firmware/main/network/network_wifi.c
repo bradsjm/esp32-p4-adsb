@@ -71,6 +71,8 @@ static int band_index(const char *name)
 // Use the staged band policy only during a band-only proposal.
 static int active_band(void)
 {
+    // Keep the setup radio unrestricted until a station has credentials to try.
+    if (!network_state.stage && !network_saved.wifi_ssid[0]) return BAND_AUTO;
     return band_stage ? candidate_band : saved_band;
 }
 
@@ -545,7 +547,8 @@ void network_wifi_tick(int64_t now)
             mode_delay = 1;
         }
     } else {
-        if ((reopen || (network_state.configured && offline && now - offline >= 60000000)) && !network_state.ap && now >= mode_retry) {
+        if ((!network_state.configured || reopen || (offline && now - offline >= 60000000)) &&
+            !network_state.ap && now >= mode_retry) {
             if (setup_ap()) defer_mode(now);
             else {
                 reopen = false;
@@ -732,13 +735,13 @@ esp_err_t network_scan(wifi_ap_record_t *records, uint16_t *count)
     xSemaphoreTake(network_lock, portMAX_DELAY);
     // A staged connection owns the radio until confirmation or expiry.
     esp_err_t err = network_state.stage || network_state.roaming ? ESP_ERR_INVALID_STATE : ESP_OK;
-    // Respect the saved policy band when building the scan list.
-    const int policy = active_band();
+    // Filter setup scans by the saved policy even before the first station join.
+    const int policy = saved_band;
     // Use a native channel bitmap for exclusive modes while the AP shares the radio.
     wifi_scan_config_t config = {0};
     restrict_scan(&config, policy);
     // A manual scan in a prefer mode discovers both bands.
-    const bool temporary_auto = !err && band_prefers(policy) && !prefer_either;
+    const bool temporary_auto = !err && band_prefers(active_band()) && !prefer_either;
     if (temporary_auto) apply_band_mode(policy, true);
     // Filter exclusive results as a final guard beside the native request.
     const bool filtered = policy == BAND_ONLY_5 || policy == BAND_ONLY_24;

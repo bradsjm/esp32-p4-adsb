@@ -176,6 +176,8 @@ esp_err_t ota_request(httpd_req_t *req)
         boot_update_cancel();
         return result;
     }
+    // ESP-IDF routes by path but retains the query in req->uri. Never infer rollback.
+    if (strcmp(req->uri, "/api/ota/rollback")) return reject(req, 400, "Bad Request");
     // Manual rollback invalidates this build rather than starting a fresh trial.
     esp_app_desc_t previous;
     if (esp_ota_get_state_partition(other, &state) || state != ESP_OTA_IMG_VALID ||
