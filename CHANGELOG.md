@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.6](https://github.com/bradsjm/esp32-p4-adsb/compare/v1.0.5...v1.0.6) (2026-12-30)
+
+
+### Bug Fixes
+
+* prevent unintended rollback, restore Wi-Fi setup and clarify firmware verification ([#11](https://github.com/bradsjm/esp32-p4-adsb/issues/11)) ([6f710c5](https://github.com/bradsjm/esp32-p4-adsb/commit/6f710c5714ab8ea59a46c1befe42f5d63cf84723))
+
 ## [1.0.5](https://github.com/bradsjm/esp32-p4-adsb/compare/v1.0.4...v1.0.5) (2026-12-29)
 
 
