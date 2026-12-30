@@ -120,8 +120,16 @@ The embedded Preact interface fits in under 128 KiB compressed and works complet
 | **Live reception and history** | Tracks Mode S message rate, DF17 position rate, and aircraft count (counted after two DF17 messages in one minute), with a two-minute **Live trend** and optional SD card **Message history**. |
 | **Automatic and monitored gain** | **Automatic** mode uses [readsb's gain algorithm](https://github.com/wiedehopf/readsb/blob/e970d08b560a0d87dd515571865d07a401907f86/readsb.c#L853-L949), starting near 30 dB and checking noise every 19 buffers (519 ms). **Fixed with monitoring** reports signal strength and a suggested step; **Fixed** disables monitoring. |
 | **Live gain changes** | Adjusts manual gain while streaming on Blog V3, Nooelec NESDR SMArt V5, and Blog V4 Lite. Other profiles, initial gain settings, and tuner AGC changes pause reception briefly and exclude settling samples. |
-| **Decoder options** | Toggles optional recovery stages (missed messages, weak signals, single-bit repair, Mode A/C) and shows each option's broadcast gain and CPU cost. |
+| **Decoder profile** | Selects **Conservative**, **Balanced** (default), or **Maximum recovery**. Shows the enabled features, per-feature counts, and CPU cost where measured. |
 | **Diagnostics and crash records** | Reports USB disconnects, dropped blocks, link disconnects, memory usage, automatic restarts, and persisted crash traces. |
+
+On **Decoder**, select a profile to preview its features. Select **Save** to apply it. When a different profile starts, the receiver resets the session counts. The 15-minute, 1-hour, and session views show counts for the active profile only.
+
+- **Conservative** enables **Remember more aircraft**, **Retry missed messages**, **Air-to-air replies**, and **Weak signals**. It does not repair bits.
+- **Balanced** (default) adds **Single-bit repair** and **Damaged message headers**.
+- **Maximum recovery** adds **Weak-bit broadcast repair (DF17/18)** and **Two-bit repair**. Two-bit repair applies only to weak-bit pairs and can increase the number of incorrect messages.
+
+The receiver counts repair candidates separately from normal and extra broadcasts.
 
 ![Receiver page showing Receiver gain scale, Automatic gain mode, Message strength, and Noise levels](docs/images/ui-receiver.png)
 

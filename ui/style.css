@@ -83,7 +83,10 @@ label,input,select,progress{display:block;width:100%}label,fieldset>button{margi
 /* Keep the copy result on the label line, so it does not move the controls below. */
 .copy{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;margin-bottom:8px}.copy .pair{grid-column:1/-1}.copy :is(label,input){margin:0}.copy label{width:auto}
 .option{display:grid;grid-template-columns:1fr 42px;gap:4px 16px;margin:0;padding:14px 0}
-.option small,.option .worth{grid-column:1/-1}.worth{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px}
+.profiles label{padding:6px 0}.profiles small{display:block}
+.broadcast-period{margin-bottom:8px}
+.features{list-style:none;margin:10px 0 0;padding:0;border-top:1px solid var(--line-strong)}.features li{display:grid;gap:4px;padding:14px 0}.features li+li{border-top:1px solid var(--line)}.features li:last-child{padding-bottom:0}
+.worth{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px}
 .cost{display:inline-flex;align-items:center;gap:8px;color:var(--text-2)}.segments,.bars{display:inline-flex;gap:2px;flex:none}.segments i{width:14px;height:8px;border-radius:2px;border:1px solid var(--text-3)}.segments .on,.bars .on{background:var(--text-2);border-color:var(--text-2)}
 .wifi{display:inline-flex;align-items:center;gap:10px;text-align:right;font-weight:600}.wifi small,.row small{display:block;font-weight:400}.bars{align-items:end}.bars i{width:5px;height:6px;border:1px solid var(--text-3);border-radius:1px}.bars i:nth-child(2){height:10px}.bars i:nth-child(3){height:14px}.bars i:nth-child(4){height:18px}
 button.row{text-align:left;margin:8px 0;padding:8px 12px}

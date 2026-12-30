@@ -216,12 +216,12 @@ static esp_err_t decoder_settings(httpd_req_t *req, cJSON *doc)
     const cJSON *persist = cJSON_GetObjectItemCaseSensitive(doc, "persist");
     if (!cJSON_IsObject(doc) || cJSON_GetArraySize(doc) != 2 || !cJSON_IsBool(persist) ||
         !cJSON_IsNumber(mask) || mask->valuedouble != mask->valueint || !modes_allowed(mask->valueint))
-        return reject(req, 400, "Select valid decoder options and a save mode.");
+        return reject(req, 400, "Select a valid decoder profile and save mode.");
     if (boot_recovery() || network_status().stage || !decoder_snapshot().available)
         return reject(req, 409, "Decoder unavailable. Check receiver status.");
     decoder_options_apply(mask->valueint);
     if (cJSON_IsTrue(persist) && !decoder_options_save(mask->valueint))
-        return reject(req, 500, "Options requested. Could not verify startup settings. Save again before restarting.");
+        return reject(req, 500, "Profile requested. Could not verify the startup setting. Save again before restarting.");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }

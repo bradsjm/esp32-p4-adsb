@@ -211,7 +211,7 @@ The stage shows the first concern. Network lists all of them.
 - **Wi-Fi signal history**: 100px plot with a 3px teal step line on a fixed scale from -30 to -90 dBm. A 1px `--text` line marks the weak limit, -75 dBm. Text gives the range and the limit. The chart has no selection.
 - **History conditions** (`.band`): 8px `--warn-text` marks below a history plot, one row per condition, with its name and interval numbers. Omit a condition that did not occur.
 - **Wi-Fi bars**: Four 5px bars at 6, 10, 14 and 18px height. Always show the quality word and dBm value. The words are Strong from -55 dBm, Good from -67 dBm, Fair from -75 dBm, then Weak.
-- **CPU cost**: Segments of 14px by 8px with a 2px gap and a text label.
+- **CPU cost**: Segments of 14px by 8px with a 2px gap and a text label. An unmeasured cost shows the label without segments.
 
 ### Rows and disclosures
 
@@ -259,6 +259,7 @@ The layout is compact because the page is used for repeated checks. Spend space 
 ### Placement
 
 - The page that controls a service shows its current measurements. Receiver, Decoder and Network each own their stages of the signal path.
+- On Decoder, use native radios for the three profiles. Keep Save and Discard above the read-only feature list. Label live measurements with the active profile and hide per-feature counts while previewing another profile.
 - On Network, keep output and monitoring on the left. On the right, show the active connection before settings. Ethernet shows the live address, hostname and Device name disclosure. Wi-Fi shows signal and link measurements. Show only supported network controls. Startup selects the connection, so do not add a selector.
 - Show the next Ethernet address separately from the live address. Put DHCP and Fixed address radios in a disclosure. Show the three address fields only for a fixed address. On dual boards, include this disclosure below automatic setup, outside the Wi-Fi form.
 - On Ethernet and the BOOT setup hotspot, use separate Save actions for Wi-Fi credentials and band. Require an explicit Open network choice to omit a password. Hide scan and confirmation controls. Keep manual setup on the narrow page with Restart and no dashboard navigation.

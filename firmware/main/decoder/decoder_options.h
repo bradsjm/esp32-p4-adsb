@@ -7,7 +7,7 @@ typedef struct {
     // Separate normal and experimental reception.
     uint64_t stock_es, extra_es, experimental_es;
     // Preserve totals and the subset comparable to the baseline.
-    uint64_t counts[8], es_counts[8];
+    uint64_t counts[MODES_OPTION_COUNT], es_counts[MODES_OPTION_COUNT];
 } decoder_window_t;
 
 // Capture all public values at a single worker publication boundary.
@@ -30,7 +30,7 @@ bool decoder_options_save(modes_options_t mask);
 bool decoder_options_apply(unsigned mask);
 // Read once at the start of each accepted block.
 modes_options_t decoder_options_requested(void);
-// Call only inside the valid acquisition epoch publication branch.
-void decoder_options_commit_block(const modes_t *state, unsigned broadcasts, int64_t now_us);
+// Return the active generation inside the valid acquisition epoch publication branch.
+uint32_t decoder_options_commit_block(const modes_t *state, unsigned broadcasts, int64_t now_us);
 // Read rolling counts without holding the acquisition fence.
 void decoder_options_snapshot(decoder_options_t *out, int64_t now_us);

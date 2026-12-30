@@ -170,8 +170,8 @@ static uint64_t boundary;
 // Apply the same session boundary to ordinary and experimental replies.
 static void forward_frame(const uint8_t *msg, size_t length, uint64_t ticks, uint8_t signal)
 {
-    // Mode A/C uses F1 directly. Mode S timestamps include the first 56 bits.
-    const uint64_t start = length == 2 ? ticks : ticks - 768;
+    // Remove the first 56 bits from the Mode S timestamp.
+    const uint64_t start = ticks - 768;
     if (!session || ((start - boundary) & 0xffffffffffffULL) < (1ULL << 47))
         feed_submit(msg, length, ticks, signal, session);
 }
@@ -248,7 +248,12 @@ static void process(const transfer_t *item)
         progress_bus.current_decode = true;
         stats.frames += frames;
         stats.df17_18 += broadcasts;
-        decoder_options_commit_block(&decoder, broadcasts, end);
+        // Never mix processing times across profile changes or discarded blocks.
+        const uint32_t generation = decoder_options_commit_block(&decoder, broadcasts, end);
+        if (generation != stats.generation) {
+            reset_timing();
+            stats.generation = generation;
+        }
         if (elapsed > stats.peak_us) stats.peak_us = elapsed;
         if (traffic_ready && item->stamp.first >= resume_at) stats.reception = reception;
         if (ready && item->stamp.first >= resume_at) {
