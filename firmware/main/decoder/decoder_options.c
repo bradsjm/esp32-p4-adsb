@@ -50,6 +50,8 @@ static int read_saved(void)
     nvs_close(handle);
     // A missing key uses the readsb-matching factory default.
     if (err == ESP_ERR_NVS_NOT_FOUND) return MODES_DEFAULT;
+    // Preserve older selections without opting anyone into weak-bit repair.
+    if ((value & MODES_ONE) && !(value & MODES_CONFIDENCE)) value &= ~MODES_TWO;
     return !err && modes_allowed(value) ? value : -1;
 }
 

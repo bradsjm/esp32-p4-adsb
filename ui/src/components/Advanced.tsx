@@ -12,9 +12,9 @@ const choices=[
   ["Weak signals","Interference increases the workload.",'recovered messages','high'],
   ["Single-bit repair","Only for broadcasts from known aircraft.",'repair candidates','low'],
   ["Damaged message headers","Recovers ADS-B broadcasts misidentified as another message type.",'header candidates','low'],
-  ["Two-bit repair","Increases the chance of accepting an incorrect message.",'repair candidates','low'],
+  ["Two-bit repair","Repairs only weak-bit pairs; requires Single-bit repair and Weak-bit broadcast repair (DF17/18). Increases the chance of accepting an incorrect message.",'repair candidates',null],
   ["Older transponders (Mode A/C)","Reads identity codes or altitude. These replies have no aircraft address or position.",'legacy candidates','moderate'],
-  ["Weak-bit broadcast repair (DF17/18)","Uses bit confidence and nearby timing for known aircraft only. Flips a second bit only when Two-bit repair is on.",'repair candidates',null],
+  ["Weak-bit broadcast repair (DF17/18)","Uses bit confidence and nearby timing for known aircraft only.",'repair candidates',null],
   ["Weak-bit all-call repair (DF11)","Repairs at most one bit for known aircraft only. Mode S all-call replies do not add map positions.",'all-call candidates',null],
 ] as const;
 
@@ -60,13 +60,16 @@ export function Advanced({decoder,options:o,locked}:Props){
   // Preserve the protocol bit order when folding experimental options.
   function group(start:number){
     return choices.slice(start,start===0?4:choices.length).map(([name,description,unit,cost],index)=>{
-      // Two-bit repair requires single-bit repair.
-      const i=start+index,bit=1<<i,blocked=i===6&&!(mask&16);
+      // Match the firmware's single-bit and weak-bit broadcast prerequisites.
+      const required=16|256;
+      // Clearing either prerequisite also clears the two-bit selection.
+      const i=start+index,bit=1<<i,clear=bit&required?bit|64:bit;
       return <label class="option" key={i}>
         <strong id={'name'+i}>{name}</strong>
         <input type="checkbox" role="switch" aria-labelledby={'name'+i} aria-describedby={'help'+i+' cost'+i}
-          checked={!!(mask&bit)} disabled={blocked} onChange={e=>edit(e.currentTarget.checked?mask|bit:mask&~(i===4?80:bit))}/>
-        <small id={'help'+i}>{description}{blocked?' Requires single-bit repair.':''}</small>
+          checked={!!(mask&bit)} disabled={bit===64&&(mask&required)!==required}
+          onChange={e=>edit(e.currentTarget.checked?mask|bit:mask&~clear)}/>
+        <small id={'help'+i}>{description}</small>
         <span class="worth"><Cost id={'cost'+i} cost={cost}/>{ready&&!!(o.active&bit)&&<span>{w.counts[i].toLocaleString()} {unit}
           {w.es_counts[i]>0&&w.es_counts[i]!==w.counts[i]?', '+w.es_counts[i].toLocaleString()+' broadcasts':''}
           {gain(w.es_counts[i],w.stock_es)}</span>}</span>

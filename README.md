@@ -123,6 +123,8 @@ The embedded Preact interface fits in under 128 KiB compressed and works complet
 | **Decoder options** | Toggles optional recovery stages (missed messages, weak signals, bit repair, weak-bit DF17/18 and DF11 repair, and Mode A/C). Shows normal broadcast gains, separate experimental counts, and CPU cost where measured. |
 | **Diagnostics and crash records** | Reports USB disconnects, dropped blocks, link disconnects, memory usage, automatic restarts, and persisted crash traces. |
 
+**Two-bit repair** corrects only pairs of weak bits in broadcasts from known aircraft. It requires **Single-bit repair** and **Weak-bit broadcast repair (DF17/18)**. If you turn off either option, **Two-bit repair** also turns off. If an older saved selection includes **Two-bit repair** without **Weak-bit broadcast repair (DF17/18)**, the receiver starts with **Two-bit repair** off and keeps the other options.
+
 ![Receiver page showing Receiver gain scale, Automatic gain mode, Message strength, and Noise levels](docs/images/ui-receiver.png)
 
 On 29-step tuners with automatic gain control (AGC), the top step enables tuner AGC. The API and history CSV record `590` for tuner AGC (not 59 dB), report an unknown gain as `null`, and report a confirmed 0 dB as `0`.

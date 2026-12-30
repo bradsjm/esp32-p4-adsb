@@ -26,7 +26,9 @@ enum { MODES_DEFAULT = MODES_CACHE | MODES_RETRY | MODES_AIR | MODES_ONE | MODES
 // Reject unsupported masks before narrowing the JSON number.
 static inline int modes_allowed(unsigned mask)
 {
-    return mask < (1u << MODES_OPTION_COUNT) && (!(mask & MODES_TWO) || (mask & MODES_ONE));
+    // Both repair stages must be selected before trying a weak pair.
+    const unsigned required = MODES_ONE | MODES_CONFIDENCE;
+    return mask < (1u << MODES_OPTION_COUNT) && (!(mask & MODES_TWO) || (mask & required) == required);
 }
 
 // Accumulate credits between worker publications.

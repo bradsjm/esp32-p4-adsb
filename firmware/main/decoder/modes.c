@@ -146,31 +146,6 @@ static inline unsigned locate(unsigned v)
     return 0;
 }
 
-// Correct only exact syndrome matches; never refresh cache evidence here.
-static unsigned repair(uint8_t *msg, unsigned v, unsigned mask)
-{
-    // Try the constant-space single-error path first.
-    unsigned bit = locate(v);
-    // Classify the repair before probing a second syndrome.
-    unsigned kind = bit ? MODES_ONE : MODES_TWO;
-
-    if (!bit && (mask & MODES_TWO)) {
-        for (unsigned j = 5; j < 111; j++) {
-            if (!single[j]) continue;
-            bit = locate(v ^ single[j]);
-            if (bit > j) {
-                msg[j >> 3] ^= 128 >> (j & 7);
-                break;
-            }
-            bit = 0;
-        }
-    }
-
-    if (!bit) return false;
-    msg[bit >> 3] ^= 128 >> (bit & 7);
-    return kind;
-}
-
 // Look for framing pulses 20.3 us apart before decoding the 1.45 us slots.
 static inline void legacy(modes_t *s, const uint8_t *m, uint64_t sample)
 {
@@ -469,7 +444,7 @@ static unsigned confidence(modes_t *s, const uint8_t *m, int phase, unsigned mas
     const unsigned syndrome = parity(msg, bits / 8);
     // DF11 overlays an interrogator code on the low parity bits.
     const unsigned limit = short_reply ? 79 : 0;
-    // Credit only this path, even when two weak decisions are corrected.
+    // Credit one weak decision here and two under the separate two-bit option.
     const unsigned option = short_reply ? MODES_DF11 : MODES_CONFIDENCE;
     if (syndrome <= limit) return tied ? option : 0;
 
@@ -485,7 +460,8 @@ static unsigned confidence(modes_t *s, const uint8_t *m, int phase, unsigned mas
         const unsigned remaining = syndrome ^ single[bit + 112 - bits];
         if (remaining <= limit) {
             msg[bit / 8] ^= 128 >> (bit % 8);
-            return option;
+            // A tie ranks first and uses one decision even if its zero was correct.
+            return tied && i ? MODES_TWO : option;
         }
         if (tied && !pairs) break;
     }
@@ -499,7 +475,7 @@ static unsigned confidence(modes_t *s, const uint8_t *m, int phase, unsigned mas
                 if ((single[a] ^ single[b]) != syndrome) continue;
                 msg[a / 8] ^= 128 >> (a % 8);
                 msg[b / 8] ^= 128 >> (b % 8);
-                return option;
+                return MODES_TWO;
             }
             if (tied) break;
         }
@@ -518,15 +494,18 @@ static unsigned primary_repair(modes_t *s, const uint8_t *m, int phase, unsigned
         msg[0] = (17 << 3) | (msg[0] & 7);
         return !parity(msg, 14) ? MODES_HEADER : 0;
     }
-    if ((mask & MODES_ONE) && (df == 17 || df == 18))
-        return repair(msg, parity(msg, 14), mask);
-    return 0;
+    if (!(mask & MODES_ONE) || (df != 17 && df != 18)) return 0;
+    // Leave all two-bit decisions to the confidence-ranked search.
+    const unsigned bit = locate(parity(msg, 14));
+    if (!bit) return 0;
+    msg[bit >> 3] ^= 128 >> (bit & 7);
+    return MODES_ONE;
 }
 
 // Keep the optional repair search out of the P4's hot candidate code at -O3.
 static __attribute__((noinline)) void experiment(modes_t *s, const uint8_t *m, int phase, unsigned mask)
 {
-    if (s->pending_bit & (MODES_HEADER | MODES_ONE | MODES_TWO)) return;
+    if (s->pending_bit & (MODES_HEADER | MODES_ONE)) return;
     // An existing primary repair also takes priority over an adjacent confidence result.
     uint8_t msg[14];
     // Keep repaired bytes private until parity and address checks succeed.
